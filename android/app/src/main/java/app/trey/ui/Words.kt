@@ -51,9 +51,13 @@ private fun List<BarItem>.total() = if (all { it.over }) size else maxOf(size, f
 
 fun List<BarItem>.title(): String = when {
     total() == 1 || first().of <= 3 -> first().name
-    all { it.kind == Kind.Photo } -> "${total()} photos"
-    all { it.kind == Kind.Video } -> "${total()} videos"
-    else -> "${total()} files"
+    else -> count(total())
+}
+
+fun List<BarItem>.count(n: Int): String = when {
+    all { it.kind == Kind.Photo } -> "$n photos"
+    all { it.kind == Kind.Video } -> "$n videos"
+    else -> "$n files"
 }
 
 fun List<BarItem>.fraction(): Float =

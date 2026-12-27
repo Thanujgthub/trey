@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,12 +28,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
@@ -325,16 +328,18 @@ private fun Photos(
 ) {
     val context = LocalContext.current
     var asked by remember { mutableStateOf(0L) }
+    val settings: () -> Unit = {
+        Toast.makeText(context, "Choose Permissions, then Photos", Toast.LENGTH_LONG).show()
+        start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            ?.let(say)
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         refresh()
         val activity = context as? Activity
         // Refused at once with no rationale: the system will not show the dialog again.
         val blocked = result.isNotEmpty() && result.values.none { it } && SystemClock.elapsedRealtime() - asked < 400 &&
             result.keys.none { activity?.shouldShowRequestPermissionRationale(it) == true }
-        if (blocked) {
-            start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                ?.let(say)
-        }
+        if (blocked) settings()
     }
     val request = {
         asked = SystemClock.elapsedRealtime()
@@ -342,14 +347,17 @@ private fun Photos(
     }
     Column(modifier) {
         if (access == PhotoAccess.Some) {
-            Row(Modifier.padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Showing only the photos you picked",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ink2,
-                )
-                TextButton(request, Modifier.heightIn(min = 48.dp)) { Text("Show all") }
+            FlowRow(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp),
+                Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Only the photos you picked", style = MaterialTheme.typography.bodySmall, color = Ink2)
+                Row {
+                    TextButton(request, Modifier.heightIn(min = 48.dp)) { Text("Pick more") }
+                    // Android asks about all photos only once; after that it is a setting.
+                    TextButton(settings, Modifier.heightIn(min = 48.dp)) { Text("Show all") }
+                }
             }
         }
         if (access == PhotoAccess.None || empty) {

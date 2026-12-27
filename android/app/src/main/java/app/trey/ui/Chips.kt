@@ -73,10 +73,10 @@ fun Chip(
                 .background(Fill1)
                 .combinedClickable(
                     role = Role.Button,
-                    onClickLabel = if (item.kind == Kind.Text) "Copy" else "Open",
+                    onClickLabel = if (whole.isEmpty()) "More" else if (item.kind == Kind.Text) "Copy" else "Open",
                     onLongClickLabel = "More",
                     onLongClick = { menu = true },
-                    onClick = { whole.lastOrNull()?.let { openItem(context, it) }?.let(say) },
+                    onClick = { if (whole.isEmpty()) menu = true else openItem(context, whole.last())?.let(say) },
                 )
                 .heightIn(min = 58.dp)
                 .widthIn(max = 300.dp)

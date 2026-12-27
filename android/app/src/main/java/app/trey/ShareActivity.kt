@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.ui.EdgeBar
 import app.trey.ui.Thumbs
 import app.trey.ui.TreyTheme
+import app.trey.ui.count
 import app.trey.ui.icon
 import app.trey.ui.status
 import kotlinx.coroutines.delay
@@ -177,7 +178,7 @@ class ShareActivity : ComponentActivity() {
         val none = remember { MutableInteractionSource() }
         Box(Modifier.fillMaxSize().clickable(none, null, onClickLabel = "Close") { leave() }) {
             EdgeBar(
-                title = first?.takeIf { mine.size == 1 }?.name ?: title,
+                title = if (mine.size > 1) mine.count(mine.size) else first?.name ?: title,
                 status = status,
                 icon = (first?.kind ?: Kind.File).icon,
                 thumb = thumb,
