@@ -195,6 +195,8 @@ public class EngineTests(ITestOutputHelper output)
     [InlineData("com1.tar.gz", "_com1.tar.gz")]
     [InlineData("lpt9 .txt", "_lpt9 .txt")]
     [InlineData("console.txt", "console.txt")]
+    [InlineData("holiday\u202Egpj.exe", "holidaygpj.exe")]
+    [InlineData("👨\u200D👩\u200D👧.jpg", "👨\u200D👩\u200D👧.jpg")]
     public void NamesAreCleaned(string given, string expected) => Assert.Equal(expected, Names.Clean(given));
 
     [Fact]
@@ -330,9 +332,30 @@ public class EngineTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task ANudgeKeepsOnePipeReady()
+    {
+        await using var rig = new Rig(tune: (o, _) => o with { SpareTtl = TimeSpan.FromSeconds(1) });
+        rig.Phone.AddShot("s1", 1000, Rig.Bytes(50_000));
+        rig.Phone.AddShot("s2", 900, Rig.Bytes(50_000));
+        var engine = await rig.Connected();
+        await Until(() => engine.Shots.Count == 2);
+        engine.Nudge();
+        engine.Nudge();
+        await Until(() => rig.Phone.Pipes == 1);
+        await Task.Delay(100);
+        await engine.FetchAsync(engine.Shots[0]);
+        await Task.Delay(100);
+        await engine.FetchAsync(engine.Shots[1]);
+        Assert.Equal(1, rig.Phone.Pipes);
+        await Task.Delay(1500);
+        engine.Nudge();
+        await Until(() => rig.Phone.Pipes == 2);
+    }
+
+    [Fact]
     public async Task ASilentLinkIsNoticed()
     {
-        await using var rig = new Rig(tune: (o, _) => o with { PingIdle = TimeSpan.FromMilliseconds(200), PongWait = TimeSpan.FromMilliseconds(300) });
+        await using var rig = new Rig(tune: (o, _) => o with { PingIdle = TimeSpan.FromMilliseconds(200), PingAway = TimeSpan.FromMilliseconds(200), PongWait = TimeSpan.FromMilliseconds(300) });
         await rig.Connected();
         await Task.Delay(800);
         Assert.Equal(1, rig.Phone.Links);

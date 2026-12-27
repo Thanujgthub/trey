@@ -19,6 +19,10 @@ internal sealed class Transfers(TreyEngine engine)
     readonly Lock _gate = new();
     readonly Dictionary<string, Job> _jobs = [];
     int _workers;
+    Pipe? _spare;
+    bool _warming;
+
+    public bool Busy { get { lock (_gate) return _jobs.Count > 0; } }
 
     ItemList Items => engine.ItemList;
 
@@ -47,10 +51,73 @@ internal sealed class Transfers(TreyEngine engine)
     /// <summary>A better way appeared: big transfers move over to it.</summary>
     public void LaneIs(Lane lane)
     {
+        bool worse;
         lock (_gate)
+        {
             foreach (var job in _jobs.Values)
                 if (job.Pipe is { } pipe && Lanes.Rank(lane) < Lanes.Rank(pipe.Lane) && job.Remaining > WorthSwitching)
                     pipe.Abort();
+            worse = _spare is { } spare && Lanes.Rank(lane) < Lanes.Rank(spare.Lane);
+        }
+        if (worse) DropSpare();
+    }
+
+    /// <summary>The owner is about to use the bar: have a pipe ready, so the first photo needs no handshake.</summary>
+    public void Warm()
+    {
+        lock (_gate)
+        {
+            if (_warming || _workers > 0 || _spare is not null || !engine.Link.Connected) return;
+            _warming = true;
+        }
+        engine.Run(async () =>
+        {
+            try { await ParkAsync(await Pipe.OpenAsync(engine, engine.Stopping)); }
+            catch (IOException e) { engine.Store.Log("warm", e); }
+            finally { lock (_gate) _warming = false; }
+        });
+    }
+
+    /// <summary>Keeps one idle pipe for a while. The phone would close it after 60 s.</summary>
+    async Task ParkAsync(Pipe pipe)
+    {
+        bool kept;
+        lock (_gate)
+            if (kept = _spare is null && !pipe.Broken && engine.Link.Connected && !engine.Stopping.IsCancellationRequested) _spare = pipe;
+        if (!kept) { await pipe.DisposeAsync(); return; }
+        engine.Run(async () =>
+        {
+            await Task.Delay(engine.Options.SpareTtl, engine.Stopping);
+            lock (_gate)
+            {
+                if (_spare != pipe) return;
+                _spare = null;
+            }
+            await pipe.DisposeAsync();
+        });
+    }
+
+    Pipe? TakeSpare()
+    {
+        lock (_gate)
+        {
+            var pipe = _spare;
+            _spare = null;
+            return pipe;
+        }
+    }
+
+    public void DropSpare()
+    {
+        if (TakeSpare() is { } pipe) _ = pipe.DisposeAsync().AsTask();
+    }
+
+    /// <summary>The way is probably dead: a pipe on it would hang for half a minute. Everything goes on where it was once the link is back.</summary>
+    public void LinkDown()
+    {
+        DropSpare();
+        lock (_gate)
+            foreach (var job in _jobs.Values) job.Pipe?.Abort();
     }
 
     (Job Job, Fetch? Fetch, Entry? Entry)? Take()
@@ -93,7 +160,7 @@ internal sealed class Transfers(TreyEngine engine)
         finally
         {
             if (taken) lock (_gate) _workers--;
-            if (pipe is not null) await pipe.DisposeAsync();
+            if (pipe is not null) await ParkAsync(pipe);
         }
     }
 
@@ -106,7 +173,7 @@ internal sealed class Transfers(TreyEngine engine)
         {
             try
             {
-                pipe ??= await Pipe.OpenAsync(engine, engine.Stopping);
+                pipe ??= TakeSpare() ?? await Pipe.OpenAsync(engine, engine.Stopping);
                 job.Pipe = pipe;
                 using var abort = cancel.UnsafeRegister(p => ((Pipe)p!).Abort(), pipe);
                 if (fetch is not null) await FetchAsync(job, fetch, pipe);

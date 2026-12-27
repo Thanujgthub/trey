@@ -12,13 +12,17 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     internal TimeSpan RoundGap { get; init; } = TimeSpan.FromSeconds(3);
     internal TimeSpan SlowGap { get; init; } = TimeSpan.FromSeconds(10);
     internal TimeSpan SlowAfter { get; init; } = TimeSpan.FromMinutes(2);
+    internal TimeSpan SweepEvery { get; init; } = TimeSpan.FromMinutes(10);
     internal TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(1.5);
     internal TimeSpan PingIdle { get; init; } = TimeSpan.FromSeconds(20);
+    internal TimeSpan PingAway { get; init; } = TimeSpan.FromSeconds(45);
     internal TimeSpan PongWait { get; init; } = TimeSpan.FromSeconds(8);
     internal TimeSpan PokeStale { get; init; } = TimeSpan.FromSeconds(5);
     internal TimeSpan PokeWait { get; init; } = TimeSpan.FromSeconds(2);
     internal TimeSpan VersionRetry { get; init; } = TimeSpan.FromSeconds(60);
     internal TimeSpan LaneTtl { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan LaneIdleTtl { get; init; } = TimeSpan.FromSeconds(60);
+    internal TimeSpan SpareTtl { get; init; } = TimeSpan.FromSeconds(40);
     internal TimeSpan PairTimeout { get; init; } = TimeSpan.FromSeconds(120);
     internal TimeSpan FindEvery { get; init; } = TimeSpan.FromSeconds(1.5);
     internal TimeSpan FoundTtl { get; init; } = TimeSpan.FromSeconds(6);

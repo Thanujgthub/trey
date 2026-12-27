@@ -13,13 +13,13 @@ internal sealed class Link(TreyEngine engine)
     readonly SemaphoreSlim _write = new(1, 1);
     Session? _session;
     long _searchingSince = Environment.TickCount64;
-    volatile bool _sweepDue = true;
+    long _sweptAt = long.MinValue;
 
     sealed class Session(Conn conn)
     {
         public readonly Conn Conn = conn;
         public readonly CancellationTokenSource Dead = new();
-        public long LastSent = Environment.TickCount64, LastReceived = Environment.TickCount64, PingAt, PingWait;
+        public long LastSent = Environment.TickCount64, LastReceived = Environment.TickCount64;
     }
 
     public bool Connected => _session is not null;
@@ -33,7 +33,7 @@ internal sealed class Link(TreyEngine engine)
 
     public void NetworkChanged()
     {
-        _sweepDue = true;
+        _sweptAt = long.MinValue;
         _searchingSince = Environment.TickCount64;
         Poke();
         Wake();
@@ -50,9 +50,10 @@ internal sealed class Link(TreyEngine engine)
 
     async Task PingAsync(Session s, TimeSpan wait)
     {
-        s.PingWait = (long)wait.TotalMilliseconds;
-        s.PingAt = Environment.TickCount64;
-        await WriteAsync(s, new JsonObject { ["t"] = "ping" });
+        var asked = s.LastSent = Environment.TickCount64;
+        if (!await WriteAsync(s, new JsonObject { ["t"] = "ping" })) return;
+        await Task.Delay(wait, s.Dead.Token);
+        if (s.LastReceived < asked) s.Dead.Cancel();
     }
 
     public Task<bool> SendAsync(JsonObject message) =>
@@ -159,20 +160,13 @@ internal sealed class Link(TreyEngine engine)
 
     async Task KeepAliveAsync(Session s, CancellationToken cancel)
     {
-        var step = TimeSpan.FromMilliseconds(Math.Clamp(Math.Min(Options.PingIdle.TotalMilliseconds, Options.PokeWait.TotalMilliseconds) / 4, 10, 500));
+        var step = TimeSpan.FromMilliseconds(Math.Clamp(Options.PingIdle.TotalMilliseconds / 10, 10, 2000));
         while (true)
         {
             await Task.Delay(step, cancel);
-            var now = Environment.TickCount64;
-            if (s.PingAt != 0 && s.LastReceived < s.PingAt)
-            {
-                if (now - s.PingAt > s.PingWait) { s.Dead.Cancel(); return; }
-            }
-            else if (now - s.LastSent >= Options.PingIdle.TotalMilliseconds)
-            {
+            var quiet = Environment.TickCount64 - s.LastSent;
+            if (quiet >= Options.PingIdle.TotalMilliseconds && (quiet >= Options.PingAway.TotalMilliseconds || !Away()))
                 engine.Run(() => PingAsync(s, Options.PongWait));
-                s.LastSent = now;
-            }
             engine.CheckLane();
         }
     }
@@ -214,9 +208,12 @@ internal sealed class Link(TreyEngine engine)
 
         async Task Sweep(IReadOnlyList<Nic> nics)
         {
+            // Everything else gets a second to find the phone before the whole network is asked.
+            await Task.Delay(1000, round.Token);
+            _sweptAt = Environment.TickCount64;
             using var slots = new SemaphoreSlim(32);
             var all = new List<Task>();
-            foreach (var nic in nics)
+            foreach (var nic in nics.Where(n => n.Gateways.Count > 0))
             {
                 var bytes = nic.Address.GetAddressBytes();
                 for (var last = 1; last < 255; last++)
@@ -258,11 +255,7 @@ internal sealed class Link(TreyEngine engine)
             tasks.Add(Broadcast());
             foreach (var gateway in nics.SelectMany(n => n.Gateways).Distinct())
                 tasks.Add(Try(Core.Target.Of(new IPEndPoint(gateway, peer.Port))));
-            if (_sweepDue)
-            {
-                _sweepDue = false;
-                tasks.Add(Sweep(nics));
-            }
+            if (_sweptAt == long.MinValue || Environment.TickCount64 - _sweptAt > Options.SweepEvery.TotalMilliseconds) tasks.Add(Sweep(nics));
         }
 
         var all = Task.WhenAll(tasks);
@@ -274,8 +267,17 @@ internal sealed class Link(TreyEngine engine)
         return await winner.Task;
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll")] static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
+
+    /// <summary>Nobody touched this laptop for two minutes.</summary>
+    static bool Away()
+    {
+        var last = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref last) && (uint)Environment.TickCount - last.Tick > 120_000;
+    }
 
     static bool Locked()
     {

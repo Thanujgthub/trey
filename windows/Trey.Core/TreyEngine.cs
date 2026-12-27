@@ -119,8 +119,10 @@ public sealed class TreyEngine : ITrey
 
     public void Nudge()
     {
+        _laneChecked = 0;
         Link.Poke();
         Link.Wake();
+        Transfers.Warm();
     }
 
     void SetPhone(Func<PhoneInfo, PhoneInfo> change)
@@ -182,13 +184,15 @@ public sealed class TreyEngine : ITrey
     internal void OnLinkDown()
     {
         ShotRoll.LinkDown();
+        Transfers.LinkDown();
         SetPhone(p => p with { State = Peer is null ? LinkState.Unpaired : LinkState.Searching, Lane = Lane.None });
     }
 
-    /// <summary>Refreshes the lane shown, at most once per cache lifetime.</summary>
+    /// <summary>Refreshes the lane shown: often while something moves, now and then otherwise.</summary>
     internal void CheckLane()
     {
-        if (_laneChecked != 0 && Environment.TickCount64 - _laneChecked < Options.LaneTtl.TotalMilliseconds) return;
+        var ttl = Transfers.Busy ? Options.LaneTtl : Options.LaneIdleTtl;
+        if (_laneChecked != 0 && Environment.TickCount64 - _laneChecked < ttl.TotalMilliseconds) return;
         if (Interlocked.Exchange(ref _checkingLane, 1) == 1) return;
         _laneChecked = Environment.TickCount64;
         Run(async () =>
@@ -501,6 +505,7 @@ public sealed class TreyEngine : ITrey
         await _debounce.DisposeAsync();
         try { await sending.WaitAsync(TimeSpan.FromMilliseconds(500)); } catch (TimeoutException) { }
         await _stop.CancelAsync();
+        Transfers.DropSpare();
         try { await Task.WhenAll(_running.Keys).WaitAsync(TimeSpan.FromSeconds(1)); }
         catch (TimeoutException) { Store.Log("slow stop"); }
         ItemList.Save();

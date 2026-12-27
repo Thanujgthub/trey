@@ -38,7 +38,7 @@ internal sealed class TestPhone : IDisposable
     public string? Code;
     public volatile bool Mute;
     public long CutPutAfter = -1, CutGetAfter = -1;
-    public int Links, Gets;
+    public int Links, Pipes, Gets;
     public readonly List<long> PutOffsets = [], GetOffsets = [];
     public readonly ConcurrentQueue<string> ClientPins = [];
     public readonly ConcurrentQueue<JsonObject> Messages = [];
@@ -176,6 +176,7 @@ internal sealed class TestPhone : IDisposable
 
     async Task PipeAsync(SslStream ssl, CorkedStream cork)
     {
+        Interlocked.Increment(ref Pipes);
         await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "ready" }, _stop.Token);
         var buffer = new byte[1 << 20];
         while (true)
@@ -305,7 +306,7 @@ internal sealed class FakeAdb : IDisposable
             var first = await Read();
             if (first == "host:devices")
             {
-                const string list = "abc123\tdevice\nxyz\toffline\n";
+                const string list = "192.168.1.11:5555\tdevice\nabc123\tdevice\nxyz\toffline\n";
                 await Say($"OKAY{list.Length:x4}{list}");
                 return;
             }

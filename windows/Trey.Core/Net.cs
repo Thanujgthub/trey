@@ -111,7 +111,7 @@ internal sealed class Net(Identity identity, int adbPort, TimeSpan connectTimeou
         }
     }
 
-    /// <summary>Serials of attached devices; empty when no adb server is running. Never starts one.</summary>
+    /// <summary>Serials of devices on a cable; empty when no adb server is running. Never starts one.</summary>
     public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel)
     {
         if (adbPort <= 0) return [];
@@ -123,7 +123,9 @@ internal sealed class Net(Identity identity, int adbPort, TimeSpan connectTimeou
             await AdbRequestAsync(socket, "host:devices", limit.Token);
             var length = Convert.ToInt32(await AdbReadAsync(socket, 4, limit.Token), 16);
             var list = await AdbReadAsync(socket, length, limit.Token);
-            return [.. list.Split('\n').Select(l => l.Split('\t')).Where(p => p.Length > 1 && p[1].Trim() == "device").Select(p => p[0])];
+            return [.. list.Split('\n').Select(l => l.Split('\t')).Where(p => p.Length > 1 && p[1].Trim() == "device").Select(p => p[0])
+                // adb over Wi-Fi is no cable: "192.168.1.11:5555" or "adb-XXXX._adb-tls-connect._tcp".
+                .Where(serial => !serial.Contains(':') && !serial.Contains("._adb"))];
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or FormatException && !cancel.IsCancellationRequested)
         {

@@ -14,7 +14,9 @@ fun safeDir(dir: String): String =
 private fun clean(part: String): String {
     val kept = StringBuilder()
     part.codePoints().forEach { c ->
-        val bad = c < 32 || c in 127..159 || c in 0xD800..0xDFFF || (c < 128 && c.toChar() in "<>:\"/\\|?*")
+        // 0x202A..0x202E and 0x2066..0x2069 turn the reading direction: "gpj.exe" could read as "exe.jpg".
+        val bad = c < 32 || c in 127..159 || c in 0xD800..0xDFFF || c in 0x202A..0x202E || c in 0x2066..0x2069 ||
+            (c < 128 && c.toChar() in "<>:\"/\\|?*")
         if (!bad) kept.appendCodePoint(c)
     }
     var name = trimEnd(kept.toString())

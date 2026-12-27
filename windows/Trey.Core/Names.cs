@@ -10,7 +10,8 @@ internal static class Names
     public static string Clean(string name)
     {
         var last = name[(name.LastIndexOfAny(['/', '\\']) + 1)..];
-        var clean = new string([.. last.Where(c => !char.IsControl(c) && !"<>:\"|?*".Contains(c))]).TrimEnd('.', ' ');
+        // Direction overrides can make "gpj.exe" read as "exe.jpg".
+        var clean = new string([.. last.Where(c => !char.IsControl(c) && !"<>:\"|?*".Contains(c) && c is not (>= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069'))]).TrimEnd('.', ' ');
         if (clean.Length > Longest)
         {
             var ext = Path.GetExtension(clean);

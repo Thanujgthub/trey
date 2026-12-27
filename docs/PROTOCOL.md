@@ -138,7 +138,7 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 | `unreadable` / `unwritable` | the file system said no |
 | `bad` | the request made no sense |
 
-**Names.** The receiver never trusts a name. It takes the last path part only, removes characters its system forbids, control characters and trailing dots or spaces, avoids reserved names, shortens to 180 characters keeping the extension, and adds ` (1)`, ` (2)` when taken. `dir` parts get the same treatment; `.` and `..` are dropped.
+**Names.** The receiver never trusts a name. It takes the last path part only, removes characters its system forbids, control characters, marks that turn the reading direction, trailing dots or spaces, avoids reserved names, shortens to 180 characters keeping the extension, and adds ` (1)`, ` (2)` when taken. `dir` parts get the same treatment; `.` and `..` are dropped.
 
 ## 8. Pairing
 

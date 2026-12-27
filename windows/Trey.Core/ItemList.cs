@@ -165,7 +165,8 @@ internal sealed class ItemList
         if (Interlocked.Exchange(ref _saving, 1) == 0)
             _engine.Run(async () =>
             {
-                await Task.Delay(100, _engine.Stopping);
+                // Thousands of waiting files make the list big: write it less often then.
+                await Task.Delay(Math.Clamp(Items.Count, 100, 2000), _engine.Stopping);
                 Save();
             });
     }

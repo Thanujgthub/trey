@@ -20,6 +20,8 @@ class ProtocolTest {
         assertEquals("b", safeName("a/b/"))
         assertEquals("ab.txt", safeName("a<>:\"|?*b.txt"))
         assertEquals("ab", safeName("a\u0000\u0007\u001f\u007f\u009fb"))
+        assertEquals("holidaygpj.exe", safeName("holiday\u202Egpj.exe"))
+        assertEquals("👨\u200D👩\u200D👧.jpg", safeName("👨\u200D👩\u200D👧.jpg"))
         assertEquals("file", safeName(""))
         assertEquals("file", safeName(".."))
         assertEquals("file", safeName("."))
