@@ -32,14 +32,19 @@ fun copyItem(context: Context, item: BarItem): String? {
     return if (Build.VERSION.SDK_INT < 33) "Copied" else null
 }
 
-fun shareItem(context: Context, item: BarItem): String? {
-    val send = Intent(Intent.ACTION_SEND)
-    val uri = item.uri
-    if (uri != null) {
-        send.setType(item.mime ?: "*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        send.clipData = ClipData.newRawUri(item.name, uri)
+fun share(context: Context, set: List<BarItem>): String? {
+    val uris = ArrayList(set.mapNotNull { it.uri })
+    val text = set.first().text
+    val send = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
+    if (uris.isNotEmpty()) {
+        val types = set.mapTo(HashSet()) { it.mime ?: "*/*" }
+        val families = types.mapTo(HashSet()) { it.substringBefore('/') }
+        send.type = types.singleOrNull() ?: families.singleOrNull()?.let { "$it/*" } ?: "*/*"
+        if (uris.size > 1) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) else send.putExtra(Intent.EXTRA_STREAM, uris[0])
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(set.title(), uris[0]).also { clip -> uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) } }
     } else {
-        send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.text ?: return "Could not read this file")
+        send.setType("text/plain").putExtra(Intent.EXTRA_TEXT, text ?: return "Could not read this file")
     }
     return start(context, Intent.createChooser(send, null))
 }

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -14,8 +16,19 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    // Outside the repository on purpose; without it release builds are unsigned.
+    val keys = file("Keys/release.properties").takeIf { it.isFile }?.let { source ->
+        Properties().apply { source.inputStream().use(::load) }
+    }
+    if (keys != null) signingConfigs.create("release") {
+        storeFile = file(keys.getProperty("storeFile"))
+        storePassword = keys.getProperty("storePassword")
+        keyAlias = keys.getProperty("keyAlias")
+        keyPassword = keys.getProperty("keyPassword")
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -29,6 +42,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)

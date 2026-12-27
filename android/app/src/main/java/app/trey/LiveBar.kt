@@ -1,0 +1,769 @@
+package app.trey
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Log
+import app.trey.core.Batch
+import app.trey.core.Offer
+import app.trey.core.Opened
+import app.trey.core.OutText
+import app.trey.core.PairState
+import app.trey.core.Peer
+import app.trey.core.PhoneHost
+import app.trey.core.PhoneServer
+import app.trey.core.PhoneStatus
+import app.trey.core.Put
+import app.trey.core.Receive
+import app.trey.core.ShotInfo
+import app.trey.ui.thing
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileNotFoundException
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+// The newest thing is always kept, however many files it is.
+private const val THINGS_KEPT = 60
+private const val FILES_KEPT = 3000
+
+// The laptop makes its own picture once the file is there.
+private const val THUMBS_PER_BATCH = 60
+private const val OUTBOX_LIMIT = 300L shl 20
+private const val MAX_TEXT = 1_000_000
+private val MOBILE_PREFIXES = listOf("rmnet", "ccmni", "v4-", "clat", "dummy")
+
+/** Bytes a second of one thing, however many files and pipes it is. */
+private class Pace {
+    private var since = 0L
+    private var last = 0L
+    private var bytes = 0L
+    private var speed = 0L
+
+    fun add(count: Long): Long {
+        val now = SystemClock.elapsedRealtime()
+        if (now - last > 1000) {
+            // It stood still: start over.
+            since = now
+            bytes = 0
+            speed = 0
+        } else {
+            bytes += count
+        }
+        last = now
+        if (now - since >= 500) {
+            speed = bytes * 1000 / (now - since)
+            since = now
+            bytes = 0
+        }
+        return speed
+    }
+}
+
+/** A bar item with what is needed to finish it. */
+private class Rec(
+    var item: BarItem,
+    var copy: File? = null,
+    var persisted: Boolean = false,
+    val mtime: Long = 0,
+    val batch: Batch? = null,
+) {
+    var pace = Pace()
+
+    val over get() = item.state == ItemState.Done || item.state == ItemState.Failed
+}
+
+private fun newId(prefix: String) = "$prefix-${UUID.randomUUID()}"
+
+private fun kindOf(mime: String) = when (mime.substringBefore('/')) {
+    "image" -> Kind.Photo
+    "video" -> Kind.Video
+    "audio" -> Kind.Audio
+    else -> Kind.File
+}
+
+private fun isLink(text: String): Boolean {
+    val t = text.trim()
+    if (t.any { it.isWhitespace() }) return false
+    val uri = Uri.parse(t)
+    return uri.scheme?.lowercase() in listOf("http", "https") && !uri.host.isNullOrEmpty()
+}
+
+/** The heart: what the screens call on one side, what core asks of the phone on the other. */
+class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
+    private val store = Store(context)
+    private val outbox = Outbox(context)
+    private val inbox = Inbox(context, store, this)
+    private val notices = Notices(context)
+    private val main = Handler(Looper.getMainLooper())
+    private val work = Executors.newSingleThreadExecutor()
+    private val copier = Executors.newSingleThreadExecutor()
+    private val control = Executors.newSingleThreadScheduledExecutor()
+    private val server by lazy { PhoneServer(this, Keys.identity()) }
+
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val wifi = context.getSystemService(WifiManager::class.java)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "trey:transfer").apply { setReferenceCounted(false) }
+
+    @Suppress("DEPRECATION")
+    private val fast = wifi.createWifiLock(
+        if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+        "trey:transfer",
+    ).apply { setReferenceCounted(false) }
+    private val multicast = wifi.createMulticastLock("trey:pairing").apply { setReferenceCounted(false) }
+
+    /** True while MainActivity is in front: what arrives then needs no notification, what arrived before no longer. */
+    @Volatile var front = false
+        set(value) {
+            field = value
+            if (value) work.execute(notices::clear)
+        }
+
+    @Volatile private var pairingOpen = false
+    @Volatile private var battery: Int? = null
+    @Volatile private var charging = false
+
+    private val lock = Any()
+    private val recs = ArrayList<Rec>()
+    private val changed = Channel<Unit>(Channel.CONFLATED)
+    private val thumbs = ConcurrentHashMap<String, ByteArray>()
+
+    override val link = MutableStateFlow(if (store.peer == null) LinkState.Unpaired else LinkState.Searching)
+    override val laptop = MutableStateFlow(store.peer?.name)
+    override val items = MutableStateFlow(emptyList<BarItem>())
+    override val shots = MutableStateFlow(emptyList<Shot>())
+    override val photoAccess = MutableStateFlow(PhotoAccess.None)
+    override val pairing = MutableStateFlow<Pairing>(Pairing.Closed)
+    override val prefs = MutableStateFlow(store.prefs)
+    override val health = MutableStateFlow(Health(mayRunInBackground = true, notificationsAllowed = true))
+    override val addresses = MutableStateFlow(emptyList<String>())
+
+    private val roll = Roll(context) { all, added, gone -> rollChanged(all, added, gone) }
+
+    // Items
+
+    private fun restore() {
+        val saved = store.items()
+        for (i in 0 until saved.length()) {
+            runCatching { recs.add(recOf(saved.getJSONObject(i))) }
+        }
+        store.items = {
+            trim()
+            JSONArray(synchronized(lock) { recs.map(::json) })
+        }
+        items.value = recs.map { it.item }
+        // The list may be thousands long and change a hundred times a second.
+        CoroutineScope(Dispatchers.Default).launch {
+            for (change in changed) {
+                items.value = synchronized(lock) { recs.map { it.item } }
+                delay(50)
+            }
+        }
+        // Nobody asks for these again.
+        store.partialIds().filter { id -> recs.none { it.item.id == id && !it.over } }.forEach(inbox::drop)
+        val keep = recs.mapNotNullTo(HashSet()) { it.copy }
+        copier.execute { outbox.sweep(keep) }
+    }
+
+    private fun recOf(json: JSONObject): Rec {
+        fun text(key: String) = if (json.has(key)) json.getString(key) else null
+        val state = ItemState.valueOf(json.getString("state"))
+        val item = BarItem(
+            id = json.getString("id"),
+            direction = Direction.valueOf(json.getString("direction")),
+            kind = Kind.valueOf(json.getString("kind")),
+            name = json.getString("name"),
+            at = json.getLong("at"),
+            state = if (state == ItemState.Moving) ItemState.Waiting else state,
+            size = json.optLong("size"),
+            done = if (state == ItemState.Done) json.optLong("size") else 0,
+            why = text("why"),
+            uri = text("uri")?.let(Uri::parse),
+            mime = text("mime"),
+            text = text("text"),
+            batch = text("batch"),
+            of = json.optInt("of", 1),
+        )
+        val batch = item.batch?.let { Batch(it, json.optInt("n"), item.of) }
+        return Rec(item, text("copy")?.let(::File), json.optBoolean("persisted"), json.optLong("mtime"), batch)
+    }
+
+    private fun json(rec: Rec): JSONObject = rec.item.let { item ->
+        JSONObject()
+            .put("id", item.id).put("direction", item.direction.name).put("kind", item.kind.name)
+            .put("name", item.name).put("at", item.at).put("state", item.state.name).put("size", item.size)
+            .put("why", item.why).put("uri", item.uri?.toString()).put("mime", item.mime).put("text", item.text)
+            .put("batch", item.batch).put("n", rec.batch?.n).put("of", item.of)
+            .put("copy", rec.copy?.path).put("persisted", rec.persisted).put("mtime", rec.mtime)
+    }
+
+    private fun <T> edit(save: Boolean = true, block: () -> T): T {
+        val result = synchronized(lock, block)
+        changed.trySend(Unit)
+        if (save) store.changed()
+        return result
+    }
+
+    private fun find(id: String) = synchronized(lock) { recs.firstOrNull { it.item.id == id } }
+
+    /** Drops the oldest things, whole ones only. Thousands of files push out other big batches, not single photos. */
+    private fun trim() {
+        var files = 0
+        val extra = synchronized(lock) {
+            recs.groupBy { it.item.thing }.values.filter { set -> set.all { it.over } }.drop(1).filterIndexed { i, set ->
+                val keep = i < THINGS_KEPT - 1 && files + set.size <= FILES_KEPT
+                if (keep) files += set.size
+                !keep
+            }.flatten().also { recs.removeAll(it.toSet()) }
+        }
+        if (extra.isEmpty()) return
+        extra.forEach(::discard)
+        changed.trySend(Unit)
+    }
+
+    /** Frees what a removed item held. Call after it left the list. */
+    private fun discard(rec: Rec) {
+        thumbs.remove(rec.item.id)
+        rec.copy?.let(outbox::delete)
+        val uri = rec.item.uri
+        if (rec.persisted && uri != null && synchronized(lock) { recs.none { it.item.uri == uri } }) outbox.release(uri)
+    }
+
+    private fun add(rec: Rec) = edit {
+        recs.removeAll { it.item.id == rec.item.id }
+        rec.item.batch?.let { batch -> recs.firstOrNull { it.item.batch == batch }?.let { rec.pace = it.pace } }
+        recs.add(0, rec)
+    }
+
+    private fun server(block: PhoneServer.() -> Unit) {
+        control.execute { runCatching { server.block() }.onFailure { log("server: ${it.javaClass.simpleName}") } }
+    }
+
+    // Sending
+
+    override fun send(shots: List<Shot>) {
+        copier.execute {
+            val batch = if (shots.size > 1) newId("b") else null
+            for ((i, shot) in shots.withIndex()) {
+                if (batch != null && store.cancelled(batch)) break
+                val taken = Taken(shot.uri, shot.name, shot.mime, shot.size, shot.taken)
+                offer(newId("s"), taken, batch?.let { Batch(it, i + 1, shots.size) })
+            }
+        }
+    }
+
+    override fun send(uris: List<Uri>, mime: String?) = share(uris, mime) {}
+
+    /** [done] gets the new item ids once every uri is taken over; only then may the grant die. */
+    fun share(uris: List<Uri>, mime: String?, done: (List<String>) -> Unit) {
+        copier.execute {
+            val allPhotos = roll.access() == PhotoAccess.All
+            // All of them first: an open stream outlives the sharing app's grant.
+            val held = uris.mapNotNull { runCatching { outbox.hold(it, mime, allPhotos) }.getOrNull() }
+            val batch = if (held.size > 1) newId("b") else null
+            val ids = held.mapIndexed { i, pending ->
+                val id = newId("s")
+                offer(id, outbox.take(id, pending), batch?.let { Batch(it, i + 1, held.size) })
+                id
+            }
+            main.post { done(ids) }
+        }
+    }
+
+    private fun offer(id: String, taken: Taken, batch: Batch?) {
+        val item = BarItem(
+            id, Direction.ToLaptop, kindOf(taken.mime), taken.name, System.currentTimeMillis(),
+            if (taken.why == null) ItemState.Waiting else ItemState.Failed,
+            size = taken.size, why = taken.why, uri = taken.uri, mime = taken.mime, batch = batch?.id, of = batch?.of ?: 1,
+        )
+        val rec = Rec(item, taken.copy, taken.persisted, taken.mtime, batch)
+        add(rec)
+        if (taken.why == null) {
+            val offer = offerOf(rec)
+            server { offer(offer) }
+        }
+    }
+
+    private fun offerOf(rec: Rec): Offer {
+        val item = rec.item
+        val thumb = if ((rec.batch?.n ?: 1) > THUMBS_PER_BATCH) null else thumbs[item.id]
+            ?: outbox.thumb(item.uri, rec.copy, item.mime.orEmpty())?.also { thumbs[item.id] = it }
+        return Offer(item.id, item.name, item.mime ?: "application/octet-stream", item.size, rec.mtime, thumb, rec.batch)
+    }
+
+    override fun sendText(text: String) {
+        shareText(text)
+    }
+
+    fun shareText(text: String): String {
+        val id = newId("t")
+        val body = text.take(MAX_TEXT)
+        add(Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting)))
+        server { text(OutText(id, body)) }
+        return id
+    }
+
+    private fun textItem(id: String, text: String, direction: Direction, state: ItemState): BarItem {
+        val link = isLink(text)
+        val line = text.trim().lineSequence().firstOrNull().orEmpty().take(60)
+        val name = if (link) line.substringAfter("://").removePrefix("www.") else line
+        return BarItem(
+            id, direction, if (link) Kind.Link else Kind.Text, name, System.currentTimeMillis(), state, text = text,
+        )
+    }
+
+    fun sendLastPhoto() {
+        work.execute { roll.lastPhoto()?.let { send(listOf(it)) } }
+    }
+
+    override fun cancel(id: String) = work.execute {
+        server { cancel(id) }
+        cancelled(id)
+    }
+
+    override fun remove(id: String) = work.execute {
+        if (synchronized(lock) { recs.any { !it.over && (it.item.id == id || it.item.batch == id) } }) {
+            server { cancel(id) }
+            cancelled(id)
+        }
+        take { it.item.id == id || it.item.batch == id }
+    }
+
+    private fun take(which: (Rec) -> Boolean) {
+        val gone = edit { recs.filter(which).also { recs.removeAll(it.toSet()) } }
+        for (rec in gone) {
+            inbox.drop(rec.item.id)
+            discard(rec)
+        }
+    }
+
+    override fun retry(id: String) {
+        work.execute {
+            val rec = find(id) ?: return@execute
+            val item = rec.item
+            if (item.direction != Direction.ToLaptop || item.state != ItemState.Failed) return@execute
+            if (item.uri == null && item.text == null) return@execute
+            store.cancel(id)
+            server { cancel(id) }
+            val new = newId(if (item.text != null) "t" else "s")
+            rec.item = item.copy(
+                id = new, state = ItemState.Waiting, why = null, done = 0, bytesPerSecond = 0,
+                at = System.currentTimeMillis(),
+            )
+            edit {
+                recs.remove(rec)
+                recs.add(0, rec)
+            }
+            val text = item.text
+            if (text != null) server { text(OutText(new, text)) } else {
+                val offer = offerOf(rec)
+                server { offer(offer) }
+            }
+        }
+    }
+
+    // Screens
+
+    override fun loadMoreShots() = roll.more()
+
+    private fun rollChanged(all: List<Shot>, added: List<Shot>, gone: List<String>) {
+        shots.value = all
+        if (!prefs.value.shotsOnLaptop) return
+        if (gone.isNotEmpty()) server { shotsGone(gone) }
+        if (added.isNotEmpty() && link.value == LinkState.Connected) {
+            val info = roll.info(added, 60)
+            server { shotsAdded(info) }
+        }
+    }
+
+    override fun refresh() {
+        work.execute {
+            photoAccess.value = roll.access()
+            val notifications = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            health.value = Health(power.isIgnoringBatteryOptimizations(context.packageName), notifications)
+            addresses.value = localAddresses()
+            roll.reload()
+            server { statusChanged() }
+        }
+    }
+
+    override fun update(prefs: Prefs) {
+        this.prefs.value = prefs
+        store.prefs = prefs
+        server { statusChanged() }
+    }
+
+    override fun openPairing() {
+        pairingOpen = true
+        multicast.acquire()
+        server {
+            start()
+            openPairing()
+        }
+    }
+
+    override fun closePairing() {
+        pairingOpen = false
+        multicast.release()
+        pairing.value = Pairing.Closed
+        server {
+            closePairing()
+            if (store.peer == null) stop()
+        }
+    }
+
+    override fun answerPairing(yes: Boolean) = server { answerPairing(yes) }
+
+    override fun forget() = server { forget() }
+
+    /** Server, foreground service and the rest that only exists while paired. */
+    fun startLink() {
+        val peer = store.peer ?: return
+        server { start() }
+        LinkService.start(context)
+        LinkService.watch(context)
+        publishShortcut(context, peer.name)
+    }
+
+    // PhoneHost
+
+    override val name: String
+        get() = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.ifBlank { null } ?: Build.MODEL
+
+    override val app: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1"
+
+    override fun peer(): Peer? = store.peer
+
+    override fun savePeer(peer: Peer) {
+        store.peer = peer
+        laptop.value = peer.name
+        link.value = LinkState.Searching
+        main.post { startLink() }
+    }
+
+    override fun forgetPeer() {
+        store.peer = null
+        laptop.value = null
+        link.value = LinkState.Unpaired
+        val dropped = edit {
+            val theirs = recs.filter { it.item.direction == Direction.FromLaptop || it.item.state != ItemState.Done }
+            recs.removeAll(theirs.toSet())
+            theirs
+        }
+        dropped.forEach(::discard)
+        store.partialIds().forEach(inbox::drop)
+        store.dropCancels()
+        removeShortcut(context)
+        // Later, so a `forget` frame still gets out; not at all if the owner is pairing again.
+        control.schedule({
+            if (store.peer == null) {
+                if (!pairingOpen) server.stop()
+                main.post { if (store.peer == null) LinkService.stop(context) }
+            }
+        }, 1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    override fun status() = PhoneStatus(
+        battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses(),
+    )
+
+    private fun waiting() = synchronized(lock) {
+        recs.filter { it.item.direction == Direction.ToLaptop && !it.over }.asReversed()
+    }
+
+    override fun waitingOffers(): List<Offer> =
+        waiting().filter { it.item.text == null && it.item.uri != null }.map(::offerOf)
+
+    override fun waitingTexts(): List<OutText> = waiting().mapNotNull { rec -> rec.item.text?.let { OutText(rec.item.id, it) } }
+
+    override fun open(id: String, offset: Long): Opened {
+        touch()
+        if (id.startsWith("m-")) {
+            return if (prefs.value.shotsOnLaptop) roll.open(id, offset) else Opened.No("denied")
+        }
+        val rec = find(id)
+        val item = rec?.item
+        if (rec == null || item == null || item.direction != Direction.ToLaptop || item.uri == null) return Opened.No("gone")
+        var uri = rec.copy?.let(Uri::fromFile) ?: item.uri
+        if (uri.authority == MediaStore.AUTHORITY &&
+            context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ) {
+            // Only camera roll uris have an unredacted original.
+            uri = runCatching { MediaStore.setRequireOriginal(uri).also { context.contentResolver.openFileDescriptor(it, "r")!!.close() } }
+                .getOrDefault(uri)
+        }
+        return try {
+            val source = fileSource(context, uri, offset, item.name, item.mime ?: "application/octet-stream", rec.mtime) { paused(id) }
+            edit { rec.item = rec.item.copy(state = ItemState.Moving, why = null, done = offset) }
+            Opened.Ready(source)
+        } catch (e: Exception) {
+            val why = if (e is FileNotFoundException || e is SecurityException) "gone" else "unreadable"
+            fail(id, why)
+            Opened.No(why)
+        }
+    }
+
+    override fun sent(id: String, done: Long, size: Long) = progress(id, done, size)
+
+    override fun received(id: String, done: Long, size: Long) = progress(id, done, size)
+
+    private fun progress(id: String, done: Long, size: Long) {
+        touch()
+        val rec = find(id) ?: return
+        if (rec.over) return
+        edit(save = false) {
+            val speed = rec.pace.add(done - rec.item.done)
+            rec.item = rec.item.copy(state = ItemState.Moving, done = done, size = size, bytesPerSecond = speed)
+        }
+    }
+
+    /** A pipe closed before the end. */
+    override fun paused(id: String) {
+        val rec = find(id) ?: return
+        if (rec.item.state == ItemState.Moving && rec.item.done < rec.item.size) {
+            edit { rec.item = rec.item.copy(state = ItemState.Waiting, bytesPerSecond = 0) }
+        }
+    }
+
+    override fun delivered(id: String) {
+        val rec = find(id) ?: return
+        if (rec.item.direction != Direction.ToLaptop) return
+        thumbs.remove(id)
+        edit {
+            rec.item = rec.item.copy(
+                state = ItemState.Done, why = null, done = rec.item.size, bytesPerSecond = 0, at = System.currentTimeMillis(),
+            )
+            shrinkOutbox()
+        }
+    }
+
+    private fun shrinkOutbox() {
+        var total = recs.sumOf { if (it.copy != null) it.item.size else 0 }
+        for (rec in recs.filter { it.copy != null && it.item.state == ItemState.Done }.sortedBy { it.item.at }) {
+            if (total <= OUTBOX_LIMIT) return
+            outbox.delete(rec.copy!!)
+            total -= rec.item.size
+            rec.copy = null
+            rec.item = rec.item.copy(uri = null)
+        }
+    }
+
+    private fun fail(id: String, why: String): Rec? {
+        val rec = find(id) ?: return null
+        edit { rec.item = rec.item.copy(state = ItemState.Failed, why = why, bytesPerSecond = 0) }
+        return rec
+    }
+
+    override fun failed(id: String, why: String) {
+        val rec = fail(id, why) ?: return
+        if (rec.item.direction == Direction.FromLaptop) {
+            inbox.drop(id)
+            if (!front) notices.failed(rec.item)
+        }
+    }
+
+    /** Stopped here or on the laptop. */
+    override fun cancelled(id: String) {
+        store.cancel(id)
+        inbox.drop(id)
+        take { it.item.id == id || it.item.batch == id && !it.over }
+    }
+
+    override fun linkChanged(connected: Boolean) {
+        if (connected) {
+            link.value = LinkState.Connected
+            store.cancels().forEach { id -> server { cancel(id) } }
+        } else {
+            link.value = if (store.peer == null) LinkState.Unpaired else LinkState.Searching
+            edit {
+                recs.filter { it.item.state == ItemState.Moving }
+                    .forEach { it.item = it.item.copy(state = ItemState.Waiting, bytesPerSecond = 0) }
+            }
+        }
+    }
+
+    override fun pairing(state: PairState) {
+        pairing.value = when (state) {
+            PairState.Closed -> Pairing.Closed
+            PairState.Looking -> Pairing.Looking
+            is PairState.Compare -> Pairing.Compare(state.laptop, state.code, state.saidYes)
+            is PairState.Failed -> Pairing.Failed(state.why)
+        }
+    }
+
+    override fun shots(before: Long?, limit: Int): List<ShotInfo> =
+        if (prefs.value.shotsOnLaptop) roll.shots(before, limit) else emptyList()
+
+    override fun log(line: String) {
+        if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.d("Trey", line)
+    }
+
+    // Files from the laptop
+
+    override fun receive(put: Put): Receive {
+        touch()
+        val answer = inbox.receive(put)
+        // Saved before, but the chip missed it.
+        if (answer is Receive.Saved) find(put.id)?.takeIf { !it.over }?.let { rec ->
+            edit { rec.item = rec.item.copy(state = ItemState.Done, done = put.size) }
+        }
+        return answer
+    }
+
+    private fun incoming(put: Put, mime: String, state: ItemState, done: Long, why: String? = null, uri: Uri? = null, name: String = put.name): Rec {
+        val item = BarItem(
+            put.id, Direction.FromLaptop, kindOf(mime), name, System.currentTimeMillis(), state,
+            size = put.size, done = done, why = why, uri = uri, mime = mime, batch = put.batch?.id, of = put.batch?.of ?: 1,
+        )
+        return Rec(item, batch = put.batch).also(::add)
+    }
+
+    override fun started(put: Put, mime: String, offset: Long) {
+        if (!store.cancelled(put.id, put.batch?.id)) incoming(put, mime, ItemState.Moving, offset)
+    }
+
+    override fun saved(put: Put, mime: String, uri: Uri, name: String) {
+        val rec = incoming(put, mime, ItemState.Done, put.size, uri = uri, name = name)
+        if (!front) notices.arrived(rec.item) {
+            synchronized(lock) { recs.map { it.item }.filter { it.thing == rec.item.thing && it.state == ItemState.Done } }
+        }
+    }
+
+    override fun broken(put: Put, mime: String, why: String) {
+        if (store.cancelled(put.id, put.batch?.id)) return
+        val rec = incoming(put, mime, ItemState.Failed, 0, why)
+        if (!front) notices.failed(rec.item)
+    }
+
+    override fun text(id: String, text: String, how: String) {
+        if (prefs.value.clipboardFromLaptop) main.post {
+            runCatching {
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Trey", text))
+            }
+        }
+        if (how != "share" || store.finished(id) != null) return
+        val rec = Rec(textItem(id, text.take(MAX_TEXT), Direction.FromLaptop, ItemState.Done))
+        add(rec)
+        store.finish(id, "")
+        if (!front) notices.arrived(rec.item) { emptyList() }
+    }
+
+    // The phone's own state
+
+    /** Holds the CPU and Wi-Fi awake until 3 s after the last byte. */
+    private fun touch() = synchronized(wake) {
+        wake.acquire(10 * 60_000L)
+        fast.acquire()
+        main.removeCallbacks(rest)
+        main.postDelayed(rest, 3000)
+    }
+
+    private val rest = Runnable {
+        synchronized(wake) {
+            if (wake.isHeld) wake.release()
+            if (fast.isHeld) fast.release()
+        }
+    }
+
+    private fun watchBattery() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = batteryIs(intent)
+        }
+        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::batteryIs)
+    }
+
+    private fun batteryIs(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else null
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val plugged = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        if (percent == battery && plugged == charging) return
+        battery = percent
+        charging = plugged
+        server { if (boundPort != 0) statusChanged() }
+    }
+
+    private val networkChanged = Runnable {
+        val now = localAddresses()
+        addresses.value = now
+        server {
+            addressesAre(now)
+            statusChanged()
+        }
+    }
+
+    private fun watchNetworks() {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private fun soon() {
+                main.removeCallbacks(networkChanged)
+                main.postDelayed(networkChanged, 500)
+            }
+
+            override fun onAvailable(network: Network) = soon()
+            override fun onLost(network: Network) = soon()
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = soon()
+        }
+        // VPNs too: Tailscale is one of the lanes.
+        val all = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        runCatching { connectivity.registerNetworkCallback(all, callback) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun localAddresses(): List<String> = runCatching {
+        val mobile = connectivity.allNetworks.mapNotNull { network ->
+            val can = connectivity.getNetworkCapabilities(network)
+            val cellular = can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !can.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            if (cellular) connectivity.getLinkProperties(network)?.interfaceName else null
+        }.toSet()
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { face -> face.isUp && !face.isLoopback && face.name !in mobile && MOBILE_PREFIXES.none { face.name.startsWith(it) } }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapNotNull { it.hostAddress }
+    }.getOrDefault(emptyList())
+
+    // Last: the callbacks registered here may use anything above.
+    init {
+        restore()
+        photoAccess.value = roll.access()
+        watchBattery()
+        watchNetworks()
+        refresh()
+    }
+}

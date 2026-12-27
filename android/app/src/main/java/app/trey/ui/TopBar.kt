@@ -69,10 +69,13 @@ fun TopBar(
             delay(20_000)
         }
     }
+    // Not on every progress step: thousands of files may be on their way.
+    val sets = remember(items) { things(items) }
     // A new chip goes in front; asked before layout, or the row stays on the old first one.
-    val newest = items.firstOrNull()?.id
+    val newest = sets.firstOrNull()?.first()?.thing
     remember(newest) {
         Snapshot.withoutReadObservation { if (row.firstVisibleItemIndex == 0) row.requestScrollToItem(0) }
+        newest
     }
 
     Column(
@@ -122,10 +125,11 @@ fun TopBar(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items, key = { it.id }) { item ->
+                items(sets, key = { it.first().thing }) { set ->
+                    val item = set.first()
                     Chip(
-                        item, connected, now, bar,
-                        arrives = { item.direction == Direction.FromLaptop && item.at >= since && arrived.add(item.id) },
+                        set, connected, now, bar,
+                        arrives = { item.direction == Direction.FromLaptop && item.at >= since && arrived.add(item.thing) },
                         say = say,
                         modifier = Modifier.animateItem(placementSpec = openSpring()),
                     )

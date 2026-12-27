@@ -39,14 +39,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.trey.R
 import kotlinx.coroutines.delay
 
 private val shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
 
 /** The share screen: a small black bar out of the top edge. It leaves by itself once [progress] is null. */
 @Composable
-fun EdgeBar(title: String, status: String, thumb: ImageBitmap?, progress: Float?, onGone: () -> Unit) {
+fun EdgeBar(title: String, status: String, icon: Int, thumb: ImageBitmap?, progress: Float?, onGone: () -> Unit) {
     val reduced = reducedMotion()
     // 0 is above the edge, 1 is out.
     val out = remember { Animatable(0f) }
@@ -83,7 +82,7 @@ fun EdgeBar(title: String, status: String, thumb: ImageBitmap?, progress: Float?
                 val well = Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))
                 if (thumb != null) Image(thumb, null, well, contentScale = ContentScale.Crop)
                 else Box(well.background(Fill1), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_file_text), null, Modifier.size(20.dp))
+                    Icon(painterResource(icon), null, Modifier.size(20.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

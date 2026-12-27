@@ -29,16 +29,52 @@ fun length(ms: Long): String {
     else String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }
 
-private fun speed(bytes: Long) = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB/s"
-    else -> "${bytes / 1000} KB/s"
+// Slower than that it is a heap of tiny files: their count says more.
+private fun rate(bytes: Long) = when {
+    bytes >= 1_000_000 -> ", ${bytes / 1_000_000} MB/s"
+    bytes >= 100_000 -> ", ${bytes / 1000} KB/s"
+    else -> ""
 }
 
 fun BarItem.fraction(): Float = if (size > 0) (done.toFloat() / size).coerceIn(0f, 1f) else 0f
 
+/** More than three files sent in one move are one thing on the bar. */
+fun things(items: List<BarItem>): List<List<BarItem>> = items.groupBy(BarItem::thing).values.toList()
+
+/** The id of what this belongs to on the bar: a batch or itself. */
+val BarItem.thing: String get() = batch.takeIf { of > 3 } ?: id
+
+private val BarItem.over get() = state == ItemState.Done || state == ItemState.Failed
+
+// The phone learns of the laptop's files one by one, the laptop said how many there will be.
+private fun List<BarItem>.total() = if (all { it.over }) size else maxOf(size, first().of)
+
+fun List<BarItem>.title(): String = when {
+    total() == 1 || first().of <= 3 -> first().name
+    all { it.kind == Kind.Photo } -> "${total()} photos"
+    all { it.kind == Kind.Video } -> "${total()} videos"
+    else -> "${total()} files"
+}
+
+fun List<BarItem>.fraction(): Float =
+    if (size == 1 && first().of <= 3) first().fraction()
+    else sumOf { if (it.over) 1.0 else it.fraction().toDouble() }.toFloat() / total()
+
+fun List<BarItem>.status(connected: Boolean, now: Long): String {
+    if (total() == 1 || first().of <= 3) return first().status(connected, now)
+    val failed = count { it.state == ItemState.Failed }
+    return when {
+        any { it.state == ItemState.Moving } ->
+            "${count { it.state == ItemState.Done }} of ${total()}" + rate(maxOf { it.bytesPerSecond })
+        any { it.state == ItemState.Waiting } -> first { it.state == ItemState.Waiting }.status(connected, now)
+        failed > 0 -> "$failed of $size failed"
+        else -> first().status(connected, now)
+    }
+}
+
 fun BarItem.status(connected: Boolean, now: Long): String = when (state) {
-    ItemState.Waiting -> if (connected) "Waiting" else "Goes when the laptop is back"
-    ItemState.Moving -> "${(fraction() * 100).toInt()}%" + if (bytesPerSecond > 0) ", ${speed(bytesPerSecond)}" else ""
+    ItemState.Waiting -> if (connected) "Up next" else "Goes when the laptop is back"
+    ItemState.Moving -> "${(fraction() * 100).toInt()}%" + rate(bytesPerSecond)
     ItemState.Done -> (if (direction == Direction.FromLaptop) "From laptop, " else "On laptop, ") + ago(at, now)
     ItemState.Failed -> when (why) {
         "gone" -> if (direction == Direction.ToLaptop) "Could not read this file" else "No longer on the laptop"

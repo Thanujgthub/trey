@@ -1,5 +1,5 @@
 """Turns design/icons/*.svg and the logo into Android vector drawables, a WPF resource dictionary and trey.ico.
-Run after changing an icon:  python tools/icons.py
+Run after changing an icon, or after using one on the phone for the first time:  python tools/icons.py
 """
 import glob, os, re, struct, zlib
 import xml.etree.ElementTree as ET
@@ -84,6 +84,7 @@ def main():
     res = f'{ROOT}/android/app/src/main/res'
     for d in ('drawable', 'mipmap-anydpi'):
         os.makedirs(f'{res}/{d}', exist_ok=True)
+    kotlin = ''.join(open(k, encoding='utf-8').read() for k in glob.glob(f'{ROOT}/android/app/src/**/*.kt', recursive=True))
     os.makedirs(f'{ROOT}/windows/Trey/Assets', exist_ok=True)
 
     xaml = ['<!-- Made by tools/icons.py from design/icons. Do not edit. Stroke them: 24 grid, 1.75 wide, round caps and joins. -->',
@@ -91,7 +92,8 @@ def main():
     for file in sorted(glob.glob(f'{ROOT}/design/icons/*.svg')):
         name = os.path.basename(file)[:-4]
         paths = [to_path(e) for e in ET.parse(file).getroot().iter() if e.tag != f'{SVG}svg' and e.tag != f'{SVG}g']
-        android(name, paths, f'{res}/drawable')
+        if re.search(rf'\bic_{name.replace("-", "_")}\b', kotlin):  # Some are only on the laptop.
+            android(name, paths, f'{res}/drawable')
         key = 'Icon.' + ''.join(p.capitalize() for p in name.split('-'))
         # Each path starts at its own origin; a relative first move would otherwise continue from the last one.
         joined = ' '.join('M0 0' + p if p[0] == 'm' else p for p in paths)

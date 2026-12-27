@@ -1,11 +1,17 @@
 package app.trey.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +30,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +46,14 @@ import app.trey.R
 @Composable
 fun KeepAliveCard(health: Health, close: () -> Unit) {
     val context = LocalContext.current
+    var asked by remember { mutableLongStateOf(0L) }
+    // One tap asks for everything that is missing. This one first: only it comes back with an answer.
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Refused at once with no rationale: the dialog will not show any more.
+        val blocked = !granted && SystemClock.elapsedRealtime() - asked < 400 &&
+            (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) != true
+        if (!health.mayRunInBackground) allowBackground(context) else if (blocked) allowNotifications(context)
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -44,18 +62,30 @@ fun KeepAliveCard(health: Health, close: () -> Unit) {
             .padding(start = 16.dp, end = 4.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Keep it connected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(if (health.mayRunInBackground) "See what lands" else "Keep it connected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton(close) { Icon(painterResource(R.drawable.ic_x), "Close", Modifier.size(20.dp)) }
         }
         Text(
-            "Let Trey run in the background, so the two find each other with the screen off.",
+            if (health.mayRunInBackground) "Let Trey tell you what comes from your laptop while it is closed."
+            else "Let Trey run in the background, so the two find each other with the screen off.",
             Modifier.padding(end = 12.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = Ink2,
         )
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                { if (health.mayRunInBackground) allowNotifications(context) else allowBackground(context) },
+                {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        asked = SystemClock.elapsedRealtime()
+                        notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else if (!health.mayRunInBackground) {
+                        allowBackground(context)
+                    } else {
+                        allowNotifications(context)
+                    }
+                },
                 Modifier.heightIn(min = 48.dp),
             ) { Text("Allow") }
             if (Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")) {

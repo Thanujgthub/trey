@@ -27,6 +27,8 @@ data class BarItem(
     val text: String? = null,
     /** Same value for things sent in one move. */
     val batch: String? = null,
+    /** How many things that move was about. */
+    val of: Int = 1,
 )
 
 /** A photo or video in this phone's camera roll. */
@@ -79,8 +81,12 @@ interface TreyBar {
     fun send(shots: List<Shot>)
     fun send(uris: List<Uri>, mime: String? = null)
     fun sendText(text: String)
+
+    /** [id] is a thing or a batch: then what is left of it. */
     fun cancel(id: String)
     fun retry(id: String)
+
+    /** [id] is a thing or a batch. What has not crossed yet is cancelled. */
     fun remove(id: String)
     fun loadMoreShots()
 

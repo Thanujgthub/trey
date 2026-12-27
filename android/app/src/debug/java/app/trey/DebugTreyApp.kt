@@ -2,24 +2,24 @@ package app.trey
 
 import android.app.Activity
 import android.app.Application.ActivityLifecycleCallbacks
-import android.content.Intent
 import android.os.Bundle
 
-/** Debug builds run on DemoBar. `am start -S -n app.trey/.MainActivity --es demo away` picks a scene. */
+/** `am start -S -n app.trey/.MainActivity --es demo away` swaps the real bar for DemoBar. */
 class DebugTreyApp : TreyApp() {
-    private val demo by lazy { DemoBar(this) }
-    override val bar: TreyBar get() = demo
+    private var demo: DemoBar? = null
+    override val bar: TreyBar get() = demo ?: live
 
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                 if (activity !is MainActivity) return
-                val scene = activity.intent.getStringExtra("demo") ?: return
-                demo.scene(scene)
-                if (scene == "share" && savedInstanceState == null) {
-                    activity.startActivity(Intent(activity, ShareDemoActivity::class.java))
+                val scene = activity.intent.getStringExtra("demo")
+                if (scene == null) {
+                    demo = null
+                    return
                 }
+                (demo ?: DemoBar(this@DebugTreyApp).also { demo = it }).scene(scene)
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

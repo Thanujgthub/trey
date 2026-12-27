@@ -43,11 +43,11 @@ import app.trey.Kind
 import app.trey.R
 import app.trey.TreyBar
 
-/** [arrives] is true once for a thing that came from the laptop while the screen was up. */
+/** One thing on the bar, or files that moved together. [arrives] is true once for a thing that came from the laptop while the screen was up. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Chip(
-    item: BarItem,
+    set: List<BarItem>,
     connected: Boolean,
     now: Long,
     bar: TreyBar,
@@ -60,8 +60,10 @@ fun Chip(
     var menu by remember { mutableStateOf(false) }
     val drop = remember { Animatable(if (!reduced && arrives()) -1.5f else 0f) }
     LaunchedEffect(Unit) { drop.animateTo(0f, openSpring()) }
+    // The first one stays the picture of its batch while the others follow.
+    val item = set.last()
     // A file still coming from the laptop is not whole yet.
-    val whole = item.direction == Direction.ToLaptop || item.state == ItemState.Done
+    val whole = set.filter { it.direction == Direction.ToLaptop || it.state == ItemState.Done }
     val px = with(LocalDensity.current) { 40.dp.roundToPx() }
 
     Box(modifier.graphicsLayer { translationY = drop.value * size.height }) {
@@ -74,7 +76,7 @@ fun Chip(
                     onClickLabel = if (item.kind == Kind.Text) "Copy" else "Open",
                     onLongClickLabel = "More",
                     onLongClick = { menu = true },
-                    onClick = { if (whole) openItem(context, item)?.let(say) },
+                    onClick = { whole.lastOrNull()?.let { openItem(context, it) }?.let(say) },
                 )
                 .heightIn(min = 58.dp)
                 .widthIn(max = 300.dp)
@@ -82,21 +84,21 @@ fun Chip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val picture = item.uri.takeIf { whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
+            val picture = item.uri.takeIf { item in whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
             Thumb(picture, px, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) {
                 Icon(painterResource(item.kind.icon), null, Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
-                    item.name,
+                    set.title(),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Status(item, connected, now)
-                if (item.state == ItemState.Moving) {
+                Status(set, connected, now)
+                if (set.any { it.state == ItemState.Moving }) {
                     LinearProgressIndicator(
-                        progress = { item.fraction() },
+                        progress = { set.fraction() },
                         modifier = Modifier.padding(top = 3.dp).size(width = 120.dp, height = 2.dp),
                         color = Ink,
                         trackColor = Fill2,
@@ -106,23 +108,25 @@ fun Chip(
                 }
             }
         }
-        ChipMenu(context, item, whole, menu, bar, say) { menu = false }
+        ChipMenu(context, set, whole, menu, bar, say) { menu = false }
     }
 }
 
 @Composable
-private fun Status(item: BarItem, connected: Boolean, now: Long) {
-    val color = if (item.state == ItemState.Failed) Fail else Ink2
+private fun Status(set: List<BarItem>, connected: Boolean, now: Long) {
+    val busy = set.any { it.state == ItemState.Moving || it.state == ItemState.Waiting }
+    val failed = !busy && set.any { it.state == ItemState.Failed }
+    val color = if (failed) Fail else Ink2
     val icon = when {
-        item.state == ItemState.Failed -> R.drawable.ic_triangle_alert
-        item.state != ItemState.Done -> null
-        item.direction == Direction.FromLaptop -> R.drawable.ic_arrow_down
+        busy -> null
+        failed -> R.drawable.ic_triangle_alert
+        set.first().direction == Direction.FromLaptop -> R.drawable.ic_arrow_down
         else -> R.drawable.ic_check
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.size(12.dp), tint = color)
         Text(
-            item.status(connected, now),
+            set.status(connected, now),
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = color,
             maxLines = 2,
@@ -134,8 +138,8 @@ private fun Status(item: BarItem, connected: Boolean, now: Long) {
 @Composable
 private fun ChipMenu(
     context: Context,
-    item: BarItem,
-    whole: Boolean,
+    set: List<BarItem>,
+    whole: List<BarItem>,
     open: Boolean,
     bar: TreyBar,
     say: (String) -> Unit,
@@ -150,12 +154,16 @@ private fun ChipMenu(
             act()?.let(say)
         },
     )
-    if (whole && item.kind != Kind.Text) entry("Open", R.drawable.ic_external_link) { openItem(context, item) }
-    if (whole) entry("Share", R.drawable.ic_share_2) { shareItem(context, item) }
+    val item = set.first()
+    if (whole.isNotEmpty() && item.kind != Kind.Text) entry("Open", R.drawable.ic_external_link) { openItem(context, whole.last()) }
+    // Android takes no more at once.
+    if (whole.size in 1..500) entry("Share", R.drawable.ic_share_2) { share(context, whole) }
     if (item.text != null) entry("Copy", R.drawable.ic_copy) { copyItem(context, item) }
-    if (item.state == ItemState.Failed) entry("Try again", R.drawable.ic_rotate_cw) { bar.retry(item.id); null }
-    if (item.state == ItemState.Waiting || item.state == ItemState.Moving) {
-        entry("Cancel", R.drawable.ic_x) { bar.cancel(item.id); null }
+    // Only the laptop can send its own files again.
+    val failed = set.filter { it.state == ItemState.Failed && it.direction == Direction.ToLaptop }
+    if (failed.isNotEmpty()) entry("Try again", R.drawable.ic_rotate_cw) { failed.forEach { bar.retry(it.id) }; null }
+    if (set.any { it.state == ItemState.Waiting || it.state == ItemState.Moving }) {
+        entry("Cancel", R.drawable.ic_x) { bar.cancel(item.thing); null }
     }
-    entry("Remove", R.drawable.ic_trash_2) { bar.remove(item.id); null }
+    entry("Remove", R.drawable.ic_trash_2) { bar.remove(item.thing); null }
 }
