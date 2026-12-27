@@ -72,9 +72,7 @@ public partial class OpenView : UserControl
     /// <summary>One chip for each thing; more than three files sent together are one thing. Also refreshes the relative times.</summary>
     internal void ShowItems()
     {
-        var things = trey.Items.GroupBy(i => i.Batch ?? i.Id)
-            .SelectMany(g => g.Count() > 3 ? [(g.Key, Set: g.ToArray())] : g.Select(i => (Key: i.Id, Set: new[] { i })))
-            .Take(MaxChips).ToList();
+        var things = trey.Items.GroupBy(i => i.Thing).Take(MaxChips).Select(g => (g.Key, Set: g.ToArray())).ToList();
         Empty.Visibility = things.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var keep = things.Select(t => t.Key).ToHashSet();
         foreach (var key in chips.Keys.Where(key => !keep.Contains(key)).ToList()) chips.Remove(key);

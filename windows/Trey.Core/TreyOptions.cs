@@ -4,6 +4,9 @@ namespace Trey.Core;
 
 public sealed record TreyOptions(string DataFolder, string LaptopName, string AppVersion, string DefaultReceivedFolder)
 {
+    /// <summary>The adb.exe that came with Trey, for the cable.</summary>
+    public string? Adb { get; init; }
+
     /// <summary>Tests only: dial just these, no searching, no broadcast.</summary>
     public IReadOnlyList<IPEndPoint>? OnlyEndpoints { get; init; }
 

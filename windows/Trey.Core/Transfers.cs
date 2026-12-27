@@ -11,6 +11,27 @@ internal sealed class Job(string id, CancellationToken stop)
     public long Remaining;
 }
 
+/// <summary>Bytes a second of one thing, however many files and pipes it is.</summary>
+internal sealed class Pace
+{
+    readonly Lock _gate = new();
+    long _since, _last, _bytes, _speed;
+
+    public long Add(long count)
+    {
+        lock (_gate)
+        {
+            var now = Environment.TickCount64;
+            // It stood still: start over.
+            if (now - _last > 1000) (_since, _bytes, _speed) = (now, 0, 0);
+            else _bytes += count;
+            _last = now;
+            if (now - _since >= 500) (_speed, _since, _bytes) = (_bytes * 1000 / (now - _since), now, 0);
+            return _speed;
+        }
+    }
+}
+
 /// <summary>Up to four pipes working through fetches first, then the waiting items, oldest first.</summary>
 internal sealed class Transfers(TreyEngine engine)
 {
@@ -222,30 +243,28 @@ internal sealed class Transfers(TreyEngine engine)
         }
     }
 
-    /// <summary>Counts bytes, works out the speed and reports both.</summary>
-    static Action<long> Meter(Job job, long size, long from, Action<long, long> report)
+    static Action<long> Meter(Job job, long size, long from, Action<long> report)
     {
-        long done = from, markBytes = from, markTime = Environment.TickCount64, speed = 0, started = markTime;
+        var done = from;
         job.Remaining = size - from;
         return n =>
         {
             done += n;
             job.Remaining = size - done;
-            var now = Environment.TickCount64;
-            if (now - markTime >= 500)
-            {
-                speed = (done - markBytes) * 1000 / (now - markTime);
-                (markBytes, markTime) = (done, now);
-            }
-            else if (speed == 0 && now > started) speed = (done - from) * 1000 / (now - started);
-            report(done, speed);
+            report(done);
         };
     }
 
-    Action<long> ItemMeter(Job job, long size, long from)
+    Action<long> ItemMeter(Job job, Entry entry, long size, long from)
     {
         Items.Update(job.Id, i => i with { State = ItemState.Moving, Size = size, Done = from, Why = null });
-        return Meter(job, size, from, (done, speed) => Items.Update(job.Id, i => i with { Done = done, BytesPerSecond = speed }, progress: true));
+        var last = from;
+        return Meter(job, size, from, done =>
+        {
+            var speed = entry.Pace.Add(done - last);
+            last = done;
+            Items.Update(job.Id, i => i with { Done = done, BytesPerSecond = speed }, progress: true);
+        });
     }
 
     async Task PutAsync(Job job, Entry entry, Pipe pipe)
@@ -268,11 +287,11 @@ internal sealed class Transfers(TreyEngine engine)
             // Changed since it was queued: a new thing under a new id, so no stale partial is continued.
             var old = entry.Item.Id;
             if (Items.Remove(old) is null) return;
-            await engine.Link.SendAsync(new JsonObject { ["t"] = "cancel", ["id"] = old });
+            await engine.SendCancelAsync(old);
             Items.Add(new Entry
             {
                 Item = entry.Item with { Id = TreyEngine.NewId("p"), Size = size, Done = 0, State = ItemState.Waiting, BytesPerSecond = 0 },
-                Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN, BatchOf = entry.BatchOf,
+                Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN,
             });
             return;
         }
@@ -282,13 +301,13 @@ internal sealed class Transfers(TreyEngine engine)
             ["t"] = "put", ["id"] = job.Id, ["name"] = entry.Item.Name, ["dir"] = entry.Dir,
             ["mime"] = entry.Mime, ["size"] = size, ["mtime"] = mtime,
         };
-        if (entry.Item.Batch is { } batch) request["batch"] = new JsonObject { ["id"] = batch, ["n"] = entry.BatchN, ["of"] = entry.BatchOf };
+        if (entry.Item.Batch is { } batch) request["batch"] = new JsonObject { ["id"] = batch, ["n"] = entry.BatchN, ["of"] = entry.Item.BatchOf };
         var reply = await pipe.AskAsync(request);
         if (reply.Str("t") == "go")
         {
             var offset = reply.Num("offset");
             if (offset < 0 || offset > size) throw new Final("bad");
-            var moved = ItemMeter(job, size, offset);
+            var moved = ItemMeter(job, entry, size, offset);
             file.Position = offset;
             await pipe.SendAsync(file, size - offset, moved);
             reply = await pipe.ReadAsync();
@@ -365,7 +384,7 @@ internal sealed class Transfers(TreyEngine engine)
                 entry.Mtime = mtime;
                 Items.Update(job.Id, i => i with { Size = size });
             },
-            (size, from) => ItemMeter(job, size, from));
+            (size, from) => ItemMeter(job, entry, size, from));
 
         job.Cancel.Token.ThrowIfCancellationRequested();
         string target;
@@ -387,7 +406,7 @@ internal sealed class Transfers(TreyEngine engine)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
         await DownloadAsync(pipe, fetch.Shot.Id, partial, () => (fetch.Size, fetch.Mtime),
             (size, mtime) => (fetch.Size, fetch.Mtime) = (size, mtime),
-            (size, from) => Meter(job, size, from, (done, _) => fetch.Report(size == 0 ? 1 : (double)done / size)));
+            (size, from) => Meter(job, size, from, done => fetch.Report(size == 0 ? 1 : (double)done / size)));
         try
         {
             if (fetch.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(fetch.Mtime, 253402300799999)).UtcDateTime);

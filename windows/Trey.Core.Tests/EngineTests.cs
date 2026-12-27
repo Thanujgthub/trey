@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json.Nodes;
 using Xunit.Abstractions;
@@ -37,7 +38,7 @@ public class EngineTests(ITestOutputHelper output)
     {
         await using var rig = new Rig();
         using var stranger = new TestPhone(Path.Combine(rig.Root, "stranger"));
-        var net = new Net(rig.Start().Identity, 0, TimeSpan.FromSeconds(1.5));
+        var net = new Net(rig.Start().Identity, new AdbServer(0, null), TimeSpan.FromSeconds(1.5));
         await Assert.ThrowsAsync<System.Security.Authentication.AuthenticationException>(
             () => net.ConnectAsync(Target.Of(stranger.EndPoint), rig.Phone.Identity.Pin, default));
         Assert.Empty(stranger.Messages);
@@ -288,10 +289,15 @@ public class EngineTests(ITestOutputHelper output)
         await Task.Delay(100);
         Assert.Equal(2, rig.Phone.Of("photos").Count());
 
-        var fresh = rig.Phone.AddShot("m-new", 1_800_000_001_000, data);
-        await rig.Phone.SendAsync(new JsonObject { ["t"] = "shot.new", ["items"] = new JsonArray(fresh.DeepClone()) });
+        // A burst in one second, in two frames, newest first.
+        foreach (var id in new[] { "m-101", "m-100", "m-99" })
+        {
+            var fresh = rig.Phone.AddShot(id, 1_800_000_001_000, data);
+            await rig.Phone.SendAsync(new JsonObject { ["t"] = "shot.new", ["items"] = new JsonArray(fresh.DeepClone()) });
+        }
         await rig.Phone.SendAsync(new JsonObject { ["t"] = "shot.gone", ["ids"] = new JsonArray("m-0", "m-1") });
-        await Until(() => engine.Shots.Count == 44 && engine.Shots[0].Id == "m-new");
+        await Until(() => engine.Shots.Count == 46);
+        Assert.Equal(["m-101", "m-100", "m-99", "m-2"], engine.Shots.Take(4).Select(s => s.Id));
 
         var shot = engine.Shots[1];
         var both = await Task.WhenAll(engine.FetchAsync(shot), engine.FetchAsync(shot));
@@ -423,6 +429,85 @@ public class EngineTests(ITestOutputHelper output)
         engine.Cancel(id);
         Assert.Empty(engine.Items);
         await Until(() => { lock (rig.Removed) return rig.Removed.Contains(id); });
+
+        // The phone was away: it hears of it once it is back, also after a restart.
+        await engine.DisposeAsync();
+        rig.Pair();
+        await rig.Connected();
+        await Until(() => rig.Phone.Of("cancel").Any());
+        Assert.Equal(id, rig.Phone.Of("cancel").Single().Str("id"));
+    }
+
+    [Fact]
+    public async Task ABatchIsCancelledWithOneWord()
+    {
+        await using var rig = new Rig();
+        rig.Phone.CutPutAfter = 0;
+        var engine = await rig.Connected();
+        var files = Enumerable.Range(0, 20).Select(n => rig.Make($"{n}.bin", Bytes(3_000_000))).ToArray();
+        engine.SendFiles(files);
+        await Until(() => engine.Items.Count == 20);
+        Assert.All(engine.Items, i => Assert.Equal(20, i.BatchOf));
+        var batch = engine.Items[0].Batch!;
+        engine.Cancel(batch);
+        Assert.DoesNotContain(engine.Items, i => i.State is ItemState.Waiting or ItemState.Moving);
+        await Until(() => rig.Phone.Of("cancel").Any());
+        Assert.Equal(batch, rig.Phone.Of("cancel").Single().Str("id"));
+
+        engine.SendFiles(files);
+        await Until(() => engine.Items.Count(i => i.Batch != batch) == 20);
+        batch = engine.Items[0].Batch!;
+        await rig.Phone.SendAsync(new JsonObject { ["t"] = "cancel", ["id"] = batch });
+        await Until(() => !engine.Items.Any(i => i.State is ItemState.Waiting or ItemState.Moving));
+    }
+
+    [Fact]
+    public async Task OnlyWholeThingsLeaveTheList()
+    {
+        await using var rig = new Rig();
+        var list = rig.Start().ItemList;
+        void Add(string name, int files, int waiting = 0)
+        {
+            for (var n = 0; n < files; n++)
+                list.Add(new Entry
+                {
+                    Item = new BarItem
+                    {
+                        Id = $"p-{name}-{n}", Direction = Direction.ToPhone, Kind = ItemKind.File, Name = name, At = DateTimeOffset.Now,
+                        Batch = name, BatchOf = files, State = n < waiting ? ItemState.Waiting : ItemState.Done,
+                    },
+                });
+        }
+        int Left(string name) => list.Items.Count(i => i.Batch == name);
+
+        Add("photo", 1);
+        Add("some", 2500);
+        Add("many", 3500);
+        list.Save();
+        Assert.Equal((1, 2500, 3500), (Left("photo"), Left("some"), Left("many")));
+        Add("running", 3500, waiting: 1);
+        Add("last", 1);
+        list.Save();
+        Assert.Equal((1, 2500, 0, 3500, 1), (Left("photo"), Left("some"), Left("many"), Left("running"), Left("last")));
+    }
+
+    [Fact]
+    public async Task StartsAndStopsItsOwnAdb()
+    {
+        const int port = 5099;
+        const string exe = @".tools\android-sdk\platform-tools\adb.exe";
+        if (!File.Exists(exe)) return;
+        var adb = new AdbServer(port, null);
+        var clock = Stopwatch.StartNew();
+        Assert.False(adb.Ready());
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 100);
+        adb.Start(exe);
+        await Until(adb.Ready);
+        // Looking around on Wi-Fi would make Windows ask about the firewall.
+        var before = IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners().Count(l => l.Port == 5353);
+        adb.Dispose();
+        await Until(() => !adb.Ready());
+        Assert.Equal(before, IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners().Count(l => l.Port == 5353));
     }
 
     [Fact]

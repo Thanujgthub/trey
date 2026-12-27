@@ -78,7 +78,7 @@ Messages on the link, any time, either direction unless marked:
 | `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` | the phone put a file on the bar, fetch it |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
-| `cancel` | both | `id` | the owner stopped it; both sides drop partial data |
+| `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Made while the link is down, it is sent after the next `welcome` |
 | `text` | both | `id text how` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item) |
 | `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
 | `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
@@ -92,7 +92,7 @@ Messages on the link, any time, either direction unless marked:
 
 **Thumb** in `offer`: same format, only for images and videos.
 
-**Batch**: `{"id":"b-…","n":3,"of":12}`, things put on the bar in one move. Only for showing them together.
+**Batch**: `{"id":"b-…","n":3,"of":12}`, things put on the bar in one move. For showing them together, `of` from the first one on, and for cancelling the rest.
 
 **Offers and texts survive.** The sender keeps an `offer` or a `how:"share"` text until it gets `got`, `failed` or `cancel`, across restarts, and sends all waiting ones again after every `welcome`. The receiver remembers the last 500 finished ids and answers a repeat with `got` straight away. `how:"copy"` texts are never repeated.
 

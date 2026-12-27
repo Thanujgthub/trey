@@ -118,7 +118,11 @@ internal sealed class Shots(TreyEngine engine)
 
     public void OnNew(JsonObject message)
     {
-        lock (_gate) if (Wanted) Set(Parse(message).Concat(All));
+        // A burst comes in several frames, newest first: by time, then by number, as the phone does.
+        lock (_gate)
+            if (Wanted)
+                Set(Parse(message).Concat(All).OrderByDescending(s => s.Taken)
+                    .ThenByDescending(s => s.Id.Length).ThenByDescending(s => s.Id, StringComparer.Ordinal));
     }
 
     public void OnGone(JsonObject message)

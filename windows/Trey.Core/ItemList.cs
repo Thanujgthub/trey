@@ -10,12 +10,12 @@ internal sealed class Entry
     public string Dir { get; set; } = "";
     public long Mtime { get; set; }
     public int BatchN { get; set; }
-    public int BatchOf { get; set; }
 
     /// <summary>Received folder the partial file was started in.</summary>
     public string? PartFolder { get; set; }
 
     internal long Raised;
+    internal Pace Pace = new();
 }
 
 internal sealed class ItemsFile
@@ -24,16 +24,21 @@ internal sealed class ItemsFile
 
     /// <summary>Shot id to the file it was kept as.</summary>
     public Dictionary<string, string> Kept { get; set; } = [];
+
+    /// <summary>Cancels the phone has not heard yet.</summary>
+    public List<string> Owed { get; set; } = [];
 }
 
 /// <summary>The bar's items, newest first, saved to items.json.</summary>
 internal sealed class ItemList
 {
+    // The newest thing is always kept, however many files it is.
     const int ThingsKept = 60, FilesKept = 3000;
     readonly TreyEngine _engine;
     readonly Lock _gate = new();
     readonly List<Entry> _entries;
     readonly Dictionary<string, string> _kept;
+    readonly List<string> _owed;
     IReadOnlyList<BarItem>? _snapshot;
     int _saving;
 
@@ -42,6 +47,7 @@ internal sealed class ItemList
         _engine = engine;
         var file = engine.Store.Load<ItemsFile>("items.json") ?? new ItemsFile();
         _kept = file.Kept ?? [];
+        _owed = file.Owed ?? [];
         _entries = [.. (file.Items ?? []).Where(e => e?.Item is { Id: not null, Name: not null } i && Wire.IsId(i.Id))];
         foreach (var e in _entries)
         {
@@ -87,6 +93,29 @@ internal sealed class ItemList
         Changed();
     }
 
+    public void Owe(string cancelled)
+    {
+        lock (_gate)
+        {
+            _owed.Add(cancelled);
+            if (_owed.Count > 500) _owed.RemoveAt(0);
+        }
+        Changed();
+    }
+
+    public string[] TakeOwed()
+    {
+        string[] all;
+        lock (_gate)
+        {
+            if (_owed.Count == 0) return [];
+            all = [.. _owed];
+            _owed.Clear();
+        }
+        Changed();
+        return all;
+    }
+
     public void Add(Entry entry)
     {
         if (entry.Item.Thumb is { } thumb)
@@ -97,11 +126,11 @@ internal sealed class ItemList
         lock (_gate)
         {
             _entries.RemoveAll(e => e.Item.Id == entry.Item.Id);
+            if (entry.Item.Batch is { } batch && _entries.Find(e => e.Item.Batch == batch) is { } mate) entry.Pace = mate.Pace;
             _entries.Insert(0, entry);
             _snapshot = null;
             Raise(entry);
         }
-        Trim();
         Changed();
     }
 
@@ -119,7 +148,6 @@ internal sealed class ItemList
             if (!progress || stateChanged || Environment.TickCount64 - entry.Raised >= 67) Raise(entry);
             if (progress && !stateChanged) return;
         }
-        Trim();
         Changed();
     }
 
@@ -153,17 +181,13 @@ internal sealed class ItemList
         _engine.Events.Post(() => _engine.RaiseRemoved(id));
     }
 
-    /// <summary>Files sent together count as one thing.</summary>
+    /// <summary>Drops the oldest things, whole ones only. Thousands of files push out other big batches, not single photos.</summary>
     void Trim()
     {
-        var things = new HashSet<string>();
-        var files = 0;
-        lock (_gate)
-            foreach (var entry in _entries.Where(Finished).ToArray())
-            {
-                things.Add(entry.Item.Batch ?? entry.Item.Id);
-                if (things.Count > ThingsKept || ++files > FilesKept) Drop(entry);
-            }
+        var (things, files) = (0, 0);
+        foreach (var thing in _entries.GroupBy(e => e.Item.Thing).Where(g => g.All(Finished)).Skip(1).Select(g => g.ToArray()).ToArray())
+            if (things < ThingsKept - 1 && files + thing.Length <= FilesKept) (things, files) = (things + 1, files + thing.Length);
+            else foreach (var entry in thing) Drop(entry);
     }
 
     void Changed()
@@ -182,13 +206,15 @@ internal sealed class ItemList
         Interlocked.Exchange(ref _saving, 0);
         lock (_gate)
         {
+            Trim();
             var file = new ItemsFile
             {
                 Kept = _kept,
+                Owed = _owed,
                 Items = [.. _entries.Select(e => new Entry
                 {
                     Item = e.Item with { Thumb = null }, Mime = e.Mime, Dir = e.Dir, Mtime = e.Mtime,
-                    BatchN = e.BatchN, BatchOf = e.BatchOf, PartFolder = e.PartFolder,
+                    BatchN = e.BatchN, PartFolder = e.PartFolder,
                 })],
             };
             _engine.Store.SaveBytes("items.json", JsonSerializer.SerializeToUtf8Bytes(file));

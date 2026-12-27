@@ -50,16 +50,18 @@ public partial class LiveView : UserControl
             var failed = set.FirstOrDefault(i => i.State == ItemState.Failed);
             item = moving.FirstOrDefault() ?? failed ?? set.FirstOrDefault(i => i.State == ItemState.Done) ?? set.FirstOrDefault();
             if (item is null) return;
-            many = set.Count > 1;
+            int total = Words.Total(set);
+            many = total > 1;
             name = Words.Title([item]);
             if (moving.Count > 0)
             {
-                long done = set.Sum(i => i.State == ItemState.Done ? i.Size : i.Done), size = set.Sum(i => i.Size);
+                // Those the phone has not told yet count as big as the others.
+                long done = set.Sum(i => i.State == ItemState.Done ? i.Size : i.Done), size = (long)(set.Sum(i => i.Size) * ((double)total / set.Count));
                 progress = true;
                 if (many)
                 {
-                    name = Words.Count(set.Count(i => i.State == ItemState.Done), set.Count);
-                    Right.Text = Words.Moving(done, size, moving.Sum(i => i.BytesPerSecond));
+                    name = Words.Count(set.Count(i => i.State == ItemState.Done), total);
+                    Right.Text = Words.Moving(done, size, moving);
                     right = 1;
                 }
                 else

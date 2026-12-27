@@ -43,7 +43,7 @@ sealed class ItemChip : Button
         cancel.Click += (_, e) =>
         {
             e.Handled = true;
-            foreach (var i in set.Where(Unfinished)) bar.Trey.Cancel(i.Id);
+            bar.Trey.Cancel(set[0].Thing);
         };
         var grid = new Grid();
         grid.Children.Add(row);
@@ -63,13 +63,11 @@ sealed class ItemChip : Button
         bar.Menu(this, new ContextMenu(), Fill);
     }
 
-    static bool Unfinished(BarItem i) => i.State is ItemState.Moving or ItemState.Waiting;
-
     /// <summary>The files that are on this laptop now.</summary>
     public static IReadOnlyList<string> Paths(IEnumerable<BarItem> set) =>
         [.. set.Where(i => i.State != ItemState.Moving).Select(i => i.Path).OfType<string>().Where(p => File.Exists(p) || Directory.Exists(p))];
 
-    void Cancelable() => cancel.Visibility = IsMouseOver && set.Any(Unfinished) ? Visibility.Visible : Visibility.Collapsed;
+    void Cancelable() => cancel.Visibility = IsMouseOver && set.Any(Words.Unfinished) ? Visibility.Visible : Visibility.Collapsed;
 
     void Activate()
     {
@@ -97,7 +95,7 @@ sealed class ItemChip : Button
         }
         if (now.Any(i => i.State == ItemState.Failed))
             menu.Items.Add(Ui.Item(Words.TryAgain, () => { foreach (var i in now.Where(i => i.State == ItemState.Failed)) bar.Trey.Retry(i.Id); }));
-        menu.Items.Add(Ui.Item(Words.Remove, () => { foreach (var i in now) bar.Trey.Remove(i.Id); }));
+        menu.Items.Add(Ui.Item(Words.Remove, () => bar.Trey.Remove(first.Thing)));
     }
 
     public void Show(IReadOnlyList<BarItem> things)
@@ -107,16 +105,18 @@ sealed class ItemChip : Button
         name.Text = Words.Title(things);
         var line = Words.Status(things, bar.Trey.Phone.State == LinkState.Connected);
         if (!copied.IsEnabled) status.Text = line;
-        bool busy = things.Any(Unfinished), failed = !busy && things.Any(i => i.State == ItemState.Failed);
+        bool busy = things.Any(Words.Unfinished), failed = !busy && things.Any(i => i.State == ItemState.Failed);
         status.Foreground = mark.Brush = Ui.Brush(failed ? "Fail" : "Ink2");
         mark.Data = Ui.Res<Geometry>(failed ? "Icon.TriangleAlert" : first.Direction == Direction.FromPhone ? "Icon.ArrowDown" : busy ? "Icon.ArrowUp" : "Icon.Check");
         mark.Visibility = things.All(i => i.State == ItemState.Waiting) ? Visibility.Collapsed : Visibility.Visible;
         Ui.Name(this, $"{name.Text}, {line}");
         Cancelable();
-        var key = $"{first.Id} {first.Path} {first.Thumb?.Length}";
+        // The first one stays the picture of its batch while the others follow.
+        var face = things[^1];
+        var key = $"{face.Id} {face.Path} {face.Thumb?.Length}";
         if (key == pictured) return;
         pictured = key;
-        Picture(well, first);
+        Picture(well, face);
     }
 
     /// <summary>The thumbnail the phone sent, else Explorer's, else the icon of its kind.</summary>

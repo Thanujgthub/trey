@@ -101,7 +101,7 @@ while (await Console.In.ReadLineAsync() is { } line)
         case "send": trey.SendFiles(rest.Split('|', StringSplitOptions.TrimEntries)); break;
         case "text": trey.SendText(rest); break;
         case "copy": trey.MirrorClipboard(rest); break;
-        case "shots": foreach (var s in trey.Shots) Say("shot", new { s.Id, s.Name, s.Mime, s.Size, taken = s.Taken, s.Width, s.Height, ms = s.Length.TotalMilliseconds, thumb = s.Thumb.Length }); break;
+        case "shots": foreach (var s in trey.Shots) Say("shot", new { s.Id, s.Name, s.Mime, s.Size, taken = s.Taken, s.Width, s.Height, video = s.Length.TotalMilliseconds, thumb = s.Thumb.Length }); break;
         case "more": trey.LoadMoreShots(); break;
         case "fetch": _ = Get(rest, false); break;
         case "keep": _ = Get(rest, true); break;

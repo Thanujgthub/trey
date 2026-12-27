@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Trey.Core;
 
 public enum LinkState { Unpaired, Searching, Connected }
@@ -42,6 +44,13 @@ public sealed record BarItem
 
     /// <summary>Same value for things put on the bar in one move.</summary>
     public string? Batch { get; init; }
+
+    /// <summary>How many things that move was about. The phone tells them one by one.</summary>
+    public int BatchOf { get; init; } = 1;
+
+    /// <summary>More than three files sent together are one thing on the bar. This is its id: the batch or the item itself.</summary>
+    [JsonIgnore]
+    public string Thing => BatchOf > 3 && Batch is not null ? Batch : Id;
 }
 
 /// <summary>A photo or video in the phone's camera roll. Only the thumbnail is here until it is fetched.</summary>
@@ -102,7 +111,9 @@ public interface ITrey : IAsyncDisposable
     /// <summary>The phone sent text for this laptop's clipboard.</summary>
     event Action<string>? ClipboardArrived;
 
-    void Cancel(string itemId);
+
+    /// <summary>One thing, or with a batch id what is left of it.</summary>
+    void Cancel(string id);
     void Retry(string itemId);
     void Remove(string itemId);
 

@@ -59,14 +59,25 @@ static class Words
     }
 
     public static int Percent(long done, long size) => size <= 0 ? 0 : (int)Math.Clamp(done * 100 / size, 0, 100);
-    public static string Moving(long done, long size, long speed) => speed > 0 ? $"{Percent(done, size)}%, {Size(speed)}/s" : $"{Percent(done, size)}%";
+    // Slower than that it is a heap of tiny files: their count says more.
+    static string Rate(IEnumerable<BarItem> set) => set.Max(i => i.BytesPerSecond) is >= 100_000 and var speed ? $", {Size(speed)}/s" : "";
+    public static string Moving(long done, long size, IEnumerable<BarItem> set) => $"{Percent(done, size)}%{Rate(set)}";
     public static string Count(int done, int total) => $"{done} of {total}";
     public static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
 
+    public static bool Unfinished(BarItem i) => i.State is ItemState.Moving or ItemState.Waiting;
+
+    /// <summary>How many it will be: the phone tells its files one by one, but says at once how many are coming.</summary>
+    public static int Total(IReadOnlyList<BarItem> set) =>
+        set.GroupBy(i => i.Batch ?? i.Id).Sum(g => g.Any(Unfinished) ? Math.Max(g.Count(), g.Max(i => i.BatchOf)) : g.Count());
+
+    static int Shown(IReadOnlyList<BarItem> set) => set.Count > 1 || set[0].BatchOf > 3 ? Total(set) : 1;
+
     public static string Title(IReadOnlyList<BarItem> set)
     {
-        if (set.Count == 1) return set[0].Kind == ItemKind.Link ? Short(set[0].Name) : set[0].Name;
-        return set.All(i => i.Kind == ItemKind.Photo) ? $"{set.Count} photos" : set.All(i => i.Kind == ItemKind.Video) ? $"{set.Count} videos" : Files(set.Count);
+        int total = Shown(set);
+        if (total == 1) return set[0].Kind == ItemKind.Link ? Short(set[0].Name) : set[0].Name;
+        return set.All(i => i.Kind == ItemKind.Photo) ? $"{total} photos" : set.All(i => i.Kind == ItemKind.Video) ? $"{total} videos" : Files(total);
     }
 
     static string Short(string link)
@@ -91,12 +102,11 @@ static class Words
     public static string Status(IReadOnlyList<BarItem> set, bool connected)
     {
         var first = set[0];
+        int total = Shown(set);
         int Are(ItemState state) => set.Count(i => i.State == state);
         if (Are(ItemState.Moving) > 0)
         {
-            if (set.Count == 1) return Moving(first.Done, first.Size, first.BytesPerSecond);
-            long speed = set.Sum(i => i.BytesPerSecond);
-            return Count(Are(ItemState.Done), set.Count) + (speed > 0 ? $", {Size(speed)}/s" : "");
+            return total == 1 ? Moving(first.Done, first.Size, set) : Count(Are(ItemState.Done), total) + Rate(set);
         }
         if (Are(ItemState.Waiting) > 0) return connected ? Next : Waiting;
         if (Are(ItemState.Failed) is > 0 and var failed) return set.Count == 1 ? Why(first) : $"{failed} of {set.Count} failed";

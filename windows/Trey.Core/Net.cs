@@ -24,7 +24,7 @@ internal sealed record Nic(IPAddress Address, IPAddress Mask, bool Wired, IReadO
 }
 
 /// <summary>Sockets: pinned TLS, the adb server, the interfaces.</summary>
-internal sealed class Net(Identity identity, int adbPort, TimeSpan connectTimeout)
+internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTimeout)
 {
     public const int FirstPort = 28739, LastPort = 28747;
 
@@ -76,7 +76,7 @@ internal sealed class Net(Identity identity, int adbPort, TimeSpan connectTimeou
     }
 
     Task<Socket> AdbServerAsync(CancellationToken cancel) =>
-        TcpAsync(new IPEndPoint(IPAddress.Loopback, adbPort), TimeSpan.FromMilliseconds(200), cancel);
+        TcpAsync(new IPEndPoint(IPAddress.Loopback, adb.Port), TimeSpan.FromMilliseconds(200), cancel);
 
     static async Task AdbRequestAsync(Socket socket, string text, CancellationToken cancel)
     {
@@ -111,10 +111,10 @@ internal sealed class Net(Identity identity, int adbPort, TimeSpan connectTimeou
         }
     }
 
-    /// <summary>Serials of devices on a cable; empty when no adb server is running. Never starts one.</summary>
+    /// <summary>Serials of devices on a cable.</summary>
     public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel)
     {
-        if (adbPort <= 0) return [];
+        if (!adb.Ready()) return [];
         try
         {
             using var socket = await AdbServerAsync(cancel);

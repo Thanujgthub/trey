@@ -103,7 +103,7 @@ sealed class DemoTrey : ITrey
             case "failed": Put(Item(photo, ItemKind.Photo, Direction.ToPhone, 0, ItemState.Failed, 7, why: "full")); break;
             case "batch":
                 var batch = Enumerable.Range(0, 12).Select(i => Item($"IMG_{i:0000}.jpg", ItemKind.Photo, Direction.FromPhone, 0, ItemState.Moving, i, size,
-                    i < 3 ? size : i == 3 ? size / 2 : 0, i == 3 ? 18L << 20 : 0) with { Batch = "b" }).ToList();
+                    i < 3 ? size : i == 3 ? size / 2 : 0, i == 3 ? 18L << 20 : 0) with { Batch = "b", BatchOf = 24 }).ToList();
                 foreach (var item in batch) Put(item);
                 foreach (var item in batch.Take(3)) Put(item with { State = ItemState.Done });
                 break;
