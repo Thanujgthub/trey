@@ -107,7 +107,9 @@ public partial class SettingsView : UserControl
         autostart.IsChecked = s.StartWithWindows;
         folder.Text = s.ReceivedFolder;
         folder.ToolTip = s.ReceivedFolder;
-        phoneRow.Visibility = p.State == LinkState.Unpaired ? Visibility.Collapsed : Visibility.Visible;
+        bool paired = p.State != LinkState.Unpaired;
+        phoneRow.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
+        Height = paired ? 344 : 298;
         phone.Text = p.Name ?? "";
         lane.Text = Words.ConnectedOver(p);
     }

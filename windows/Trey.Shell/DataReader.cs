@@ -70,7 +70,9 @@ public static class DataReader
                 if (files.Count > 0) return new(files, null);
             }
 
-            if (Picture(data) is { } png)
+            // Copied cells also come as a picture of themselves; the text is what is wanted.
+            var cells = data.GetDataPresent("Csv") || data.GetDataPresent("XML Spreadsheet");
+            if (!(cells && data.GetDataPresent(DataFormats.UnicodeText)) && Picture(data) is { } png)
             {
                 var name = "Image " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture) + ".png";
                 var path = Path.Combine(NewFolder(tempFolder), name);

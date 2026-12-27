@@ -5,6 +5,7 @@ namespace Trey.Views;
 public partial class LiveView : UserControl
 {
     readonly Island bar;
+    IReadOnlyList<BarItem> set = [];
     BarItem? item;
     string? pictured;
 
@@ -16,24 +17,25 @@ public partial class LiveView : UserControl
         Ui.Name(Again, Words.TryAgain);
         Ui.Name(OpenIt, Words.Open, true);
         Ui.Name(ShowIt, Words.Show, true);
-        OpenIt.Click += (_, _) => { if (item?.Path is string p) Os.Open(p); else if (item?.Text is string t) Os.Open(t); };
+        OpenIt.Click += (_, _) => { if ((item?.Path ?? item?.Text) is string it) Os.Open(it); };
         ShowIt.Click += (_, _) => { if (item?.Path is string p) Os.ShowInFolder(p); };
         Again.Click += (_, _) => { if (item is not null) bar.Trey.Retry(item.Id); };
         Background = Brushes.Transparent;
         Ui.Draggable(this, () =>
         {
-            if (item is { State: ItemState.Done, Path: string p } && (File.Exists(p) || Directory.Exists(p)))
-                bar.DragOut(this, [p], (Well.Background as ImageBrush)?.ImageSource as BitmapSource);
+            var paths = ItemChip.Paths(set.Where(i => i.State == ItemState.Done));
+            if (paths.Count > 0) bar.DragOut(this, paths, (Well.Background as ImageBrush)?.ImageSource as BitmapSource);
         });
     }
 
     /// <summary>set is what is crossing or just crossed, newest first; clip is text that just landed on the clipboard.</summary>
-    internal void Show(IReadOnlyList<BarItem> set, string? clip)
+    internal void Show(IReadOnlyList<BarItem> things, string? clip)
     {
         double right = 0, sub = 0;
+        set = things;
         item = null;
         Sub.Foreground = Ui.Brush("Ink2");
-        bool progress = false, actions = false, again = false;
+        bool progress = false, actions = false, again = false, many = false;
         string? name;
         if (clip is not null)
         {
@@ -48,8 +50,8 @@ public partial class LiveView : UserControl
             var failed = set.FirstOrDefault(i => i.State == ItemState.Failed);
             item = moving.FirstOrDefault() ?? failed ?? set.FirstOrDefault(i => i.State == ItemState.Done) ?? set.FirstOrDefault();
             if (item is null) return;
-            bool many = set.Count > 1;
-            name = item.Name;
+            many = set.Count > 1;
+            name = Words.Title([item]);
             if (moving.Count > 0)
             {
                 long done = set.Sum(i => i.State == ItemState.Done ? i.Size : i.Done), size = set.Sum(i => i.Size);
@@ -77,11 +79,11 @@ public partial class LiveView : UserControl
             }
             else
             {
-                if (many) name = Words.Files(set.Count);
+                if (many) name = Words.Title(set);
                 bool came = item.Direction == Direction.FromPhone;
-                Sub.Text = came ? Words.Saved : Words.OnYourPhone;
+                Sub.Text = !came ? Words.OnYourPhone : item.Path is null ? Words.CopiedFromPhone : Words.Saved;
                 sub = 1;
-                actions = came && (item.Path ?? item.Text) is not null;
+                actions = came && (item.Path is not null || item.Kind == ItemKind.Link);
             }
             var key = $"{item.Id} {item.State == ItemState.Failed} {item.Path} {item.Thumb?.Length}";
             if (key != pictured)
@@ -97,8 +99,8 @@ public partial class LiveView : UserControl
         Actions.Visibility = actions ? Visibility.Visible : Visibility.Collapsed;
         ShowIt.Visibility = item?.Path is null ? Visibility.Collapsed : Visibility.Visible;
         Again.Visibility = again ? Visibility.Visible : Visibility.Collapsed;
-        Words1.Width = actions ? 185 : again ? 185 : progress ? 230 : 265;
-        Canvas.SetTop(Words1, progress ? 15 : 15);
+        OpenIt.Visibility = many ? Visibility.Collapsed : Visibility.Visible;
+        Words1.Width = actions || again ? 185 : progress ? 230 : 265;
         Ui.Name(this, $"{Title.Text} {(sub > 0 ? Sub.Text : Right.Text)}");
     }
 

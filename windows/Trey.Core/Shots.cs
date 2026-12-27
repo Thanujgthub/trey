@@ -14,9 +14,6 @@ internal sealed class Fetch(Shot shot, string path, CancellationToken stop)
     public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stop);
     public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    // A failure nobody waits for any more must not surface as unobserved.
-    public void Observe() => Result.Task.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-
     public void Listen(IProgress<double> progress) { lock (_progress) _progress.Add(progress); }
 
     public void Report(double value)
@@ -152,7 +149,7 @@ internal sealed class Shots(TreyEngine engine)
                     return path;
                 }
                 _fetches.Add(running = new Fetch(shot, path, engine.Stopping));
-                running.Observe();
+                _ = running.Result.Task.Observe();
             }
             fetch = running;
             fetch.Waiting++;

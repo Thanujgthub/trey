@@ -47,5 +47,8 @@ internal static class Wire
         catch (FormatException) { return []; }
     }
 
+    /// <summary>For a task that may be left behind: its failure must not surface as unobserved.</summary>
+    public static Task Observe(this Task task) => task.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
     public static bool IsId(string id) => id.Length is >= 1 and <= 64 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 }

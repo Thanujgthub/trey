@@ -1,11 +1,11 @@
 using System.Diagnostics;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Trey.Shell;
 using Trey.Views;
-
 
 namespace Trey;
 
@@ -61,6 +61,7 @@ sealed class Island : Grid
     readonly DispatcherTimer holdTimer = new();
     readonly DispatcherTimer dragGone = new() { Interval = TimeSpan.FromMilliseconds(80) };
     readonly DispatcherTimer minute = new() { Interval = TimeSpan.FromSeconds(30) };
+    readonly DispatcherTimer menuWatch = new() { Interval = TimeSpan.FromMilliseconds(60) };
 
     public Island(ITrey trey, double screenWidth)
     {
@@ -123,11 +124,12 @@ sealed class Island : Grid
         holdTimer.Tick += (_, _) => { holdTimer.Stop(); Update(); };
         dragGone.Tick += (_, _) => { dragGone.Stop(); dragOver = false; Update(); };
         minute.Tick += (_, _) => open.ShowItems();
+        menuWatch.Tick += (_, _) => WatchMenu();
 
-        trey.PhoneChanged += () => { open.ShowPhone(); settings.Show(); Update(); };
+        trey.PhoneChanged += () => { open.ShowPhone(); settings.Show(); ShowItems(); };
         trey.ShotsChanged += () => { open.ShowShots(); Update(); };
         trey.ItemChanged += OnItem;
-        trey.ItemRemoved += id => { seen.Remove(id); crossing.Remove(id); open.ShowItems(); Update(); };
+        trey.ItemRemoved += id => { seen.Remove(id); crossing.Remove(id); ShowItems(); };
         trey.FoundChanged += Update;
         trey.PairingChanged += Update;
         trey.SettingsChanged += () => { settings.Show(); open.ShowShots(); Update(); };
@@ -149,6 +151,17 @@ sealed class Island : Grid
         DragOver += OnDragOver;
         DragLeave += (_, _) => dragGone.Start();
         Drop += OnDrop;
+        var own = new ContextMenu();
+        own.Items.Add(Ui.Item(Words.Settings, () => ShowSettings(true)));
+        own.Items.Add(Ui.Item(Words.Quit, Application.Current.Shutdown));
+        Menu(this, own);
+        ContextMenuOpening += (_, _) =>
+        {
+            bool small = State is BarState.Tucked or BarState.Rest;
+            ContextMenuService.SetPlacement(this, small ? PlacementMode.Relative : PlacementMode.MousePoint);
+            ContextMenuService.SetHorizontalOffset(this, small ? cx.Value - 80 : 0);
+            ContextMenuService.SetVerticalOffset(this, small ? h.Target + 6 : 0);
+        };
 
         Update();
         cx.Jump(); // appear in place; only the height drops out of the edge
@@ -167,7 +180,7 @@ sealed class Island : Grid
         if (dragOver || leaving && State == BarState.Drop) return BarState.Drop;
         if (front == Front.FullScreen) return BarState.Hidden;
         if (Trey.Pairing.Step == PairStep.Compare) return BarState.Compare;
-        if (wantOpen) return Trey.Phone.State == LinkState.Unpaired ? BarState.Find : wantSettings ? BarState.Settings : BarState.Open;
+        if (wantOpen) return wantSettings ? BarState.Settings : Trey.Phone.State == LinkState.Unpaired ? BarState.Find : BarState.Open;
         if (LiveNow()) return BarState.Live;
         return front == Front.Maximized ? BarState.Tucked : BarState.Rest;
     }
@@ -264,7 +277,7 @@ sealed class Island : Grid
 
     void Place(double width, double shoulder)
     {
-        double center = Trey.Settings.BarPosition * screen, half = width / 2 + shoulder;
+        double center = (moving ?? Trey.Settings.BarPosition) * screen, half = width / 2 + shoulder;
         double left = Snapped(Math.Clamp(center - CanvasWidth / 2, 0, Math.Max(0, screen - CanvasWidth)));
         cx.Target = Math.Clamp(center, half, Math.Max(half, screen - half)) - left;
         if (left == WindowLeft) return;
@@ -407,8 +420,22 @@ sealed class Island : Grid
                 lift.Value = -56;
             }
         }
-        open.ShowItem(item);
-        Update();
+        ShowItems();
+    }
+
+    bool stale;
+
+    /// <summary>Once for all changes since the last frame: a folder of thousands of files makes thousands of them.</summary>
+    void ShowItems()
+    {
+        if (stale) return;
+        stale = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            stale = false;
+            if (State == BarState.Open) open.ShowItems();
+            Update();
+        });
     }
 
     // ---- pointer ----
@@ -430,18 +457,26 @@ sealed class Island : Grid
 
     void CloseIfGone()
     {
-        if (menu is { IsMouseOver: true } || IsMouseOver) { closeTimer.Stop(); return; }
-        if (dragOut || modal) return;
-        // A menu that cannot see clicks in other apps is closed after a while.
-        if (menu is not null && ++menuAway < 4) return;
-        if (menu is not null) menu.IsOpen = false;
+        if (Held) return;
         closeTimer.Stop();
-        if (pair.IsKeyboardFocusWithin) return;
+        if (IsMouseOver || pair.IsKeyboardFocusWithin) return;
         if (State == BarState.Live) holdUntil = DateTime.UtcNow.AddSeconds(0.4);
         SetOpen(false);
     }
 
     int menuAway;
+
+    /// <summary>The bar never takes the focus, so its menus do not see clicks in other apps.</summary>
+    void WatchMenu()
+    {
+        if (menu is null) return;
+        bool clicked = GetAsyncKeyState(1) != 0 | GetAsyncKeyState(2) != 0;
+        // While a menu is open it has the mouse, so WPF says that the pointer is over it wherever it is.
+        GetCursorPos(out var p);
+        Point at = new(p.X, p.Y), inMenu = menu.PointFromScreen(at);
+        if (new Rect(menu.RenderSize).Contains(inMenu) || fill.Data.FillContains(PointFromScreen(at))) menuAway = 0;
+        else if (clicked || ++menuAway > 25) menu.IsOpen = false;
+    }
 
     public void SetOpen(bool on)
     {
@@ -469,10 +504,17 @@ sealed class Island : Grid
     {
         owner.ContextMenu = context;
         if (fill is not null) owner.ContextMenuOpening += (_, _) => fill(context);
-        context.Opened += (_, _) => { menu = context; menuAway = 0; };
+        context.Opened += (_, _) =>
+        {
+            openTimer.Stop();
+            menu = context;
+            menuAway = 0;
+            menuWatch.Start();
+        };
         context.Closed += (_, _) =>
         {
             menu = null;
+            menuWatch.Stop();
             if (!IsMouseOver) closeTimer.Start();
         };
     }
@@ -502,48 +544,46 @@ sealed class Island : Grid
 
     // ---- click and sideways move ----
 
-    Point? down;
-    double downPosition;
-    bool moved;
+    double? down, moving;
+    double downCenter;
 
     // WPF's own mouse position is relative to the window, which moves during the drag.
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out (int X, int Y) point);
+    struct Pixel { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out Pixel point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     static double ScreenX() { GetCursorPos(out var p); return p.X / Ui.Scale; }
 
     void Pressed(object sender, MouseButtonEventArgs e)
     {
-        moved = false;
-        if (State is not (BarState.Tucked or BarState.Rest)) return;
-        down = new Point(ScreenX(), 0);
-        downPosition = cx.Value + WindowLeft;
+        // The open bar is moved by its header.
+        if (State is not (BarState.Tucked or BarState.Rest) && e.GetPosition(this).Y > 48) return;
+        down = ScreenX();
+        downCenter = cx.Value + WindowLeft;
         openTimer.Stop();
         CaptureMouse();
     }
 
     void Dragged(object sender, MouseEventArgs e)
     {
-        if (down is not Point from || e.LeftButton != MouseButtonState.Pressed) return;
-        double delta = ScreenX() - from.X;
-        if (!moved && Math.Abs(delta) < 6) return;
-        moved = true;
-        double half = w.Target / 2 + s.Target;
-        double center = Math.Clamp(downPosition + delta, half, screen - half);
-        position = center / screen;
-        double left = Snapped(Math.Clamp(center - CanvasWidth / 2, 0, Math.Max(0, screen - CanvasWidth)));
-        cx.Value = cx.Target = center - left;
-        WindowLeft = left;
-        Moved?.Invoke();
+        if (down is not double from || e.LeftButton != MouseButtonState.Pressed) return;
+        double delta = ScreenX() - from;
+        if (moving is null && Math.Abs(delta) < 6) return;
+        moving = Math.Clamp((downCenter + delta) / screen, 0, 1);
+        Place(w.Target, s.Target);
+        cx.Jump();
         Draw(0);
     }
-
-    double position;
 
     void Released(object sender, MouseButtonEventArgs e)
     {
         bool wasDown = down is not null;
         down = null;
         if (wasDown) ReleaseMouseCapture();
-        if (moved) Trey.Update(Trey.Settings with { BarPosition = position });
+        if (moving is double place)
+        {
+            Trey.Update(Trey.Settings with { BarPosition = place });
+            moving = null;
+        }
         else if (!wantOpen) { openTimer.Stop(); SetOpen(true); }
     }
 
@@ -577,11 +617,13 @@ sealed class Island : Grid
         e.Handled = true;
         dragGone.Stop();
         if (dragOut) return;
-        var data = e.Data;
-        e.Effects = DragDropEffects.Copy;
+        // Read now: a mail attachment or a picture from a browser is gone once this returns.
+        var what = Incoming.Nothing;
+        Os.Guard(() => what = Os.Read(e.Data, Trey.TempFolder));
+        e.Effects = what.IsEmpty ? DragDropEffects.None : DragDropEffects.Copy;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            Os.Guard(() => Send(Os.Read(data, Trey.TempFolder)));
+            Os.Guard(() => Send(what));
             dragOver = false;
             Update();
         });

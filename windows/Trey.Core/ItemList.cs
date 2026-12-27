@@ -29,7 +29,7 @@ internal sealed class ItemsFile
 /// <summary>The bar's items, newest first, saved to items.json.</summary>
 internal sealed class ItemList
 {
-    const int FinishedKept = 60;
+    const int ThingsKept = 60, FilesKept = 3000;
     readonly TreyEngine _engine;
     readonly Lock _gate = new();
     readonly List<Entry> _entries;
@@ -153,11 +153,17 @@ internal sealed class ItemList
         _engine.Events.Post(() => _engine.RaiseRemoved(id));
     }
 
+    /// <summary>Files sent together count as one thing.</summary>
     void Trim()
     {
+        var things = new HashSet<string>();
+        var files = 0;
         lock (_gate)
-            foreach (var extra in _entries.Where(Finished).Skip(FinishedKept).ToArray())
-                Drop(extra);
+            foreach (var entry in _entries.Where(Finished).ToArray())
+            {
+                things.Add(entry.Item.Batch ?? entry.Item.Id);
+                if (things.Count > ThingsKept || ++files > FilesKept) Drop(entry);
+            }
     }
 
     void Changed()

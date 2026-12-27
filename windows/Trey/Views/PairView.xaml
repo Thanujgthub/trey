@@ -4,15 +4,18 @@
       <TextBlock x:Name="FindTitle" Canvas.Top="26" Width="420" TextAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
       <TextBlock x:Name="FindSub" Canvas.Top="49" Width="420" TextAlignment="Center" FontSize="11.5" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis"/>
       <StackPanel x:Name="Phones" Canvas.Left="24" Canvas.Top="79" Width="372"/>
-      <Grid x:Name="Manual" Width="420" Height="24">
+      <Grid x:Name="Manual" Width="420" Height="28">
         <Button x:Name="Type" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        <Grid x:Name="Entry" Width="200" Visibility="Collapsed">
-          <TextBox x:Name="Address" Style="{StaticResource Field}"/>
-          <TextBlock x:Name="Hint" Margin="10,0,0,1" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Ink3}" IsHitTestVisible="False"/>
-        </Grid>
+        <StackPanel x:Name="Entry" Orientation="Horizontal" HorizontalAlignment="Center" Visibility="Collapsed">
+          <Grid Width="170">
+            <TextBox x:Name="Address" Style="{StaticResource Field}" MaxLength="60"/>
+            <TextBlock x:Name="Hint" Margin="10,0,0,1" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Ink3}" IsHitTestVisible="False"/>
+          </Grid>
+          <Button x:Name="Go" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+        </StackPanel>
       </Grid>
     </Canvas>
-    <Canvas x:Name="Compare" Height="204">
+    <Canvas x:Name="Compare" Height="186">
       <TextBlock x:Name="CompareTitle" Canvas.Top="26" Width="420" TextAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
       <TextBlock x:Name="Code" Canvas.Top="55" Width="420" TextAlignment="Center" FontFamily="{StaticResource Display}" FontSize="44" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
       <StackPanel Canvas.Top="126" Width="420" Orientation="Horizontal" HorizontalAlignment="Center">

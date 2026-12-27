@@ -8,7 +8,7 @@ static class Words
     public const string Looking = "Looking for it", ForgotYou = "The phone forgot this laptop", UpdateBoth = "Update Trey on both";
     public const string Paste = "Paste to phone", Add = "Add files", Folder = "Received folder", Settings = "Settings", Back = "Back";
     public const string EmptyRow = "Drop anything here. It lands on your phone.";
-    public const string Waiting = "Goes when the phone is back";
+    public const string Waiting = "Goes when the phone is back", Next = "Up next";
     public const string Drop = "Drop to send", Text = "Text", Link = "Link";
     public const string Saved = "Saved. Drag it anywhere.", OnYourPhone = "On your phone", CopiedFromPhone = "Copied from phone", Copied = "Copied";
     public const string Open = "Open", Copy = "Copy", Show = "Show in folder", TryAgain = "Try again", Remove = "Remove", Cancel = "Cancel";
@@ -62,6 +62,19 @@ static class Words
     public static string Moving(long done, long size, long speed) => speed > 0 ? $"{Percent(done, size)}%, {Size(speed)}/s" : $"{Percent(done, size)}%";
     public static string Count(int done, int total) => $"{done} of {total}";
     public static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
+
+    public static string Title(IReadOnlyList<BarItem> set)
+    {
+        if (set.Count == 1) return set[0].Kind == ItemKind.Link ? Short(set[0].Name) : set[0].Name;
+        return set.All(i => i.Kind == ItemKind.Photo) ? $"{set.Count} photos" : set.All(i => i.Kind == ItemKind.Video) ? $"{set.Count} videos" : Files(set.Count);
+    }
+
+    static string Short(string link)
+    {
+        foreach (var start in new[] { "https://", "http://", "www." })
+            if (link.StartsWith(start, StringComparison.OrdinalIgnoreCase)) link = link[start.Length..];
+        return link.TrimEnd('/');
+    }
     public static string DropInfo(int count, long? bytes) => bytes is long b ? $"{Files(count)}, {Size(b)}" : Files(count);
     public static string Video(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     public static string Code(string code) => code.Length == 6 ? code[..3] + " " + code[3..] : code;
@@ -75,13 +88,20 @@ static class Words
         _ => "Could not read this file",
     };
 
-    public static string Status(BarItem i) => i.State switch
+    public static string Status(IReadOnlyList<BarItem> set, bool connected)
     {
-        ItemState.Waiting => Waiting,
-        ItemState.Moving => Moving(i.Done, i.Size, i.BytesPerSecond),
-        ItemState.Failed => Why(i),
-        _ => (i.Direction == Direction.FromPhone ? "From phone, " : "On phone, ") + Ago(i.At),
-    };
+        var first = set[0];
+        int Are(ItemState state) => set.Count(i => i.State == state);
+        if (Are(ItemState.Moving) > 0)
+        {
+            if (set.Count == 1) return Moving(first.Done, first.Size, first.BytesPerSecond);
+            long speed = set.Sum(i => i.BytesPerSecond);
+            return Count(Are(ItemState.Done), set.Count) + (speed > 0 ? $", {Size(speed)}/s" : "");
+        }
+        if (Are(ItemState.Waiting) > 0) return connected ? Next : Waiting;
+        if (Are(ItemState.Failed) is > 0 and var failed) return set.Count == 1 ? Why(first) : $"{failed} of {set.Count} failed";
+        return (first.Direction == Direction.FromPhone ? "From phone, " : "On phone, ") + Ago(first.At);
+    }
 
     public static string PairFailed(string? why) => why switch
     {

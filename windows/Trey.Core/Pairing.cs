@@ -184,7 +184,7 @@ internal sealed class Pairing(TreyEngine engine)
             var code = Code(engine.Identity.Pin, conn.Pin, nonce, theirs);
             Set(new PairingState(PairStep.Compare, name, code), owner);
 
-            var frame = Wire.ReadAsync(stream, cancel);
+            var frame = Next();
             bool said = false, heard = false;
             while (!(said && heard))
             {
@@ -202,8 +202,15 @@ internal sealed class Pairing(TreyEngine engine)
                     var t = (await frame).Str("t");
                     if (t == "no") { Fail("no"); return; }
                     heard |= t == "yes";
-                    if (!(said && heard)) frame = Wire.ReadAsync(stream, cancel);
+                    if (!(said && heard)) frame = Next();
                 }
+            }
+
+            Task<JsonObject> Next()
+            {
+                var next = Wire.ReadAsync(stream, cancel);
+                _ = next.Observe();
+                return next;
             }
 
             engine.OnPaired(conn.Pin, name, conn.Target, () => Set(new PairingState(PairStep.Done, name, code, true), owner));

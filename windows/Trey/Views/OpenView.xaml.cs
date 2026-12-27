@@ -4,6 +4,7 @@ namespace Trey.Views;
 
 public partial class OpenView : UserControl
 {
+    const int MaxChips = 60;
     readonly Island bar;
     readonly ITrey trey;
     readonly PhotoStrip strip;
@@ -63,22 +64,24 @@ public partial class OpenView : UserControl
     {
         bool has = HasStrip;
         StripHost.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.SetTop(Row, has ? 164 : 60);
-        Height = has ? 232 : 128;
+        Canvas.SetTop(Row, has ? 158 : 60);
+        Height = has ? 226 : 128;
         strip.Show(has ? trey.Shots : []);
     }
 
-    /// <summary>Also refreshes the relative times.</summary>
+    /// <summary>One chip for each thing; more than three files sent together are one thing. Also refreshes the relative times.</summary>
     internal void ShowItems()
     {
-        var items = trey.Items;
-        Empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var keep = items.Select(i => i.Id).ToHashSet();
-        foreach (var id in chips.Keys.Where(id => !keep.Contains(id)).ToList()) chips.Remove(id);
-        var wanted = items.Select(i =>
+        var things = trey.Items.GroupBy(i => i.Batch ?? i.Id)
+            .SelectMany(g => g.Count() > 3 ? [(g.Key, Set: g.ToArray())] : g.Select(i => (Key: i.Id, Set: new[] { i })))
+            .Take(MaxChips).ToList();
+        Empty.Visibility = things.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var keep = things.Select(t => t.Key).ToHashSet();
+        foreach (var key in chips.Keys.Where(key => !keep.Contains(key)).ToList()) chips.Remove(key);
+        var wanted = things.Select(t =>
         {
-            if (!chips.TryGetValue(i.Id, out var chip)) chips[i.Id] = chip = new ItemChip(bar);
-            chip.Show(i);
+            if (!chips.TryGetValue(t.Key, out var chip)) chips[t.Key] = chip = new ItemChip(bar);
+            chip.Show(t.Set);
             return chip;
         }).ToList();
         if (wanted.SequenceEqual(ChipPanel.Children.Cast<ItemChip>())) return;
@@ -86,12 +89,6 @@ public partial class OpenView : UserControl
         ChipPanel.Children.Clear();
         foreach (var chip in wanted) ChipPanel.Children.Add(chip);
         if (newFirst) Chips.ScrollToHorizontalOffset(0);
-    }
-
-    internal void ShowItem(BarItem item)
-    {
-        if (chips.TryGetValue(item.Id, out var chip)) chip.Show(item);
-        else ShowItems();
     }
 
     internal void Rewind()

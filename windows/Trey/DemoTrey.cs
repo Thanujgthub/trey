@@ -23,7 +23,7 @@ sealed class DemoTrey : ITrey
         bool unpaired = scene is "find" or "found" or "compare";
         Phone = unpaired ? new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false)
             : scene == "away" ? new PhoneInfo(LinkState.Searching, "realme GT 6T", null, false, Lane.None, false)
-            : new PhoneInfo(LinkState.Connected, scene == "long" ? "Demo Phone extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, true);
+            : new PhoneInfo(LinkState.Connected, scene == "long" ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, true);
         if (scene == "found") Found = [new FoundPhone("1", "realme GT 6T", "192.168.1.23", 28740)];
         if (scene == "compare") Pairing = new PairingState(PairStep.Compare, "realme GT 6T", "482913");
 

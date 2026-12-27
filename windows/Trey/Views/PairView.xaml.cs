@@ -16,20 +16,28 @@ public partial class PairView : UserControl
         Hint.Text = Words.AddressHint;
         CompareTitle.Text = Words.CompareTitle;
         No.Content = Words.No;
+        Go.Content = Words.Connect;
         Ui.Name(Type, Words.TypeAddress);
         Ui.Name(Address, Words.Address);
         Ui.Name(No, Words.No);
+        Ui.Name(Go, Words.Connect);
         Yes.Click += (_, _) => bar.Trey.AnswerPairing(true);
         No.Click += (_, _) => bar.Trey.AnswerPairing(false);
         Type.Click += (_, _) => Typing(true);
         Address.TextChanged += (_, _) => Hint.Visibility = Address.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Address.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && Address.Text.Trim().Length > 0) bar.Trey.PairAddress(Address.Text.Trim());
+            if (e.Key == Key.Enter) Dial();
             else if (e.Key == Key.Escape) Typing(false);
         };
+        Go.Click += (_, _) => Dial();
         // Answers is centred by hand: a horizontal StackPanel does not centre its child.
         Answers.SizeChanged += (_, e) => Answers.Margin = new Thickness((420 - e.NewSize.Width) / 2, 0, 0, 0);
+    }
+
+    void Dial()
+    {
+        if (Address.Text.Trim() is { Length: > 0 } text) bar.Trey.PairAddress(text);
     }
 
     internal void Typing(bool on)
@@ -49,7 +57,7 @@ public partial class PairView : UserControl
         var pairing = bar.Trey.Pairing;
         if (compare)
         {
-            Height = 204;
+            Height = 186;
             Code.Text = Words.Code(pairing.Code ?? "");
             Yes.Content = pairing.SaidYes ? Words.WaitingPhone : Words.Yes;
             Yes.IsEnabled = !pairing.SaidYes;
@@ -58,12 +66,13 @@ public partial class PairView : UserControl
         }
         var found = bar.Trey.Found.Take(4).ToList();
         bool busy = pairing.Step == PairStep.Connecting;
+        Go.IsEnabled = !busy;
         FindSub.Text = pairing.Step == PairStep.Failed ? Words.PairFailed(pairing.Why) : Words.FindSub;
         FindSub.Foreground = Ui.Brush(pairing.Step == PairStep.Failed ? "Fail" : "Ink2");
         Phones.Children.Clear();
         foreach (var phone in found) Phones.Children.Add(Row(phone, busy));
-        Height = found.Count == 0 ? 158 : 172 + 56 * (found.Count - 1);
-        Canvas.SetTop(Manual, found.Count == 0 ? 91 : 79 + 56 * found.Count);
+        Height = found.Count == 0 ? 138 : 126 + 56 * found.Count;
+        Canvas.SetTop(Manual, found.Count == 0 ? 89 : 77 + 56 * found.Count);
     }
 
     Border Row(FoundPhone phone, bool busy)

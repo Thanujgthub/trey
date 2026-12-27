@@ -11,8 +11,8 @@
       <Button x:Name="Folder" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.Folder}"/></Button>
       <Button x:Name="Gear" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.SlidersHorizontal}"/></Button>
     </StackPanel>
-    <ContentControl x:Name="StripHost" Canvas.Top="52" Width="652" Height="98" Focusable="False"/>
-    <Grid x:Name="Row" Canvas.Top="164" Width="652" Height="48">
+    <ContentControl x:Name="StripHost" Canvas.Top="52" Width="652" Height="92" Focusable="False"/>
+    <Grid x:Name="Row" Canvas.Top="158" Width="652" Height="48">
       <TextBlock x:Name="Empty" FontSize="12" Foreground="{StaticResource Ink2}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       <ScrollViewer x:Name="Chips" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Focusable="False">
         <StackPanel x:Name="ChipPanel" Orientation="Horizontal" Margin="18,0,10,0"/>

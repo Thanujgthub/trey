@@ -28,6 +28,8 @@ public static partial class Files
             if (IsSafeToOpen(path)) Launch(path);
             else ShowInFolder(path);
         }
+        // the closing backslash keeps Windows from looking for a program of that name
+        else if (Directory.Exists(pathOrLink)) Launch(Path.TrimEndingDirectorySeparator(Path.GetFullPath(pathOrLink)) + '\\');
     }
 
     // a colon after the drive names an alternate stream, which also disguises the extension
@@ -49,7 +51,7 @@ public static partial class Files
         finally { Marshal.FreeCoTaskMem(item); }
     }
 
-    /// <summary>Explorer's own thumbnail, or its icon. Frozen, usable from any thread. Null when the file is gone.</summary>
+    /// <summary>Explorer's own thumbnail. Frozen, usable from any thread. Null when there is none.</summary>
     public static BitmapSource? Thumbnail(string path, int pixels)
     {
         if (!File.Exists(path) && !Directory.Exists(path)) return null;
@@ -59,7 +61,7 @@ public static partial class Files
         {
             var iid = typeof(IShellItemImageFactory).GUID;
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(Path.GetFullPath(path), 0, ref iid, out factory));
-            if (factory.GetImage(new Size { Width = pixels, Height = pixels }, 0 /* resize to fit */, out bitmap) < 0) return null;
+            if (factory.GetImage(new Size { Width = pixels, Height = pixels }, 8 /* thumbnail only */, out bitmap) < 0) return null;
             return Copy(bitmap);
         }
         catch (Exception e) when (e is ExternalException or IOException or UnauthorizedAccessException or ArgumentException or InvalidCastException)

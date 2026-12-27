@@ -106,13 +106,9 @@ public partial class App : Application
 
     static ITrey CreateEngine()
     {
-#if STUBS
-        throw new NotSupportedException("Built with stubs: run with --demo SCENE.");
-#else
         var exe = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         var received = Path.Combine(Directory.GetParent(exe)?.FullName ?? exe, "Received");
         return new TreyEngine(new TreyOptions(DataFolder, Environment.MachineName, Version, received));
-#endif
     }
 
     protected override void OnExit(ExitEventArgs e)

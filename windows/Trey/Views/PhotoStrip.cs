@@ -7,7 +7,9 @@ namespace Trey.Views;
 /// <summary>Newest phone photos, sideways. Only the tiles in view, and a few either side, exist.</summary>
 sealed class PhotoStrip : ScrollViewer
 {
-    const double Tile = 98, Pitch = 106, Pad = 18;
+    // Six whole tiles and a piece of the seventh, so it shows that there is more.
+    public const double Tile = 92;
+    const double Gap = 8, Pitch = Tile + Gap, Pad = 18;
     readonly Island bar;
     readonly Canvas canvas = new() { Height = Tile, HorizontalAlignment = HorizontalAlignment.Left };
     readonly Dictionary<string, PhotoTile> tiles = [];
@@ -27,7 +29,7 @@ sealed class PhotoStrip : ScrollViewer
     public void Show(IReadOnlyList<Shot> list)
     {
         shots = list;
-        canvas.Width = list.Count == 0 ? 0 : Pad * 2 + list.Count * Pitch - 8;
+        canvas.Width = list.Count == 0 ? 0 : Pad * 2 + list.Count * Pitch - Gap;
         Realise();
     }
 
@@ -61,6 +63,7 @@ sealed class PhotoStrip : ScrollViewer
 
 sealed class PhotoTile : Button
 {
+    const double LineWidth = PhotoStrip.Tile - 20;
     readonly Island bar;
     readonly Shot shot;
     readonly Border line;
@@ -72,15 +75,21 @@ sealed class PhotoTile : Button
     {
         this.bar = bar;
         this.shot = shot;
-        Width = Height = 98;
+        Width = Height = PhotoStrip.Tile;
         Style = Ui.Res<Style>("Bare");
-        picture = Decode(shot);
+        picture = Ui.Picture(shot.Thumb, PhotoStrip.Tile * Ui.Scale);
         var grid = new Grid();
         var back = new Border { CornerRadius = new CornerRadius(12), Background = picture is null ? Ui.Brush("Fill1") : new ImageBrush(picture) { Stretch = Stretch.UniformToFill } };
+        if (picture is null)
+        {
+            var kind = Ui.Icon(shot.IsVideo ? "Video" : "Image", 22);
+            kind.Brush = Ui.Brush("Ink3");
+            back.Child = kind;
+        }
         grid.Children.Add(back);
         var hover = new Border { CornerRadius = new CornerRadius(12), BorderBrush = Ui.Brush("Line"), BorderThickness = new Thickness(1) };
         grid.Children.Add(hover);
-        if (shot.IsVideo)
+        if (shot.IsVideo && shot.Length > TimeSpan.Zero)
         {
             var length = Ui.Text(Words.Video(shot.Length), 11.5, FontWeights.Medium);
             length.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
@@ -94,7 +103,8 @@ sealed class PhotoTile : Button
         grid.Children.Add(line);
         Content = grid;
         Ui.Name(this, $"{shot.Name}, {Words.Size(shot.Size)}");
-        MouseEnter += (_, _) => { hover.BorderBrush = Ui.Brush("Ink2"); rest.Start(); };
+        // Fetched while the pointer rests on it, so a drag starts at once. A long video only when it is asked for.
+        MouseEnter += (_, _) => { hover.BorderBrush = Ui.Brush("Ink2"); if (shot.Size < 32 << 20) rest.Start(); };
         MouseLeave += (_, _) => { hover.BorderBrush = Ui.Brush("Line"); rest.Stop(); };
         rest.Tick += async (_, _) => { rest.Stop(); await Fetch(); };
         PreviewMouseLeftButtonDown += (_, _) => dragged = false;
@@ -114,29 +124,11 @@ sealed class PhotoTile : Button
         bar.Menu(this, menu);
     }
 
-    /// <summary>Decoded at exactly the pixels shown: the short side fills the tile.</summary>
-    static BitmapSource? Decode(Shot shot)
-    {
-        try
-        {
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.StreamSource = new MemoryStream(shot.Thumb);
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            if (shot.Width > shot.Height) image.DecodePixelHeight = (int)Math.Ceiling(98 * Ui.Scale);
-            else image.DecodePixelWidth = (int)Math.Ceiling(98 * Ui.Scale);
-            image.EndInit();
-            image.Freeze();
-            return image;
-        }
-        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or FileFormatException) { return null; }
-    }
-
     async Task<bool> Fetch()
     {
         try
         {
-            var progress = new Progress<double>(p => line.Width = p < 1 ? 78 * p : 0);
+            var progress = new Progress<double>(p => line.Width = p < 1 ? LineWidth * p : 0);
             await bar.Trey.FetchAsync(shot, progress);
             line.Width = 0;
             return true;
@@ -144,7 +136,7 @@ sealed class PhotoTile : Button
         catch (Exception e)
         {
             App.Log(e);
-            line.Width = 78;
+            line.Width = LineWidth;
             line.Background = Ui.Brush("Fail");
             ToolTip = Words.Why(new BarItem { Id = shot.Id, Name = shot.Name, Kind = ItemKind.Photo, Direction = Direction.FromPhone, At = shot.Taken, Why = "gone" });
             return false;

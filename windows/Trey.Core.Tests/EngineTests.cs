@@ -127,8 +127,14 @@ public class EngineTests(ITestOutputHelper output)
         var engine = await rig.Connected();
         engine.SendFiles([.. Enumerable.Range(0, 200).Select(n => rig.Make($"s{n}.txt", [(byte)n]))]);
         await Until(() => rig.Phone.Saved.Count == 200 && engine.Items.All(i => i.State == ItemState.Done), 30);
-        Assert.Equal(60, engine.Items.Count);
         Assert.InRange(rig.Phone.ClientPins.Count, 2, 6);
+
+        // Files sent together are one thing, and the last 60 things stay.
+        Assert.Equal(200, engine.Items.Count);
+        for (var n = 0; n < 59; n++) engine.SendText("note " + n);
+        await Until(() => engine.Items.Count == 259 && engine.Items.All(i => i.State == ItemState.Done));
+        engine.SendText("one more");
+        await Until(() => engine.Items.Count == 60);
     }
 
     [Fact]

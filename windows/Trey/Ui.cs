@@ -1,6 +1,7 @@
 using System.Windows.Automation;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 
 namespace Trey;
 
@@ -39,6 +40,25 @@ static class Ui
     {
         Text = text, FontSize = size, FontWeight = weight, Foreground = Brush(brush), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
     };
+
+    /// <summary>Decoded at exactly the pixels shown: the short side fills a square of that size. Null when it is no picture.</summary>
+    public static BitmapSource? Picture(byte[] bytes, double pixels)
+    {
+        try
+        {
+            var frame = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.StreamSource = new MemoryStream(bytes);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            if (frame.PixelWidth > frame.PixelHeight) image.DecodePixelHeight = (int)Math.Ceiling(pixels);
+            else image.DecodePixelWidth = (int)Math.Ceiling(pixels);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or FileFormatException or System.Runtime.InteropServices.COMException) { return null; }
+    }
 
     /// <summary>Screen reader name, and the tooltip when the control has only an icon.</summary>
     public static void Name(FrameworkElement e, string name, bool tip = false)

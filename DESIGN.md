@@ -41,25 +41,27 @@ Sizes in DIP, width x height, corner radius, shoulder (the concave curve where t
 | rest | 104 x 28 | 13 | 7 | dot, phone icon 14, battery number |
 | live | 348 x 64 | 24 | 10 | one running or just finished transfer |
 | drop | 400 x 148 | 28 | 12 | drop target |
-| open | 652 x 232 | 28 | 12 | header, photo strip, chips |
+| open | 652 x 226 | 28 | 12 | header, photo strip, chips |
 | open, no photos to show | 652 x 128 | 28 | 12 | header, chips |
-| find | 420 x 158 | 28 | 12 | pairing, looking (add 56 per extra phone) |
-| compare | 420 x 204 | 28 | 12 | pairing, same number |
-| settings | 460 x 318 | 28 | 12 | settings page |
+| find | 420 x 138 | 28 | 12 | pairing, looking (182 with one phone, 56 more for each other) |
+| compare | 420 x 186 | 28 | 12 | pairing, same number |
+| settings | 460 x 344 | 28 | 12 | settings page (298 while not paired) |
 
 Behaviour:
 
-- Default place: top edge, centre of the primary screen. The owner can drag the bar sideways along the top edge; the place is remembered.
+- Default place: top edge, centre of the primary screen. The owner can drag the bar sideways along the top edge, by the closed bar or by the header of the open one; the place is remembered.
 - **Tucks** itself when a maximized window is in front, so browser tabs stay clickable. **Hides** completely while a full-screen app is in front. Comes back by itself.
 - Opens after the pointer rests on it for 160 ms, or at once on click. Closes 400 ms after the pointer leaves. Never takes keyboard focus from the app the owner is working in.
+- Right-click anywhere on the bar gives Settings and Quit, also while no phone is paired.
 - Goes to **drop** the moment something is dragged over it, whatever state it was in.
 - Goes to **live** by itself when a transfer starts while the bar is closed. Finished: stays 5 s for something that arrived (it can be dragged from there), 2 s for something that left.
 
 Open bar, top to bottom:
 
 1. Header, 48 high: dot, phone name, secondary text (`82%, Wi-Fi`), then icon buttons 32 round: paste to phone, add files, received folder, settings. Every icon button has a tooltip.
-2. Photo strip: phone photos, newest first, tiles 98 x 98, gap 8, side padding 18, scrolls sideways with the wheel, more load as it scrolls. Video shows its length bottom right. Click opens, drag takes it into any app, right-click gives Open, Copy, Show in folder.
+2. Photo strip: phone photos, newest first, tiles 92 x 92, gap 8, side padding 18, so a seventh peeks in; scrolls sideways with the wheel, more load as it scrolls. Video shows its length bottom right. Click opens, drag takes it into any app, right-click gives Open, Copy, Show in folder.
 3. Chips, 48 high: things that crossed, newest first, both directions. Icon well 34 (thumbnail when there is one), name, one status line with a small arrow or tick. Click opens (text: copies again), drag works, right-click gives Open, Copy, Show in folder, Try again, Remove.
+   More than three files sent in one move are one chip: `24 photos`, `7 of 24, 18 MB/s`, `3 of 24 failed`. Dragging or copying it takes all of them, cancelling it cancels the rest.
 4. Nothing crossed yet: `Drop anything here. It lands on your phone.` in ink2, centred in the chip row.
 
 ## The phone app
@@ -87,11 +89,13 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | connected | `82%, Wi-Fi` / `82%, cable` / `82%, Tailscale` | laptop name |
 | not connected | `Looking for it` | `Looking for MY-LAPTOP` |
 | waiting item | `Goes when the phone is back` | `Goes when the laptop is back` |
+| waiting its turn | `Up next` | `Up next` |
 | moving | `42%, 18 MB/s` | `42%, 18 MB/s` |
 | arrived | `From phone, 2 min` | `From laptop, 2 min` |
 | left | `On phone, 2 min` | `On laptop, 2 min` |
 | drop | `Drop to send` + `3 files, 24 MB` | |
 | live, arrived | `Saved. Drag it anywhere.` | |
+| live, text | `Copied from phone` | |
 | live, left | `On your phone` | `On your laptop` |
 | find | `Open Trey on your phone` / `It shows up here by itself when both are on the same Wi-Fi.` | `Open Trey on your laptop` / `The two find each other on the same Wi-Fi.` |
 | compare | `Same number on your phone?` | `Same number on your laptop?` |
