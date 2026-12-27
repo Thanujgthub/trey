@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Trey</RootNamespace>
+    <AssemblyName>Trey</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('Assets\trey.ico')">Assets\trey.ico</ApplicationIcon>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <!-- While the libraries are being written by others: dotnet build -p:Stubs=true -->
+  <ItemGroup Condition="'$(Stubs)' == 'true'">
+    <Reference Include="Trey.Core" HintPath=".scratch\stubs\Trey.Core\Trey.Core.dll" />
+    <Reference Include="Trey.Shell" HintPath=".scratch\stubs\Trey.Shell\Trey.Shell.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Stubs)' != 'true'">
+    <ProjectReference Include="..\Trey.Core\Trey.Core.csproj" />
+    <ProjectReference Include="..\Trey.Shell\Trey.Shell.csproj" />
+  </ItemGroup>
+</Project>

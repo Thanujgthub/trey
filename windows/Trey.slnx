@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Trey.Core/Trey.Core.csproj" />
+  <Project Path="Trey.Core.Tests/Trey.Core.Tests.csproj" />
+  <Project Path="Trey.Shell/Trey.Shell.csproj" />
+  <Project Path="Trey/Trey.csproj" />
+</Solution>

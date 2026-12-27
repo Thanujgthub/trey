@@ -1,0 +1,14 @@
+bin/
+obj/
+.gradle/
+.kotlin/
+build/
+*.user
+local.properties
+*.jks
+*.keystore
+keystore.properties
+.vs/
+.idea/
+captures/
+*.log
