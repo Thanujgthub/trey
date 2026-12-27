@@ -103,7 +103,7 @@ interface PhoneHost {
     fun received(id: String, done: Long, size: Long)
     fun text(id: String, text: String, how: String)
 
-    /** Newest first; fewer than limit means the end. */
+    /** Newest first; fewer than limit means the end. More than limit when several share the last one's `taken`. */
     fun shots(before: Long?, limit: Int): List<ShotInfo>
     fun failed(id: String, why: String)
     fun cancelled(id: String)

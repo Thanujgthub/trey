@@ -76,6 +76,16 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         synchronized(current) { current.sockets.forEach { close(it) } }
     }
 
+    /** Closes connections that came in over an address this phone no longer has: nobody answers there any more. */
+    fun addressesAre(now: Collection<String>) {
+        val current = run ?: return
+        synchronized(current) {
+            current.sockets
+                .filterNot { it.localAddress.isLoopbackAddress || it.localAddress.hostAddress in now }
+                .forEach { close(it) }
+        }
+    }
+
     fun offer(offer: Offer) {
         link?.post { offerFrame(offer) }
     }
@@ -366,7 +376,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
 
     private fun sendShots(to: Link, before: Long?, limit: Int) {
         val shots = try {
-            host.shots(before, limit).take(limit)
+            host.shots(before, limit)
         } catch (e: Throwable) {
             host.log("shots: ${e.javaClass.simpleName}")
             emptyList()

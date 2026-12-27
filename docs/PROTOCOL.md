@@ -80,13 +80,13 @@ Messages on the link, any time, either direction unless marked:
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data |
 | `text` | both | `id text how` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item) |
-| `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before` |
-| `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true` |
+| `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
+| `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
 | `shot.new` | P→L | `items` | new photos or videos just appeared |
 | `shot.gone` | P→L | `ids` | these no longer exist |
 | `forget` | both | | unpair: both sides delete the other's pin and close |
 
-**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s. If nothing at all arrives within 8 s of a ping, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only.
+**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only.
 
 **A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. Newest first.
 
@@ -178,7 +178,7 @@ While not connected the laptop repeats rounds, 3 s apart at first, 10 s apart af
 2. every address the phone ever told it, newest first, at most 8,
 3. whoever answers the broadcast on any interface,
 4. the default gateway of every interface (the phone is the gateway when it is the hotspot),
-5. once per network change: every address in the laptop's own /24, quietly, 32 at a time, 400 ms each.
+5. once per network change, and only when the first four found nothing within a second: every address in the laptop's own /24 on interfaces that have a gateway, quietly, 32 at a time, 400 ms each.
 
 A connect attempt gets 1.5 s.
 
