@@ -1,0 +1,51 @@
+using System.Buffers.Binary;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Trey.Core;
+
+/// <summary>Length prefixed json frames (section 4).</summary>
+internal static class Wire
+{
+    public const int MaxFrame = 4 << 20;
+
+    public static byte[] Encode(JsonObject message)
+    {
+        var json = message.ToJsonString();
+        var frame = new byte[4 + Encoding.UTF8.GetByteCount(json)];
+        if (frame.Length - 4 > MaxFrame) throw new InvalidDataException("frame too large");
+        BinaryPrimitives.WriteInt32BigEndian(frame, frame.Length - 4);
+        Encoding.UTF8.GetBytes(json, frame.AsSpan(4));
+        return frame;
+    }
+
+    public static async Task WriteAsync(Stream stream, JsonObject message, CancellationToken cancel)
+    {
+        await stream.WriteAsync(Encode(message), cancel);
+        await stream.FlushAsync(cancel);
+    }
+
+    public static async Task<JsonObject> ReadAsync(Stream stream, CancellationToken cancel)
+    {
+        var head = new byte[4];
+        await stream.ReadExactlyAsync(head, cancel);
+        var length = BinaryPrimitives.ReadUInt32BigEndian(head);
+        if (length > MaxFrame) throw new InvalidDataException("frame too large");
+        var body = new byte[length];
+        await stream.ReadExactlyAsync(body, cancel);
+        try { return JsonNode.Parse(body) as JsonObject ?? throw new InvalidDataException("not an object"); }
+        catch (System.Text.Json.JsonException e) { throw new InvalidDataException("not json", e); }
+    }
+
+    public static string Str(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
+    public static long Num(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out long n) ? n : 0;
+    public static bool Bool(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out bool b) && b;
+
+    public static byte[] Base64(this JsonObject o, string key)
+    {
+        try { return Convert.FromBase64String(o.Str(key)); }
+        catch (FormatException) { return []; }
+    }
+
+    public static bool IsId(string id) => id.Length is >= 1 and <= 64 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+}

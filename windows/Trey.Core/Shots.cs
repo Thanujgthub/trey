@@ -1,0 +1,205 @@
+using System.Text.Json.Nodes;
+
+namespace Trey.Core;
+
+/// <summary>One running download of a shot, shared by everybody who asked.</summary>
+internal sealed class Fetch(Shot shot, string path, CancellationToken stop)
+{
+    readonly List<IProgress<double>> _progress = [];
+    public Shot Shot { get; } = shot;
+    public string Key => "fetch " + Shot.Id;
+    public string Path { get; } = path;
+    public long Size = shot.Size, Mtime;
+    public int Waiting;
+    public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stop);
+    public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // A failure nobody waits for any more must not surface as unobserved.
+    public void Observe() => Result.Task.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+    public void Listen(IProgress<double> progress) { lock (_progress) _progress.Add(progress); }
+
+    public void Report(double value)
+    {
+        lock (_progress) foreach (var p in _progress) p.Report(value);
+    }
+}
+
+/// <summary>The phone's camera roll as far as loaded, and fetching from it.</summary>
+internal sealed class Shots(TreyEngine engine)
+{
+    const int Page = 30, Kept = 600;
+    readonly Lock _gate = new();
+    readonly List<Fetch> _fetches = [];
+    readonly SemaphoreSlim _keeping = new(1, 1);
+    List<Shot> _answer = [];
+    bool _photos, _asked, _loading, _fresh, _ended;
+
+    public IReadOnlyList<Shot> All { get; private set; } = [];
+
+    bool Wanted => _photos && engine.Settings.ShowShots;
+
+    void Set(IEnumerable<Shot> shots)
+    {
+        var next = shots.DistinctBy(s => s.Id).Take(Kept).ToArray();
+        if (All.SequenceEqual(next)) return;
+        All = next;
+        engine.Events.Post(engine.RaiseShots);
+    }
+
+    /// <summary>After welcome, a status change or a settings change.</summary>
+    public void Allow(bool photos, bool newLink)
+    {
+        lock (_gate)
+        {
+            _photos = photos;
+            if (newLink) (_asked, _loading) = (false, false);
+            if (!Wanted) Clear();
+            else if (!_asked)
+            {
+                _ended = false;
+                Ask(null);
+            }
+        }
+    }
+
+    public void Forget()
+    {
+        lock (_gate)
+        {
+            _photos = false;
+            Clear();
+        }
+    }
+
+    void Clear()
+    {
+        (_asked, _loading) = (false, false);
+        _answer = [];
+        Set([]);
+    }
+
+    public void LinkDown() { lock (_gate) _loading = false; }
+
+    public void More()
+    {
+        lock (_gate)
+            if (Wanted && !_loading && !_ended && All.Count is > 0 and < Kept)
+                Ask(All[^1].Taken.ToUnixTimeMilliseconds());
+    }
+
+    void Ask(long? before)
+    {
+        if (!engine.Link.Connected) return;
+        (_asked, _loading, _fresh, _answer) = (true, true, before is null, []);
+        engine.Run(() => engine.Link.SendAsync(new JsonObject { ["t"] = "photos", ["before"] = before, ["limit"] = Page }));
+    }
+
+    static IEnumerable<Shot> Parse(JsonObject message)
+    {
+        foreach (var node in message["items"] as JsonArray ?? [])
+        {
+            if (node is not JsonObject o || !Wire.IsId(o.Str("id")) || o.Num("size") < 0) continue;
+            yield return new Shot(o.Str("id"), o.Str("name"), o.Str("mime"), o.Num("size"),
+                DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(o.Num("taken"), 0, 253402300799999)),
+                (int)o.Num("w"), (int)o.Num("h"), TimeSpan.FromMilliseconds(Math.Clamp(o.Num("ms"), 0, 1L << 40)), o.Base64("thumb"));
+        }
+    }
+
+    public void OnShots(JsonObject message)
+    {
+        lock (_gate)
+        {
+            if (!_loading) return;
+            _answer.AddRange(Parse(message));
+            if (!message.Bool("end")) return;
+            _loading = false;
+            _ended = _answer.Count < Page;
+            Set(_fresh ? _answer : All.Concat(_answer));
+        }
+    }
+
+    public void OnNew(JsonObject message)
+    {
+        lock (_gate) if (Wanted) Set(Parse(message).Concat(All));
+    }
+
+    public void OnGone(JsonObject message)
+    {
+        var gone = (message["ids"] as JsonArray ?? []).Select(n => n?.ToString()).ToHashSet();
+        lock (_gate) Set(All.Where(s => !gone.Contains(s.Id)));
+    }
+
+    public IReadOnlyList<Fetch> WaitingFetches()
+    {
+        lock (_fetches) return [.. _fetches.Where(f => !f.Result.Task.IsCompleted)];
+    }
+
+    public async Task<string> FetchAsync(Shot shot, IProgress<double>? progress, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (!Wire.IsId(shot.Id)) throw new ArgumentException("bad shot id");
+        var path = Path.Combine(engine.Store.Cache, shot.Id, Names.Clean(shot.Name));
+        Fetch fetch;
+        lock (_fetches)
+        {
+            var running = _fetches.Find(f => f.Shot.Id == shot.Id && !f.Cancel.IsCancellationRequested);
+            if (running is null)
+            {
+                if (File.Exists(path) && new FileInfo(path).Length == shot.Size)
+                {
+                    progress?.Report(1);
+                    return path;
+                }
+                _fetches.Add(running = new Fetch(shot, path, engine.Stopping));
+                running.Observe();
+            }
+            fetch = running;
+            fetch.Waiting++;
+        }
+        if (progress is not null) fetch.Listen(progress);
+        engine.Link.Poke();
+        engine.Link.Wake();
+        engine.Transfers.Pump();
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, engine.Stopping);
+            return await fetch.Result.Task.WaitAsync(linked.Token);
+        }
+        finally
+        {
+            lock (_fetches)
+                if (--fetch.Waiting == 0 || fetch.Result.Task.IsCompleted)
+                {
+                    if (!fetch.Result.Task.IsCompleted) fetch.Cancel.Cancel();
+                    _fetches.Remove(fetch);
+                }
+        }
+    }
+
+    public async Task<string> KeepAsync(Shot shot, CancellationToken cancel)
+    {
+        string? Already() => engine.ItemList.Kept(shot.Id) is { } p && File.Exists(p) ? p : null;
+        if (Already() is { } first) return first;
+        var cached = await FetchAsync(shot, null, cancel);
+        await _keeping.WaitAsync(cancel);
+        try
+        {
+            if (Already() is { } other) return other;
+            var target = Names.MoveInto(cached, engine.Settings.ReceivedFolder, shot.Name);
+            engine.ItemList.Keep(shot.Id, target);
+            engine.ItemList.Add(new Entry
+            {
+                Item = new BarItem
+                {
+                    Id = shot.Id, Direction = Direction.FromPhone, Kind = Names.Kind(shot.Mime), Name = Path.GetFileName(target),
+                    At = DateTimeOffset.Now, State = ItemState.Done, Size = shot.Size, Done = shot.Size, Path = target,
+                    Thumb = shot.Thumb.Length > 0 ? shot.Thumb : null,
+                },
+                Mime = shot.Mime,
+            });
+            return target;
+        }
+        finally { _keeping.Release(); }
+    }
+}

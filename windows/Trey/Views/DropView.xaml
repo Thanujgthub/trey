@@ -1,0 +1,9 @@
+<UserControl x:Class="Trey.Views.DropView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:t="clr-namespace:Trey" Width="400" Height="148">
+  <Border Margin="8" CornerRadius="20" Background="{StaticResource Fill1}">
+    <Canvas>
+      <t:Icon x:Name="Phone" Canvas.Left="180" Canvas.Top="28" Size="24" Data="{StaticResource Icon.Smartphone}"/>
+      <TextBlock x:Name="Title" Canvas.Top="66" Width="384" TextAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Info" Canvas.Top="88" Width="384" TextAlignment="Center" FontSize="11.5" Foreground="{StaticResource Ink2}" Typography.NumeralAlignment="Tabular"/>
+    </Canvas>
+  </Border>
+</UserControl>

@@ -1,0 +1,21 @@
+<UserControl x:Class="Trey.Views.LiveView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:t="clr-namespace:Trey" Width="348" Height="64">
+  <Canvas>
+    <Border x:Name="Well" Canvas.Left="11" Canvas.Top="11" Width="42" Height="42" CornerRadius="9" Background="Transparent">
+      <Border.RenderTransform><TranslateTransform x:Name="Arrive"/></Border.RenderTransform>
+    </Border>
+    <StackPanel x:Name="Words1" Canvas.Left="63" Canvas.Top="14">
+      <TextBlock x:Name="Title" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+      <TextBlock x:Name="Sub" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+      <Grid x:Name="Progress" Height="4" Margin="0,8,0,0" HorizontalAlignment="Left">
+        <Border CornerRadius="2" Background="{StaticResource Fill2}"/>
+        <Border x:Name="Done" CornerRadius="2" Background="{StaticResource Ink}" HorizontalAlignment="Left"/>
+      </Grid>
+    </StackPanel>
+    <TextBlock x:Name="Right" Canvas.Right="19" Canvas.Top="23" FontSize="12" Typography.NumeralAlignment="Tabular"/>
+    <StackPanel x:Name="Actions" Canvas.Right="13" Canvas.Top="16" Orientation="Horizontal">
+      <Button x:Name="OpenIt" Style="{StaticResource IconButton}" Background="{StaticResource Fill1}"><t:Icon Data="{StaticResource Icon.ExternalLink}"/></Button>
+      <Button x:Name="ShowIt" Style="{StaticResource IconButton}" Background="{StaticResource Fill1}" Margin="11,0,0,0"><t:Icon Data="{StaticResource Icon.Folder}"/></Button>
+    </StackPanel>
+    <Button x:Name="Again" Canvas.Right="13" Canvas.Top="18" Style="{StaticResource Pill}"/>
+  </Canvas>
+</UserControl>

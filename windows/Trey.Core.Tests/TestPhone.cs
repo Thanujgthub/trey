@@ -1,0 +1,325 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Trey.Core.Tests;
+
+/// <summary>The phone's side of sections 6, 7 and 8, in process.</summary>
+internal sealed class TestPhone : IDisposable
+{
+    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    readonly UdpClient _udp = new(new IPEndPoint(IPAddress.Loopback, 0));
+    readonly CancellationTokenSource _stop = new();
+    readonly SemaphoreSlim _write = new(1, 1);
+    readonly ConcurrentDictionary<TcpClient, bool> _clients = [];
+    SslStream? _link;
+
+    public TestPhone(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        Folder = folder;
+        Identity = Identity.LoadOrCreate(folder);
+        _listener.Start();
+        _ = AcceptAsync();
+        _ = UdpAsync();
+    }
+
+    public string Folder { get; }
+    public Identity Identity { get; }
+    public IPEndPoint EndPoint => (IPEndPoint)_listener.LocalEndpoint;
+    public IPEndPoint UdpEndPoint => (IPEndPoint)_udp.Client.LocalEndPoint!;
+
+    public string? PairedPin;
+    public bool PairingOpen, SayYes = true, Photos = true;
+    public string? Code;
+    public volatile bool Mute;
+    public long CutPutAfter = -1, CutGetAfter = -1;
+    public int Links, Gets;
+    public readonly List<long> PutOffsets = [], GetOffsets = [];
+    public readonly ConcurrentQueue<string> ClientPins = [];
+    public readonly ConcurrentQueue<JsonObject> Messages = [];
+    public readonly ConcurrentDictionary<string, MemoryStream> Received = [];
+    public readonly ConcurrentDictionary<string, JsonObject> Saved = [];
+    public readonly ConcurrentDictionary<string, byte[]> Files = [];
+    public readonly ConcurrentDictionary<string, JsonObject> Offers = [];
+    /// <summary>Newest first.</summary>
+    public readonly List<JsonObject> Roll = [];
+
+    public bool Linked => _link is not null;
+    public IEnumerable<JsonObject> Of(string type) => Messages.Where(m => m.Str("t") == type);
+
+    public byte[] Put(string name) => Received[Saved.Single(s => s.Value.Str("name") == name).Key].ToArray();
+
+    public void Offer(string id, string name, byte[] data, string mime = "application/octet-stream", long mtime = 1_700_000_000_000, byte[]? thumb = null)
+    {
+        Files[id] = data;
+        var offer = new JsonObject { ["t"] = "offer", ["id"] = id, ["name"] = name, ["mime"] = mime, ["size"] = data.Length, ["mtime"] = mtime };
+        if (thumb is not null) offer["thumb"] = Convert.ToBase64String(thumb);
+        Offers[id] = offer;
+        _ = SendAsync(offer);
+    }
+
+    public JsonObject AddShot(string id, long taken, byte[] data)
+    {
+        Files[id] = data;
+        var shot = new JsonObject
+        {
+            ["id"] = id, ["name"] = id + ".jpg", ["mime"] = "image/jpeg", ["size"] = data.Length, ["taken"] = taken,
+            ["w"] = 4000, ["h"] = 3000, ["ms"] = 0, ["thumb"] = Convert.ToBase64String([1, 2, 3]),
+        };
+        Roll.Add(shot);
+        return shot;
+    }
+
+    public async Task SendAsync(JsonObject message)
+    {
+        if (_link is not { } link) return;
+        var copy = message.DeepClone().AsObject();
+        await _write.WaitAsync();
+        try { await Wire.WriteAsync(link, copy, _stop.Token); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException) { }
+        finally { _write.Release(); }
+    }
+
+    public void DropAll()
+    {
+        foreach (var client in _clients.Keys) client.Dispose();
+    }
+
+    async Task AcceptAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                client.NoDelay = true;
+                _clients[client] = true;
+                _ = ServeAsync(client);
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or SocketException) { }
+    }
+
+    async Task ServeAsync(TcpClient client)
+    {
+        var cork = new CorkedStream(client.GetStream());
+        var ssl = new SslStream(cork, false, (_, _, _, _) => true);
+        try
+        {
+            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificateContext = SslStreamCertificateContext.Create(Identity.Certificate, null, offline: true),
+                ClientCertificateRequired = true,
+            }, _stop.Token);
+            var pin = Identity.PinOf(ssl.RemoteCertificate!);
+            ClientPins.Enqueue(pin);
+            var open = await Wire.ReadAsync(ssl, _stop.Token);
+            var purpose = open.Str("as");
+            if (purpose == "pair") await PairAsync(ssl, pin, open);
+            else if (pin != PairedPin) await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "refuse", ["why"] = "unpaired" }, _stop.Token);
+            else if (purpose == "link") await LinkAsync(ssl);
+            else await PipeAsync(ssl, cork);
+            // Let the other side read the last frame before the socket goes away.
+            await ssl.ShutdownAsync();
+            await Task.Delay(200, _stop.Token);
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException or InvalidDataException
+            or System.Security.Authentication.AuthenticationException or InvalidOperationException) { }
+        finally
+        {
+            if (_link == ssl) _link = null;
+            _clients.TryRemove(client, out _);
+            client.Dispose();
+        }
+    }
+
+    public JsonObject Status(string type) => new()
+    {
+        ["t"] = type, ["v"] = 1, ["name"] = "Test phone", ["app"] = "1.0.0", ["battery"] = 82, ["charging"] = false,
+        ["photos"] = Photos, ["port"] = EndPoint.Port, ["addrs"] = new JsonArray(),
+    };
+
+    async Task LinkAsync(SslStream ssl)
+    {
+        await Wire.WriteAsync(ssl, Status("welcome"), _stop.Token);
+        _link = ssl;
+        Interlocked.Increment(ref Links);
+        foreach (var offer in Offers.Values) await SendAsync(offer);
+        while (true)
+        {
+            var m = await Wire.ReadAsync(ssl, _stop.Token);
+            if (Mute) continue;
+            if (m.Str("t") == "ping") { await SendAsync(new JsonObject { ["t"] = "pong" }); continue; }
+            Messages.Enqueue(m);
+            switch (m.Str("t"))
+            {
+                case "got" or "failed" or "cancel": Offers.TryRemove(m.Str("id"), out _); break;
+                case "forget": PairedPin = null; return;
+                case "text" when m.Str("how") == "share": await SendAsync(new JsonObject { ["t"] = "got", ["id"] = m.Str("id") }); break;
+                case "photos":
+                    var before = m["before"] is null ? long.MaxValue : m.Num("before");
+                    var page = Roll.Where(s => s.Num("taken") < before).Take((int)m.Num("limit")).ToList();
+                    for (var i = 0; i == 0 || i < page.Count; i += 10)
+                        await SendAsync(new JsonObject
+                        {
+                            ["t"] = "shots", ["items"] = new JsonArray([.. page.Skip(i).Take(10).Select(s => s.DeepClone())]), ["end"] = i + 10 >= page.Count,
+                        });
+                    break;
+            }
+        }
+    }
+
+    async Task PipeAsync(SslStream ssl, CorkedStream cork)
+    {
+        await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "ready" }, _stop.Token);
+        var buffer = new byte[1 << 20];
+        while (true)
+        {
+            var request = await Wire.ReadAsync(ssl, _stop.Token);
+            var id = request.Str("id");
+            if (request.Str("t") == "get")
+            {
+                Interlocked.Increment(ref Gets);
+                var offset = (int)request.Num("offset");
+                lock (GetOffsets) GetOffsets.Add(offset);
+                if (!Files.TryGetValue(id, out var data)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "no", ["why"] = "gone" }, _stop.Token); continue; }
+                var offer = Offers.GetValueOrDefault(id);
+                await Wire.WriteAsync(ssl, new JsonObject
+                {
+                    ["t"] = "data", ["size"] = data.Length, ["mtime"] = offer?.Num("mtime") ?? 1_700_000_000_000, ["name"] = offer?.Str("name") ?? id, ["offset"] = offset,
+                }, _stop.Token);
+                var cut = Interlocked.Exchange(ref CutGetAfter, -1);
+                var send = cut >= 0 ? (int)cut : data.Length - offset;
+                cork.Cork();
+                await ssl.WriteAsync(data.AsMemory(offset, send), _stop.Token);
+                await cork.UncorkAsync(_stop.Token);
+                if (cut >= 0) return;
+            }
+            else if (request.Str("t") == "put")
+            {
+                var size = request.Num("size");
+                var into = Received.GetOrAdd(id, _ => new MemoryStream());
+                if (Saved.ContainsKey(id)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved" }, _stop.Token); continue; }
+                into.Capacity = Math.Max(into.Capacity, (int)size);
+                lock (PutOffsets) PutOffsets.Add(into.Length);
+                await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "go", ["offset"] = into.Length }, _stop.Token);
+                var cut = Interlocked.Exchange(ref CutPutAfter, -1);
+                while (into.Length < size)
+                {
+                    var limit = (int)Math.Min(buffer.Length, (cut >= 0 ? Math.Min(cut, size) : size) - into.Length);
+                    if (limit == 0) return;
+                    var read = await ssl.ReadAsync(buffer.AsMemory(0, limit), _stop.Token);
+                    if (read == 0) return;
+                    into.Write(buffer, 0, read);
+                }
+                Saved[id] = request;
+                await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved", ["where"] = "Download/Trey/x" }, _stop.Token);
+            }
+        }
+    }
+
+    async Task PairAsync(SslStream ssl, string laptopPin, JsonObject open)
+    {
+        if (!PairingOpen) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "refuse", ["why"] = "closed" }, _stop.Token); return; }
+        var nonce = RandomNumberGenerator.GetBytes(32);
+        await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "pair", ["name"] = "Test phone", ["nonce"] = Convert.ToBase64String(nonce) }, _stop.Token);
+        var theirs = (await Wire.ReadAsync(ssl, _stop.Token)).Base64("nonce");
+        if (Convert.ToBase64String(SHA256.HashData(theirs)) != open.Str("commit")) return;
+        Code = Pairing.Code(laptopPin, Identity.Pin, theirs, nonce);
+        await Wire.WriteAsync(ssl, new JsonObject { ["t"] = SayYes ? "yes" : "no" }, _stop.Token);
+        if (!SayYes) return;
+        if ((await Wire.ReadAsync(ssl, _stop.Token)).Str("t") == "yes") PairedPin = laptopPin;
+        var one = new byte[1];
+        _ = await ssl.ReadAsync(one, _stop.Token);
+    }
+
+    async Task UdpAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var got = await _udp.ReceiveAsync(_stop.Token);
+                var question = JsonNode.Parse(got.Buffer)!.AsObject();
+                if (!PairingOpen && question.Str("who") != PairedPin?[..16]) continue;
+                var answer = new JsonObject { ["trey"] = 1, ["id"] = Identity.Id, ["name"] = "Test phone", ["port"] = EndPoint.Port, ["open"] = PairingOpen };
+                await _udp.SendAsync(Encoding.UTF8.GetBytes(answer.ToJsonString()), got.RemoteEndPoint, _stop.Token);
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        _udp.Dispose();
+        DropAll();
+        Identity.Dispose();
+        Identity.Delete(Folder);
+    }
+}
+
+/// <summary>A minimal adb server with one device, leading to the test phone.</summary>
+internal sealed class FakeAdb : IDisposable
+{
+    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    readonly int _phone;
+
+    public FakeAdb(int phonePort)
+    {
+        _phone = phonePort;
+        _listener.Start();
+        _ = AcceptAsync();
+    }
+
+    public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+    async Task AcceptAsync()
+    {
+        try { while (true) _ = ServeAsync(await _listener.AcceptTcpClientAsync()); }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+    }
+
+    async Task ServeAsync(TcpClient client)
+    {
+        using var _ = client;
+        try
+        {
+            var stream = client.GetStream();
+            async Task<string> Read()
+            {
+                var head = new byte[4];
+                await stream.ReadExactlyAsync(head);
+                var body = new byte[Convert.ToInt32(Encoding.ASCII.GetString(head), 16)];
+                await stream.ReadExactlyAsync(body);
+                return Encoding.ASCII.GetString(body);
+            }
+            Task Say(string text) => stream.WriteAsync(Encoding.ASCII.GetBytes(text)).AsTask();
+
+            var first = await Read();
+            if (first == "host:devices")
+            {
+                const string list = "abc123\tdevice\nxyz\toffline\n";
+                await Say($"OKAY{list.Length:x4}{list}");
+                return;
+            }
+            if (first != "host:transport:abc123") { await Say("FAIL0000"); return; }
+            await Say("OKAY");
+            await Read();
+            await Say("OKAY");
+            using var phone = new TcpClient();
+            await phone.ConnectAsync(IPAddress.Loopback, _phone);
+            var other = phone.GetStream();
+            await Task.WhenAny(stream.CopyToAsync(other), other.CopyToAsync(stream));
+        }
+        catch (Exception e) when (e is IOException or SocketException) { }
+    }
+
+    public void Dispose() => _listener.Stop();
+}

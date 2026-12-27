@@ -1,0 +1,91 @@
+package app.trey.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import app.trey.Health
+import app.trey.R
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun KeepAliveCard(health: Health, close: () -> Unit) {
+    val context = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 5.dp)
+            .background(Fill1, RoundedCornerShape(18.dp))
+            .padding(start = 16.dp, end = 4.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Keep it connected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton(close) { Icon(painterResource(R.drawable.ic_x), "Close", Modifier.size(20.dp)) }
+        }
+        Text(
+            "Let Trey run in the background, so the two find each other with the screen off.",
+            Modifier.padding(end = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Ink2,
+        )
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                { if (health.mayRunInBackground) allowNotifications(context) else allowBackground(context) },
+                Modifier.heightIn(min = 48.dp),
+            ) { Text("Allow") }
+            if (Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")) {
+                FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text("Auto launch") }
+            }
+        }
+    }
+}
+
+private fun packageUri(context: Context) = Uri.fromParts("package", context.packageName, null)
+
+private fun details(context: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
+
+@android.annotation.SuppressLint("BatteryLife")
+fun allowBackground(context: Context) {
+    val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri(context))
+    if (start(context, ask) != null) start(context, details(context))
+}
+
+private fun allowNotifications(context: Context) {
+    val page = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    if (start(context, page) != null) start(context, details(context))
+}
+
+private fun openAutoLaunch(context: Context) {
+    val pages = listOf(
+        "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.view.StartupAppListActivity",
+        "com.oplus.battery" to "com.oplus.startupapp.view.StartupAppListActivity",
+    )
+    val opened = pages.any { (pkg, page) -> start(context, Intent().setComponent(ComponentName(pkg, page))) == null }
+    if (!opened) start(context, details(context))
+}

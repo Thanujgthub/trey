@@ -1,0 +1,26 @@
+<UserControl x:Class="Trey.Views.PairView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="420">
+  <Grid>
+    <Canvas x:Name="Find">
+      <TextBlock x:Name="FindTitle" Canvas.Top="26" Width="420" TextAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+      <TextBlock x:Name="FindSub" Canvas.Top="49" Width="420" TextAlignment="Center" FontSize="11.5" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis"/>
+      <StackPanel x:Name="Phones" Canvas.Left="24" Canvas.Top="79" Width="372"/>
+      <Grid x:Name="Manual" Width="420" Height="24">
+        <Button x:Name="Type" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Grid x:Name="Entry" Width="200" Visibility="Collapsed">
+          <TextBox x:Name="Address" Style="{StaticResource Field}"/>
+          <TextBlock x:Name="Hint" Margin="10,0,0,1" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Ink3}" IsHitTestVisible="False"/>
+        </Grid>
+      </Grid>
+    </Canvas>
+    <Canvas x:Name="Compare" Height="204">
+      <TextBlock x:Name="CompareTitle" Canvas.Top="26" Width="420" TextAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Code" Canvas.Top="55" Width="420" TextAlignment="Center" FontFamily="{StaticResource Display}" FontSize="44" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+      <StackPanel Canvas.Top="126" Width="420" Orientation="Horizontal" HorizontalAlignment="Center">
+        <StackPanel x:Name="Answers" Orientation="Horizontal">
+          <Button x:Name="Yes" Style="{StaticResource Primary}" Height="34" Padding="16,0"/>
+          <Button x:Name="No" Style="{StaticResource Pill}" Height="34" Padding="16,0" Margin="8,0,0,0"/>
+        </StackPanel>
+      </StackPanel>
+    </Canvas>
+  </Grid>
+</UserControl>

@@ -1,0 +1,27 @@
+using System.Net;
+
+namespace Trey.Core;
+
+public sealed record TreyOptions(string DataFolder, string LaptopName, string AppVersion, string DefaultReceivedFolder)
+{
+    /// <summary>Tests only: dial just these, no searching, no broadcast.</summary>
+    public IReadOnlyList<IPEndPoint>? OnlyEndpoints { get; init; }
+
+    internal IReadOnlyList<IPEndPoint>? ProbeTargets { get; init; }
+    internal int? AdbPort { get; init; }
+    internal TimeSpan RoundGap { get; init; } = TimeSpan.FromSeconds(3);
+    internal TimeSpan SlowGap { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan SlowAfter { get; init; } = TimeSpan.FromMinutes(2);
+    internal TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(1.5);
+    internal TimeSpan PingIdle { get; init; } = TimeSpan.FromSeconds(20);
+    internal TimeSpan PongWait { get; init; } = TimeSpan.FromSeconds(8);
+    internal TimeSpan PokeStale { get; init; } = TimeSpan.FromSeconds(5);
+    internal TimeSpan PokeWait { get; init; } = TimeSpan.FromSeconds(2);
+    internal TimeSpan VersionRetry { get; init; } = TimeSpan.FromSeconds(60);
+    internal TimeSpan LaneTtl { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan PairTimeout { get; init; } = TimeSpan.FromSeconds(120);
+    internal TimeSpan FindEvery { get; init; } = TimeSpan.FromSeconds(1.5);
+    internal TimeSpan FoundTtl { get; init; } = TimeSpan.FromSeconds(6);
+    internal TimeSpan Debounce { get; init; } = TimeSpan.FromMilliseconds(700);
+    internal TimeSpan PipeStall { get; init; } = TimeSpan.FromSeconds(30);
+}
