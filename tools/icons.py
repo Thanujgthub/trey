@@ -115,7 +115,7 @@ def main():
     kotlin = ''.join(open(k, encoding='utf-8').read() for k in glob.glob(f'{ROOT}/android/app/src/**/*.kt', recursive=True))
     os.makedirs(f'{ROOT}/windows/Trey/Assets', exist_ok=True)
 
-    xaml = ['<!-- Made by tools/icons.py from design/icons. Do not edit. Stroke them: 24 grid, 1.75 wide, round caps and joins. -->',
+    xaml = ['<!-- Made by tools/icons.py from design/icons. Do not edit. Stroke them: 24 grid, 1.75 wide, round caps and joins. The logo is filled, on a 96 grid. -->',
             '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">']
     for file in sorted(glob.glob(f'{ROOT}/design/icons/*.svg')):
         name = os.path.basename(file)[:-4]
@@ -127,8 +127,8 @@ def main():
         joined = ' '.join('M0 0' + p if p[0] == 'm' else p for p in paths)
         xaml.append(f'  <StreamGeometry x:Key="{key}">{joined}</StreamGeometry>')
     bar, drop = links()
-    xaml.append(f'  <DrawingImage x:Key="Logo"><DrawingImage.Drawing><DrawingGroup><GeometryDrawing Brush="{WHITE}" Geometry="{bar}"/>'
-                f'<GeometryDrawing Brush="{MINT}" Geometry="{drop}"/></DrawingGroup></DrawingImage.Drawing></DrawingImage>')
+    xaml.append(f'  <StreamGeometry x:Key="Logo.Bar">{bar}</StreamGeometry>')
+    xaml.append(f'  <StreamGeometry x:Key="Logo.Phone">{drop}</StreamGeometry>')
     xaml.append('</ResourceDictionary>')
     open(f'{ROOT}/windows/Trey/Assets/Icons.xaml', 'w', encoding='utf-8', newline='\n').write('\n'.join(xaml) + '\n')
 
