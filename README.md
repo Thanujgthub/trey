@@ -64,7 +64,8 @@ Wi-Fi gone, laptop asleep, cable pulled, phone restarted: whatever was on its wa
 | It connects only while Trey is open on the phone | Do step 5 again. |
 | "Copying is off" | Tap it, then **Allow one-time access**. Refused by mistake? Android asks again after a minute. |
 | "Needs the set-up by cable" | Press **Set up** in Trey's window. |
-| The set-up says: switch on "Disable permission monitoring" | It is in the phone's developer options on realme, OnePlus and OPPO. Then **Try again**. |
+| The set-up says: switch on "Disable permission monitoring" | Only realme, OnePlus and OPPO have it. The phone shows the switch, newer versions call it "Disable system optimisation". Trey goes on by itself once it is on. Afterwards it can go off again: what was allowed stays. |
+| "App was denied access" on the phone | Android does that to an app that came as a file. The set-up by cable does not need this page. Without a cable: press **App info** on Trey's card, the three dots at the top, **Allow restricted settings**, then **Allow** on the card. |
 | The phone says "Trey pasted from your clipboard" at every copy | That is Android telling you that it works. It can be switched off in the phone's settings: search for "clipboard access". |
 | The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: **Show the bar** in the notification. |
 | It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |

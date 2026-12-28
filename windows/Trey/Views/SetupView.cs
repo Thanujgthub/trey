@@ -104,11 +104,13 @@ sealed class SetupView : Grid
             return;
         }
 
+        string? said = null;
         foreach (var item in state.Items)
         {
             var words = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
             words.Children.Add(Wrapped(Words.Name(item.Part), 13, item.State == PartState.Waiting ? "Ink3" : "Ink", FontWeights.SemiBold));
-            if (item.State == PartState.Failed) words.Children.Add(Wrapped(Words.SetupFailed(item.Why), 12, "Fail"));
+            // One reason for several parts is said once.
+            if (item.State == PartState.Failed && item.Why != said) words.Children.Add(Wrapped(Words.SetupFailed(said = item.Why), 12, "Fail"));
             else if (late && item == state.Items[0]) words.Children.Add(Wrapped(Words.MayAsk, 12, "Ink2"));
             var mark = Mark(item.State);
             mark.VerticalAlignment = VerticalAlignment.Top;

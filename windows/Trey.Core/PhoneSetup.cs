@@ -7,6 +7,8 @@ namespace Trey.Core;
 internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
 {
     const string App = "app.trey", Listener = App + "/" + App + ".NoteListener";
+    /// <summary>realme, OnePlus and OPPO: "false" once their switch "Disable permission monitoring" is on.</summary>
+    const string Monitoring = "getprop persist.sys.permission.enable";
     static readonly TimeSpan Short = TimeSpan.FromSeconds(20), Install = TimeSpan.FromMinutes(3);
 
     readonly Lock _gate = new();
@@ -68,6 +70,12 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
     {
         if (State.Step == SetupStep.Working) return;
         var devices = await DevicesAsync(cancel);
+        // The switch it waited for is on now.
+        if (State.Step == SetupStep.Failed && State.Items.Any(i => i.Why == "guard") && devices.Contains((_serial, "device")) && await UnguardedAsync(_serial, cancel))
+        {
+            Run();
+            return;
+        }
         string serial;
         lock (_gate)
         {
@@ -97,6 +105,9 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
             Set(new(SetupStep.Ready, name, []));
         }
     }
+
+    async Task<bool> UnguardedAsync(string serial, CancellationToken cancel) =>
+        (await engine.Net.AdbExecAsync(serial, Monitoring, null, Short, cancel)).Trim() == "false";
 
     async Task<string?> NameAsync(string serial, CancellationToken cancel)
     {
@@ -136,7 +147,7 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
         // A change: a phone that guards its permissions says so here.
         async Task Do(string command)
         {
-            if ((await Ask(command)).Contains("SecurityException")) throw new Refused("guard");
+            if ((await Ask(command)).Contains("SecurityException")) throw new Refused(await UnguardedAsync(serial, cancel) ? "restart" : "guard");
         }
 
         // Android 17 writes some of it down only a moment later.
@@ -243,7 +254,9 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
                 Mark(part, why is null ? PartState.Done : PartState.Failed, why);
                 if (part == SetupPart.App && why is not null && (why == "old" || !installed)) break;
             }
-            if (installed) await Ask($"am start -n {App}/.MainActivity --ez ask true");
+            // The list is long: this scrolls to the switch.
+            if (State.Items.Any(i => i.Why == "guard")) await Ask("am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key safecenter_prohibit_monitor");
+            else if (installed) await Ask($"am start -n {App}/.MainActivity --ez ask true");
         }
         catch (Exception e) when (!cancel.IsCancellationRequested)
         {

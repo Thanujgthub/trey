@@ -15,6 +15,8 @@ internal sealed class FakeShell : IDisposable
     public int Sdk = 35;
     public string? Installed;
     public string Refusal = "", Guarded = "no such thing", PullAt = "no such thing";
+    /// <summary>What realme's switch leaves behind.</summary>
+    public volatile string Monitoring = "";
     public bool Nonsense;
     /// <summary>This often a setting is still the old one.</summary>
     public int Behind;
@@ -29,6 +31,7 @@ internal sealed class FakeShell : IDisposable
 
     public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
     public bool Ran(string part) { lock (Commands) return Commands.Any(c => c.Contains(part)); }
+    public string Opened { get { lock (Commands) return Commands.Last(c => c.StartsWith("am start ")); } }
 
     async Task AcceptAsync()
     {
@@ -86,6 +89,7 @@ internal sealed class FakeShell : IDisposable
     {
         if (command == "getprop ro.build.version.sdk") return Sdk + "\n";
         if (command == "getprop ro.product.marketname") return "realme GT 6T\n";
+        if (command == "getprop persist.sys.permission.enable") return Monitoring + "\n";
         if (command.StartsWith("getprop")) return "\n";
         if (Nonsense) return command.StartsWith("pm path") ? "package:/data/app/x; reboot.apk\n" : "<<\0 what?\nnot the answer";
         if (command.StartsWith("pm path")) return Installed is null ? "" : "package:/data/app/~~Ab1==/app.trey-Cd2==/base.apk\n";
@@ -247,6 +251,36 @@ public class SetupTests
         cable.Shell.Guarded = guarded;
         await cable.Run();
         Assert.Equal(parts, cable.Parts);
+    }
+
+    [Fact]
+    public async Task GoesOnOnceTheSwitchIsOn()
+    {
+        await using var cable = new Cable();
+        (cable.Shell.Guarded, cable.Shell.Monitoring) = ("app.trey", "true");
+        await cable.Run();
+        Assert.Equal("ok guard guard guard guard", cable.Parts);
+        // It shows where the switch is, and waits for it.
+        Assert.StartsWith("am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS", cable.Shell.Opened);
+        await Task.Delay(300);
+        Assert.Equal(SetupStep.Failed, cable.State.Step);
+
+        (cable.Shell.Guarded, cable.Shell.Monitoring) = ("no such thing", "false");
+        await Until(() => cable.State.Step == SetupStep.Done);
+        Assert.Equal("am start -n app.trey/.MainActivity --ez ask true", cable.Shell.Opened);
+    }
+
+    [Fact]
+    public async Task ThatStillRefusesWithTheSwitchOn()
+    {
+        await using var cable = new Cable();
+        (cable.Shell.Guarded, cable.Shell.Monitoring) = ("app.trey", "false");
+        await cable.Run();
+        Assert.Equal("ok restart restart restart restart", cable.Parts);
+        // Trying again by itself would never end.
+        cable.Shell.Commands.Clear();
+        await Task.Delay(300);
+        Assert.Empty(cable.Shell.Commands);
     }
 
     [Theory]

@@ -208,7 +208,7 @@ public enum PartState { Waiting, Working, Done, Failed }
 
 /// <param name="Why">
 /// When Failed: "adb" (it is missing), "old" (Android before 10), "signer" (another Trey is installed), "refused" (the phone did not let it be
-/// installed), "full", "guard" (the phone needs "Disable permission monitoring"), "gone" (cable pulled), "other".
+/// installed), "full", "guard" (the phone needs "Disable permission monitoring", and shows where), "restart" (that is on and it still refuses), "gone" (cable pulled), "other".
 /// </param>
 public sealed record SetupItem(SetupPart Part, PartState State, string? Why = null);
 

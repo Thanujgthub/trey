@@ -219,4 +219,5 @@ Some things only the Android Debug Bridge can allow. The laptop does it once, wh
 | last | `shell am start -n app.trey/.MainActivity --ez ask true` |
 
 - With `ask` the phone shows Android's question whether Trey may read the device log. Only its owner can answer it, and Android asks again after every start of Trey. The log is read for two lines: that something was copied, and which app came to the front. Nothing of it is kept or sent.
-- Nothing else is changed on the phone, and nothing of this needs USB debugging afterwards.
+- realme, OnePlus and OPPO refuse `pm grant` and `appops set` with a `SecurityException` until "Disable permission monitoring" is on in their developer options. `getprop persist.sys.permission.enable` is `false` then. While it is not, the laptop opens that list at the switch (`shell am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key safecenter_prohibit_monitor`) instead of the last command, asks once a second and does the set-up again by itself when it changed. A phone that still refuses then has to be restarted.
+- Nothing else is changed on the phone, and nothing of this needs USB debugging or that switch afterwards.

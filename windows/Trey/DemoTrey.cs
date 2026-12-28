@@ -189,9 +189,8 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         get
         {
             var how = scene.Length > 6 ? scene[6..] : "";
-            SetupItem Part(SetupPart part, PartState state, string? why = null) => new(part, state, why);
-            SetupState Parts(SetupStep step, Func<int, PartState> state, int failed = -1, string? why = null) => new(step, "realme GT 6T",
-                [.. Enum.GetValues<SetupPart>().Select((part, i) => i == failed ? Part(part, PartState.Failed, why) : Part(part, state(i)))]);
+            SetupState Parts(SetupStep step, Func<int, PartState> state) => new(step, "realme GT 6T",
+                [.. Enum.GetValues<SetupPart>().Select((part, i) => new SetupItem(part, state(i), state(i) == PartState.Failed ? how : null))]);
             return how switch
             {
                 "" => new(SetupStep.NoPhone, null, []),
@@ -200,9 +199,9 @@ sealed class DemoTrey : ITrey, IPhoneSetup
                 "working" => Parts(SetupStep.Working, i => i < 2 ? PartState.Done : i == 2 ? PartState.Working : PartState.Waiting),
                 "slow" => Parts(SetupStep.Working, i => i == 0 ? PartState.Working : PartState.Waiting),
                 "done" => Parts(SetupStep.Done, _ => PartState.Done),
-                "guard" => Parts(SetupStep.Failed, _ => PartState.Done, 1, how),
-                "gone" => Parts(SetupStep.Failed, i => i < 2 ? PartState.Done : PartState.Waiting, 2, how),
-                _ => Parts(SetupStep.Failed, _ => PartState.Waiting, 0, how),
+                "guard" or "restart" => Parts(SetupStep.Failed, i => i == 0 ? PartState.Done : PartState.Failed),
+                "gone" => Parts(SetupStep.Failed, i => i < 2 ? PartState.Done : PartState.Failed),
+                _ => Parts(SetupStep.Failed, i => i == 0 ? PartState.Failed : PartState.Waiting),
             };
         }
     }

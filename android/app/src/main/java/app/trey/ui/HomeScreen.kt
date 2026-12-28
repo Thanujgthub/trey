@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -197,8 +198,18 @@ fun HomeScreen(bar: TreyBar) {
                         cardClosed = true
                         store.edit().putBoolean(KEEP_ALIVE_CLOSED, true).apply()
                     }
-                    Asks.Bar -> Card("Bar at the edge", "Drag things onto it from any app.", { bar.update(prefs.copy(sideBar = false)) }) {
-                        Button({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+                    Asks.Bar -> Card(
+                        "Bar at the edge",
+                        if (drawingAsked) "Blocked by Android? Open App info, tap the three dots at the top, then Allow restricted settings. After that press Allow."
+                        else "Drag things onto it from any app.",
+                        { bar.update(prefs.copy(sideBar = false)) },
+                    ) {
+                        if (drawingAsked) {
+                            Button({ start(context, details(context)) }, Modifier.heightIn(min = 48.dp)) { Text("App info") }
+                            FilledTonalButton({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+                        } else {
+                            Button({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+                        }
                     }
                     Asks.Tap -> Card("Copying is off", "Android asks this again after every restart.", noCopying) {
                         Button(bar::askCopying, Modifier.heightIn(min = 48.dp)) { Text("Allow") }

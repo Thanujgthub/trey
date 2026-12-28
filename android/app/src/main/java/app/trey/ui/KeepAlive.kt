@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,14 +107,19 @@ fun Card(title: String, text: String?, close: (() -> Unit)?, buttons: (@Composab
     }
 }
 
+/** Asked for in this run of the app. Still not allowed, it is mostly Android guarding an app that came as a file. */
+var drawingAsked by mutableStateOf(false)
+    private set
+
 fun allowDrawing(context: Context) {
+    drawingAsked = true
     val page = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri(context))
     if (start(context, page) != null) start(context, details(context))
 }
 
 private fun packageUri(context: Context) = Uri.fromParts("package", context.packageName, null)
 
-private fun details(context: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
+fun details(context: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri(context))
 
 @android.annotation.SuppressLint("BatteryLife")
 fun allowBackground(context: Context) {
