@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -176,6 +177,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override val prefs = MutableStateFlow(store.prefs)
     override val health = MutableStateFlow(Health(mayRunInBackground = true, notificationsAllowed = true))
     override val addresses = MutableStateFlow(emptyList<String>())
+    override val sideAway = MutableStateFlow(false)
+    override val copied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val ringing = MutableStateFlow(false)
 
     private val roll = Roll(context) { all, added, gone -> rollChanged(all, added, gone) }
 
@@ -303,7 +307,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         }
     }
 
-    override fun send(uris: List<Uri>, mime: String?) = share(uris, mime, { _, _ -> }) {}
+    override fun send(uris: List<Uri>, mime: String?, taken: () -> Unit) = share(uris, mime, { _, _ -> }) { taken() }
 
     /**
      * [reading] gets the first name and, when it takes a while, how many percent are read.
@@ -396,6 +400,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         server { copy(text, secret = true) }
         return true
     }
+
+    override fun sendClipboard(say: (String) -> Unit) = TODO("ear")
+    override fun askCopying() = TODO("ear")
+    override fun hideSide(hidden: Boolean) = TODO("ear")
+    override fun stopRinging() = TODO("ringer")
 
     private fun textItem(id: String, text: String, direction: Direction, state: ItemState): BarItem {
         val link = isLink(text)

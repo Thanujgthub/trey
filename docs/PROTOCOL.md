@@ -60,13 +60,14 @@ One per pair, kept open all the time. A new link from the same pin replaces the 
 Phone answers `open` with:
 
 ```json
-{"t":"welcome","v":1,"name":"realme GT 6T","app":"1.0.0",
+{"t":"welcome","v":1,"name":"realme GT 6T","app":"1.2.0",
  "battery":82,"charging":false,"photos":true,"port":28739,
- "addrs":["192.168.1.23","100.101.102.103"]}
+ "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"]}
 ```
 
 - `addrs`: IPv4 addresses of every interface that is up, except loopback and mobile data. The laptop stores them and tries them later.
 - `photos`: the phone may show its camera roll (permission given and the owner left it on).
+- `lacks`: what the owner of the phone wants but its system does not allow yet: `bar` (the bar at the phone's edge), `copy` (what is copied there arrives here by itself), `codes`. The set-up by cable (section 11) allows all three. Missing in versions before 1.2.0.
 - Whenever any of these change: `{"t":"status", ...same fields without v...}`.
 
 Messages on the link, any time, either direction unless marked:
@@ -75,26 +76,34 @@ Messages on the link, any time, either direction unless marked:
 |---|---|---|---|
 | `ping` / `pong` | L→P / P→L | | see below |
 | `status` | P→L | as in welcome | something changed |
-| `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` | the phone put a file on the bar, fetch it |
+| `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` `how?` | the phone put a file on the bar, fetch it. With `how:"copy"` it is a picture that was copied there: see below |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
 | `text` | both | `id text how` `secret?` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item). `secret:true` comes with `copy` only: its app marked it as private, so the receiver marks it too, never shows it and keeps it nowhere else |
+| `picture` | L→P | `id mime data` | a picture copied on the laptop, for the phone's clipboard. `data` is base64 of a PNG or JPEG of at most 3 000 000 bytes |
 | `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
 | `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
 | `shot.new` | P→L | `items` | new photos or videos just appeared |
 | `shot.gone` | P→L | `ids` | these no longer exist |
+| `want` | L→P | `codes` | whether the laptop shows one-time codes now: wanted by its owner and the laptop not locked. Sent after every `welcome` and when it changes. Until then: no |
+| `code` | P→L | `id code from app` | a message with a one-time code just arrived on the phone. `code` is digits only, `from` who sent it, `app` what shows it |
+| `ring` | both | `on` | L→P: ring until found, for 60 s at most, or stop. P→L: `on:false` when it stopped, whoever stopped it |
 | `forget` | both | | unpair: both sides delete the other's pin and close |
 
 **Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, not even a part of a frame, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only. It does the same whenever its network changes.
 
-**A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. Newest first.
+**A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. `screen:true` marks a screenshot. Newest first.
 
 **Thumb** in `offer`: same format, only for images and videos.
 
 **Batch**: `{"id":"b-…","n":3,"of":12}`, things put on the bar in one move. For showing them together, `of` from the first one on, and for cancelling the rest.
 
 **Offers and texts survive.** The sender keeps an `offer` or a `how:"share"` text until it gets `got`, `failed` or `cancel`, across restarts, and sends all waiting ones again after every `welcome`. The receiver remembers the last 500 finished ids and answers a repeat with `got` straight away. `how:"copy"` texts are never repeated.
+
+**Copied there, pasted here.** Whatever its owner copies goes to the other device's clipboard at once, or not at all: nothing copied is queued, repeated after a `welcome` or shown as an item. That is `text` with `how:"copy"` in both directions, `picture` from the laptop and `offer` with `how:"copy"` from the phone. The laptop fetches such an offer at once like a shot (section 7), only the newest one, and answers `got`; the phone keeps it readable until `got`, `failed` or the next copy, at most 10 minutes. What a device wrote on its clipboard for the other one it never sends back.
+
+**Codes** are never repeated, never written to a disk or a log on either side. The phone sends only the digits and who they are from, never the message.
 
 ## 7. Pipes
 
@@ -194,3 +203,20 @@ The link stays where it was made. Every new pipe takes the best lane that works 
 TLS and pins are the same on every lane. When a better lane appears, running transfers with more than 16 MiB left close their pipe and continue on it; the others finish the file they carry, and the next one takes the better lane.
 
 At most three pipes carry something with more than 16 MiB left. The fourth is for small things, so a photo does not wait behind films.
+
+## 11. Set-up by cable
+
+Some things only the Android Debug Bridge can allow. The laptop does it once, when its owner asks for it, on a phone that is on the cable with USB debugging on. Every step is read back afterwards; one that the phone refuses does not stop the others.
+
+| What | Command (`adb -s <serial>`) |
+|---|---|
+| Trey itself, unless the same file is installed | `install -r Trey.apk` |
+| what is copied on the phone arrives by itself | `shell pm grant app.trey android.permission.READ_LOGS` |
+| the bar at the edge | `shell appops set app.trey SYSTEM_ALERT_WINDOW allow` |
+| codes | `shell cmd notification allow_listener app.trey/app.trey.NoteListener`, from Android 15 on before it `shell cmd appops set --user 0 app.trey RECEIVE_SENSITIVE_NOTIFICATIONS allow` |
+| photos and notifications | `shell pm grant` of `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `POST_NOTIFICATIONS` |
+| stays alive in the background | `shell cmd deviceidle whitelist +app.trey`, `shell appops set app.trey AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore` |
+| last | `shell am start -n app.trey/.MainActivity --ez ask true` |
+
+- With `ask` the phone shows Android's question whether Trey may read the device log. Only its owner can answer it, and Android asks again after every start of Trey. The log is read for two lines: that something was copied, and which app came to the front. Nothing of it is kept or sent.
+- Nothing else is changed on the phone, and nothing of this needs USB debugging afterwards.

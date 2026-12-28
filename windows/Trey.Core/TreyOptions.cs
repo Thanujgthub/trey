@@ -7,6 +7,9 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     /// <summary>The adb.exe that came with Trey, for the cable.</summary>
     public string? Adb { get; init; }
 
+    /// <summary>The phone app that came with it, for the set-up by cable.</summary>
+    public string? PhoneApk { get; init; }
+
     /// <summary>Tests only: dial just these, no searching, no broadcast.</summary>
     public IReadOnlyList<IPEndPoint>? OnlyEndpoints { get; init; }
 

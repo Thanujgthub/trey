@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs Gradle for the Android project with all caches on D, one build at a time.
 # Usage: tools/gradle.sh :app:assembleDebug
-source /trey/Code/tools/env.sh
+here=$(cd "$(dirname "$0")/.." && pwd)
+source "$here/tools/env.sh"
 lock=.tools/gradle.lock
 until mkdir "$lock" 2>/dev/null; do
   # A build never takes 15 minutes here; an older lock is a leftover.
@@ -9,4 +10,4 @@ until mkdir "$lock" 2>/dev/null; do
   sleep 1
 done
 trap 'rmdir "$lock" 2>/dev/null' EXIT
-cd /trey/Code/android && ./gradlew --console=plain -q "$@"
+cd "$here/android" && ./gradlew --console=plain -q "$@"

@@ -11,11 +11,23 @@ public enum Direction { ToPhone, FromPhone }
 public enum ItemKind { Photo, Video, Audio, File, Text, Link }
 public enum ItemState { Waiting, Moving, Done, Failed }
 
+/// <summary>What the owner of the phone wants but its system does not allow yet. The set-up by cable allows it.</summary>
+[Flags]
+public enum Lacks { Nothing = 0, Bar = 1, Copy = 2, Codes = 4 }
+
 /// <summary>The phone as the bar shows it. Battery is null until the phone said it.</summary>
 public sealed record PhoneInfo(LinkState State, string? Name, int? Battery, bool Charging, Lane Lane, bool HasShots)
 {
     /// <summary>A refusal the owner must act on: "unpaired" or "version" from the protocol, else null.</summary>
     public string? Trouble { get; init; }
+
+    /// <summary>Version of Trey on the phone. Null until it was connected once since the start.</summary>
+    public string? App { get; init; }
+
+    public Lacks Lacks { get; init; }
+
+    /// <summary>It makes a noise because this laptop is looking for it.</summary>
+    public bool Rings { get; init; }
 }
 
 /// <summary>One thing that crossed the bar or is about to. Immutable; a change arrives as a new record with the same Id.</summary>
@@ -60,6 +72,12 @@ public sealed record Shot(string Id, string Name, string Mime, long Size, DateTi
     public bool IsVideo => Mime.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>A one-time code out of a message that just arrived on the phone. Digits only. Never written anywhere.</summary>
+public sealed record PhoneCode(string Code, string From, string App, DateTimeOffset At);
+
+/// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, or a screenshot just taken there.</summary>
+public sealed record PhonePicture(string Path, byte[] Thumb, bool Screenshot);
+
 public sealed record FoundPhone(string Id, string Name, string Address, int Port);
 
 public enum PairStep { Idle, Connecting, Compare, Done, Failed }
@@ -73,6 +91,13 @@ public sealed record TreySettings
     public bool MirrorClipboard { get; init; } = true;
     public bool ShowShots { get; init; } = true;
     public bool StartWithWindows { get; init; } = true;
+
+    /// <summary>What is copied on the phone goes on this laptop's clipboard.</summary>
+    public bool TakeClipboard { get; init; } = true;
+
+    /// <summary>So does a new screenshot there.</summary>
+    public bool TakeScreenshots { get; init; } = true;
+    public bool ShowCodes { get; init; } = true;
 
     /// <summary>Place of the bar along the top edge, 0 left to 1 right.</summary>
     public double BarPosition { get; init; } = 0.5;
@@ -115,6 +140,20 @@ public interface ITrey : IAsyncDisposable
     /// <summary>The phone sent text for this laptop's clipboard. True when it is private.</summary>
     event Action<string, bool>? ClipboardArrived;
 
+    /// <summary>The owner copied a picture here, PNG or JPEG. Goes quietly to the phone's clipboard, like text.</summary>
+    void MirrorPicture(byte[] image);
+
+    event Action<PhonePicture>? PictureArrived;
+    event Action<PhoneCode>? CodeArrived;
+
+    /// <summary>While nobody can look at this laptop the phone keeps its codes.</summary>
+    void Locked(bool locked);
+
+    /// <summary>The phone rings until it is found, for a minute at most. <see cref="PhoneInfo.Rings"/> says whether it does.</summary>
+    void Ring(bool on);
+
+    IPhoneSetup Setup { get; }
+
     /// <summary>One thing, or with a batch id what is left of it.</summary>
     void Cancel(string id);
     void Retry(string itemId);
@@ -152,4 +191,34 @@ public interface ITrey : IAsyncDisposable
 
     /// <summary>Folder for short-lived files (dropped browser images and the like). Cleaned by the engine.</summary>
     string TempFolder { get; }
+}
+
+/// <summary>NoPhone: nothing on the cable. NotAllowed: the phone asks whether this laptop may use USB debugging.</summary>
+public enum SetupStep { NoPhone, NotAllowed, Ready, Working, Done, Failed }
+
+public enum SetupPart { App, Copy, Bar, Codes, Awake }
+public enum PartState { Waiting, Working, Done, Failed }
+
+/// <param name="Why">
+/// When Failed: "adb" (it is missing), "old" (Android before 10), "signer" (another Trey is installed), "refused" (the phone did not let it be
+/// installed), "full", "guard" (the phone needs "Disable permission monitoring"), "gone" (cable pulled), "other".
+/// </param>
+public sealed record SetupItem(SetupPart Part, PartState State, string? Why = null);
+
+/// <summary>Items is empty until it was started. Failed: at least one item is; the others are done.</summary>
+public sealed record SetupState(SetupStep Step, string? PhoneName, IReadOnlyList<SetupItem> Items);
+
+/// <summary>The set-up by cable (section 11 of the protocol). Works without a paired phone.</summary>
+public interface IPhoneSetup
+{
+    SetupState State { get; }
+
+    /// <summary>Posted like the events of <see cref="ITrey"/>.</summary>
+    event Action? Changed;
+
+    /// <summary>While on, it looks for a phone on the cable about once a second.</summary>
+    void Watch(bool on);
+
+    /// <summary>From Ready, Done or Failed. Goes on when Watch is switched off.</summary>
+    void Run();
 }

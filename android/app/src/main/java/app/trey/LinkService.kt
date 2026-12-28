@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import app.trey.side.SideBar
 import app.trey.ui.fraction
 import app.trey.ui.status
 import app.trey.ui.things
@@ -43,6 +44,7 @@ private data class Face(val title: String, val text: String?, val percent: Int?,
 class LinkService : Service() {
     private val scope = MainScope()
     private val live get() = (application as TreyApp).live
+    private val side by lazy { SideBar(this, (application as TreyApp).bar) }
     private var shown: Face? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -53,6 +55,7 @@ class LinkService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
+        side.start()
         scope.launch {
             val bar = live
             combine(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health) { _, _, _, _, _ -> face() }
@@ -84,6 +87,7 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         running = false
+        side.stop()
         scope.cancel()
         super.onDestroy()
     }

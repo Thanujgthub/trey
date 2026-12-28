@@ -4,11 +4,15 @@ Mode: Operate. Picture: `design/mockup` (states and proportions). When this text
 
 ## Idea
 
-A black bar hangs from the top edge of both screens. The top edge is the opening between the two devices: things leave **up through the edge** on one screen and come **down out of the edge** on the other. That is the only expressive motion in the product.
+A black bar hangs from the edge of both screens. The edge is the opening between the two devices: things leave **through the edge** on one screen and come **out of the edge** on the other. That is the only expressive motion in the product.
 
 The bar itself has no colour. Colour comes from the owner's photos. Two exceptions: mint for the living connection (the small dot, the phone's link in the logo), coral when something failed.
 
 On the laptop there are two ways in: the bar, which is always there, and the window, for whoever wants to see everything at once. The window is the phone app's screen in landscape: the same black bar on top, the phone's photos under it.
+
+On the phone it is the same: the bar on its side edge, which is there over every app, and Trey itself.
+
+Copying is not a function of the bar. What is copied on one device is on the clipboard of the other, and the bar only says so.
 
 ## Tokens
 
@@ -48,7 +52,8 @@ Sizes in DIP, width x height, corner radius, shoulder (the concave curve where t
 | open, no photos to show | 652 x 128 | 28 | 12 | header, chips |
 | find | 420 x 138 | 28 | 12 | pairing, looking (182 with one phone, 56 more for each other). Also when the phone forgot this laptop, or the known one is away and one that does not know this laptop is found |
 | compare | 420 x 186 | 28 | 12 | pairing, same number |
-| settings | 460 x 344 | 28 | 12 | settings page (298 while not paired) |
+| code | 348 x 64 | 24 | 10 | live, with a one-time code from the phone |
+| settings | 652 x 304 | 28 | 12 | settings page, two columns |
 
 Behaviour:
 
@@ -57,12 +62,17 @@ Behaviour:
 - Opens when the pointer rests on it for 160 ms, 400 ms while tucked, or at once on click. A pointer that only passes does not open it. Closes 400 ms after the pointer leaves.
 - Never takes the keyboard by itself, only for typing an address and for a file dialog. It stays open as long as it has the keyboard, Escape closes it, and the app the owner was working in gets the keyboard back.
 - Grows with Windows' text size, as far as the screen has room.
-- Right-click anywhere on the bar gives Open Trey (the window), Settings and Quit, also while no phone is paired.
+- Right-click anywhere on the bar gives Open Trey (the window), Settings and Quit, also while no phone is paired, and `Ring the phone` while it is connected.
 - Goes to **drop** the moment something is dragged over it, whatever state it was in.
 - Goes to **live** by itself when a transfer starts while the bar is closed. Files sent together are one thing there, from the first to the last. Finished: stays 5 s for something that arrived (it can be dragged from there) or failed, 2 s for something that left.
 - What is put on it while the phone is away shows in **live** for 5 s, with when it goes.
 - A failure waits to be seen: dot and tucked line stay in fail until the bar is opened.
 - Whatever it cannot do, it says for 3 s: in the header while it is open, else in **live** with a warning triangle.
+- One thing at a time in the closed bar, the first of these that there is: a drop, the number to compare, a code, a note, what crosses. The others wait or go on unseen.
+- **Code.** A one-time code that arrives on the phone comes down as `482 913`, 22 semibold (Display), tabular, under it who sent it, a key in the well, a copy icon on the right. A click anywhere on it copies it as private, and the bar says `Copied` / `Paste it with Ctrl+V` for 2 s. It stays 40 s or until it is clicked, and opens nothing under the pointer. It waits for a full-screen app to end, for 2 min at most. Never while the laptop is locked. While it shows, the bar is left out of screenshots, recordings and shared screens.
+- **Copied on the phone.** Text and pictures copied there go on this clipboard by themselves, and live says `Copied from phone` for 2 s.
+- **A new screenshot on the phone** goes on this clipboard, too: `Screenshot` / `Ready to paste` with its picture for 5 s, and it can be dragged from there. Not when the owner has copied something on the laptop in the last 2 min: then it says `Screenshot from your phone` with a button `Copy`.
+- **While the phone rings**, live says `Ringing` with a button `Stop`.
 
 Open bar, top to bottom:
 
@@ -72,9 +82,19 @@ Open bar, top to bottom:
    More than three files sent in one move are one chip: `24 photos`, `7 of 24, 18 MB/s`, `3 of 24 failed`. Dragging or copying it takes all of them, cancelling it cancels the rest.
 4. Nothing crossed yet: `Drop anything here. It lands on your phone.` in ink2, centred in the chip row.
 
+Settings, rows 46 high, two columns of the same width with 32 between them. A row whose thing the phone does not allow yet says `Needs the set-up by cable` instead of its second line.
+
+| Left | Right |
+|---|---|
+| `Copy here, paste on phone` / `Text and pictures you copy on this laptop` | `Start with Windows` / `Connects by itself after a restart` |
+| `Copy on phone, paste here` / `Text and pictures you copy on the phone` | `Received files` / the folder; `Change` |
+| `Phone screenshots` / `A new one is ready to paste here` | `Set up the phone` / `By cable, only once`; `Open` |
+| `Codes from messages` / `Shown here when one arrives. Click copies it` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
+| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Trey 1.2.0`; `Quit` |
+
 ## The window on Windows
 
-A normal window with Windows' own title bar, black, with the small logo and `Trey`. 1040 x 700 at first (never larger than the screen has room), at least 640 x 480, in the middle of the screen. Page background under it all, the bar on top of the page.
+A normal window with Windows' own title bar, black, with the small logo and `Trey`. 1040 x 700 at first (never larger than the screen has room), at least 720 x 480, in the middle of the screen. Page background under it all, the bar on top of the page.
 
 - Opens when Trey is started by hand, also while it already runs, and from the bar (menu, button). Not when it starts with Windows, and not when a start only hands over files. There is one: opening it again brings it to the front.
 - Closing it leaves the bar. Nothing of the window stays in memory.
@@ -84,14 +104,16 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 |---|---|---|
 | home | header, chips; 154 high | photos |
 | away | header, chips | `It connects by itself` |
-| settings | the settings page of the bar, in the middle; 372 high (326 while not paired) | photos |
+| settings | the settings page of the bar, in the middle | photos |
+| set-up | the set-up page, in the middle | photos, or nothing while no phone is paired |
 | first start, no phone paired | the logo 84 high, then the pairing panel; 88% of the page's height. Only the settings button top right | nothing |
 | the phone forgot this laptop, or one that does not know it is found | header, chips | the pairing panel, also for comparing the number |
 
-- Header, 48 high: the logo 36 high, phone name 20 semibold (Display), status line 12.5 ink2 under it, the same words as in the bar's header. Right: buttons `Clipboard` and `Files` 36 high with icon and word, then received folder and settings as icon buttons 36 round. `Clipboard` only while connected. When the page is narrower than 620, the two lose their words.
+- Header, 48 high: the logo 36 high, phone name 20 semibold (Display), status line 12.5 ink2 under it, the same words as in the bar's header. Right: buttons `Clipboard` and `Files` 36 high with icon and word, then received folder and settings as icon buttons 36 round. `Clipboard` only while connected.
 - **The logo is the connection light.** The phone's link is live while connected and ink3 while not. In the logo of the first start it is always live.
 - Chips: the same row as in the bar.
 - Photos: the same tiles as in the bar, in a grid: as many columns as fit with tiles of at least 148, at least 3, gap 8, side padding 28, 20 under the bar. The grid scrolls up and down under the round corners of the bar, more load as it scrolls. A slim scrollbar (6 wide, fill3, ink3 under the pointer) in the right margin.
+- When the phone lacks something the cable can allow, or has an older Trey, the header has one more button before the others: `Set up`, primary.
 - The pairing panel is the bar's, 1.2 times as large.
 - Nothing to show: one line 17 semibold (Display), one line 13 ink2, sometimes one button, in the middle of the page.
 - Anything can be dropped anywhere on the window: the page goes under 80% black, in the middle a well 560 x 250, radius 28, `#1B1C1E`, with the drop panel's icon and words. Ctrl+V does what `Clipboard` does.
@@ -100,6 +122,51 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 - While the window is the one in front, it asks to compare the number, not the bar.
 - A maximized window or one at the top edge makes the bar tuck itself, like any other window.
 
+### Set-up by cable
+
+A page like the settings, 652 wide, two columns. Opens from `Set up` in the header, in the settings and under the pairing panel (there `Not on the phone yet? Set it up with the cable`).
+
+- Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
+- Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
+- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.2.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
+- At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`.
+
+## The bar at the phone's edge
+
+The laptop's bar, turned by a quarter: it hangs from the left edge over every app, with the same shoulders, hairline, springs and colours. Sizes in dp, width x height, radius of the two outer corners, shoulder.
+
+| State | Size | r | s | Content |
+|---|---|---|---|---|
+| rest | 7 x 80 | 6 | 4 | a 2 x 28 line: live when connected, ink3 when not, fail after an unseen failure |
+| moving along | 10 x 92 | 8 | 5 | the same line |
+| live | up to 248 x 56 | 22 | 8 | one thing that arrived, left or failed, or a short note |
+| drop | 104 x 160 | 28 | 12 | laptop icon 28, `To laptop` |
+| drop, finger over it | 120 x 176 | 28 | 12 | the same, hairline ink3 |
+| open | 304 x what it holds, at most 62% of the screen | 28 | 12 | header, photos, things, buttons |
+
+`Size` in the settings: small 5 x 60 with a line of 22, medium as above, large 12 x 104 with a line of 3 x 40.
+
+Behaviour:
+
+- Default place: left edge, its centre at 40% of the height. The part that feels the finger is 14 wider and 24 higher than what is seen; there the system's back swipe does not start.
+- **Tap or swipe inwards** opens it; while swiping it follows the finger, and letting go early lets it fall back. Closes on a touch anywhere else, on a swipe back to the edge, after something was sent from it 600 ms later, and when the screen turns off. It never takes the keyboard or the back gesture from the app under it.
+- **Hold it** for 400 ms: a tick under the finger, it gets thicker and follows along the edge, and to the other edge once the finger crosses the middle. Its place is remembered as part of the height.
+- **Drop.** The moment something is dragged in any app it grows into its drop state, and more when the finger is over it, with a tick. What is let go there shrinks and leaves through the edge. While the laptop is away it says `Goes when the laptop is back`.
+- **Live** comes out of the edge for 4 s when something arrived from the laptop, for 2 s when something dropped on it reached the laptop, and for 4 s when something failed. Tap opens what arrived, holding drags it into the app under it.
+- While something moves, the line fills with ink from top to bottom, on ink3.
+- What is copied on the phone and went to the laptop runs once along the line as a short light, 400 ms.
+- **Stays away** while a full-screen app or a game is in front, in landscape, over payment and bank apps, on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.
+- When copying waits for the owner, live says `Copying is off` / `Tap to allow it` for 8 s after the phone was unlocked, three times at most.
+
+Open, top to bottom, side padding 16:
+
+1. Header, 60 high: logo 24 as the connection light, laptop name (title medium), status in ink2. Tap opens Trey.
+2. Only when something the owner wants is off: one line and `Allow`, height 48.
+3. The phone's newest photos, videos and screenshots, also those that came with WhatsApp: tiles 84, radius 12, gap 8, so a fourth peeks in; scrolls sideways. One tap sends: the tile lifts, shrinks and leaves through the edge with a tick under the finger, and gets the tick badge.
+4. What crossed, newest first, rows 56 high: well 40, name, status line as on the chips. Tap opens or copies it, holding it takes it out into any app that takes drops; the bar then makes itself small at once. Nothing yet: `Drag anything here. It lands on your laptop.`
+5. `Clipboard` and `Files`, 48 high, next to each other, fill2.
+
 ## The phone app
 
 - One screen. Edge to edge, black status bar area merging into the bar. Page background `#101113`. Dark only: it is the same black object as on the laptop.
@@ -107,7 +174,10 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 - Under it: grid of the phone's photos and videos, 3 columns, 3 dp gaps, newest first. **One tap sends.** The tile lifts and flies up into the bar, then shows a tick badge. Long press selects several; the pill at the bottom turns into `Send 4` with a close button.
 - Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
-- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Send clipboard` and `Send last photo`. While something moves it shows progress.
+- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Send clipboard`, `Send last photo` and `Hide the bar`. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
+- Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
+- While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
+- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
 
 ## Motion
 
@@ -128,7 +198,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | window, not allowed on the phone | `Photos are off on the phone` / `Allow photos for Trey there and they show up here.` | |
 | window, switched off here | `Phone photos are switched off` / button `Show them` | |
 | window, none yet | `No photos yet` / `New ones on the phone show up here by themselves.` | |
-| window, first start | `Not on the phone yet? Show Trey.apk` (only when that file is there) | |
+| window, first start | `Not on the phone yet? Set it up with the cable` | |
 | to the window | `Open Trey` in the menu, `Open the window` on the button | |
 | not connected | `Looking for it` | `Looking for MY-LAPTOP` |
 | waiting item | `Goes when the phone is back` / `Comes when the phone is back` / `Goes once a phone is connected` | `Goes when the laptop is back` |
@@ -156,6 +226,16 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | file is gone | `Moved or deleted` | |
 | clipboard is busy | `Could not copy` / `Another app is using the clipboard` | |
 | private text sent | `On the phone's clipboard` / `Could not send this` | |
+| copied on the other one | `Copied from phone` + first line, picture or `••••••••` | the light along the line |
+| code | `482 913` / `Demo Bank, Messages`, then `Copied` / `Paste it with Ctrl+V` | |
+| screenshot on the phone | `Screenshot` / `Ready to paste`, or `Screenshot from your phone` / button `Copy` | |
+| set-up not finished | button `Set up` | |
+| the phone rings | `Ringing` / button `Stop` | `Your laptop is looking for this phone` / button `Stop` |
+| copying needs the cable | | `Copy here, paste on the laptop` / `Needs the cable once: press Set up in Trey on the laptop.` |
+| copying waits for a tap | | `Copying is off` / `Tap to allow it` / `Android asks this again after every restart.` |
+| copying comes later | | `Arrives when you leave the app you copied in.` |
+| the bar is not allowed | | `Bar at the edge` / `Drag things onto it from any app.` / button `Allow` |
+| drop on the phone | | `To laptop` / `Goes when the laptop is back` |
 
 Relative time: `just now`, `2 min`, `3 h`, `yesterday`, then the date.
 

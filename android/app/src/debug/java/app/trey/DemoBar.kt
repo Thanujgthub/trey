@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -32,6 +33,9 @@ class DemoBar(private val context: Context) : TreyBar {
     override val prefs = MutableStateFlow(Prefs())
     override val health = MutableStateFlow(Health(mayRunInBackground = true, notificationsAllowed = true))
     override val addresses = MutableStateFlow(listOf("192.168.1.23", "198.51.100.7"))
+    override val sideAway = MutableStateFlow(false)
+    override val copied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val ringing = MutableStateFlow(false)
 
     private val main = MainScope()
     private val moves = HashMap<String, Job>()
@@ -219,7 +223,12 @@ class DemoBar(private val context: Context) : TreyBar {
         add(new(it.name, if (it.isVideo) Kind.Video else Kind.Photo, it.size, it.uri, it.mime))
     }
 
-    override fun send(uris: List<Uri>, mime: String?) = uris.forEach { uri ->
+    override fun send(uris: List<Uri>, mime: String?, taken: () -> Unit) {
+        uris.forEach { add(it, mime) }
+        taken()
+    }
+
+    private fun add(uri: Uri, mime: String?) {
         val type = mime ?: context.contentResolver.getType(uri)
         val name = runCatching {
             context.contentResolver.query(uri, arrayOf("_display_name"), null, null, null)?.use {
@@ -241,6 +250,20 @@ class DemoBar(private val context: Context) : TreyBar {
     }
 
     override fun sendSecret(text: String) = link.value == LinkState.Connected
+
+    override fun sendClipboard(say: (String) -> Unit) = sendText("Room 214, second floor")
+
+    override fun askCopying() {
+        health.value = health.value.copy(copying = Copying.On)
+    }
+
+    override fun hideSide(hidden: Boolean) {
+        sideAway.value = hidden
+    }
+
+    override fun stopRinging() {
+        ringing.value = false
+    }
 
     override fun cancel(id: String) = remove(id)
 

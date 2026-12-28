@@ -12,6 +12,7 @@ export NUGET_SCRATCH="$_T/tmp/nuget-scratch"
 export DOTNET_CLI_HOME="$_T/dotnet-home"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
+export MSBUILDDISABLENODEREUSE=1
 export TMP='.tools\tmp'
 export TEMP="$TMP"
 export JAVA_TOOL_OPTIONS='-Djava.io.tmpdir=.tools/tmp'

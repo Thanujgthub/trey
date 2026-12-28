@@ -145,7 +145,12 @@ public partial class App : Application
         var exe = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         var received = Path.Combine(Directory.GetParent(exe)?.FullName ?? exe, "Received");
         var adb = Path.Combine(exe, "adb", "adb.exe");
-        return new TreyEngine(new TreyOptions(DataFolder, Environment.MachineName, Version, received) { Adb = File.Exists(adb) ? adb : null });
+        var apk = Path.Combine(exe, "phone", "Trey.apk");
+        return new TreyEngine(new TreyOptions(DataFolder, Environment.MachineName, Version, received)
+        {
+            Adb = File.Exists(adb) ? adb : null,
+            PhoneApk = File.Exists(apk) ? apk : null,
+        });
     }
 
     protected override void OnExit(ExitEventArgs e)

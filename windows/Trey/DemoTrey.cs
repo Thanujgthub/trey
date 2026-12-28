@@ -181,6 +181,10 @@ sealed class DemoTrey : ITrey
     public PairingState Pairing { get; private set; } = new(PairStep.Idle);
     public event Action? PairingChanged;
     public event Action<string, bool>? ClipboardArrived;
+#pragma warning disable CS0067 // filled in by the bar work
+    public event Action<PhonePicture>? PictureArrived;
+    public event Action<PhoneCode>? CodeArrived;
+#pragma warning restore CS0067
     public TreySettings Settings { get; private set; } = new() { ReceivedFolder = @"Trey\Received" };
     public event Action? SettingsChanged;
     public string TempFolder => Path.GetTempPath();
@@ -191,6 +195,14 @@ sealed class DemoTrey : ITrey
     public void SendText(string text) { }
     public bool SendSecret(string text) => Phone.State == LinkState.Connected;
     public void MirrorClipboard(string text) { }
+    public void MirrorPicture(byte[] image) { }
+    public void Locked(bool locked) { }
+    public void Ring(bool on)
+    {
+        Phone = Phone with { Rings = on };
+        PhoneChanged?.Invoke();
+    }
+    public IPhoneSetup Setup => throw new NotImplementedException();
     public void Cancel(string itemId) => Remove(itemId);
     public void Retry(string itemId) => Put(items.First(i => i.Id == itemId) with { State = ItemState.Moving, Why = null, Done = 0, BytesPerSecond = 1 << 20 });
     public void Remove(string itemId)

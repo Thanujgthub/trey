@@ -73,6 +73,10 @@ public sealed class TreyEngine : ITrey
     public event Action<BarItem>? ItemChanged;
     public event Action<string>? ItemRemoved;
     public event Action<string, bool>? ClipboardArrived;
+#pragma warning disable CS0067 // filled in by the engine work
+    public event Action<PhonePicture>? PictureArrived;
+    public event Action<PhoneCode>? CodeArrived;
+#pragma warning restore CS0067
     public event Action? ShotsChanged;
     public event Action? FoundChanged;
     public event Action? PairingChanged;
@@ -357,6 +361,11 @@ public sealed class TreyEngine : ITrey
         Link.Poke();
         InOrder(() => Link.SendAsync(TextMessage(NewId("c"), text, "copy")));
     }
+
+    public void MirrorPicture(byte[] image) => throw new NotImplementedException();
+    public void Locked(bool locked) => throw new NotImplementedException();
+    public void Ring(bool on) => throw new NotImplementedException();
+    public IPhoneSetup Setup => throw new NotImplementedException();
 
     public bool SendSecret(string text)
     {
