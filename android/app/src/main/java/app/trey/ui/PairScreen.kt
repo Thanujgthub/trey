@@ -104,7 +104,7 @@ fun PairScreen(bar: TreyBar) {
                             Wide("Try again") { bar.openPairing() }
                         }
                         else -> {
-                            Image(painterResource(R.drawable.ic_mark), null, Modifier.padding(bottom = 24.dp).size(72.dp))
+                            Image(painterResource(R.drawable.ic_mark), null, Modifier.padding(bottom = 24.dp).size(88.dp))
                             Head("Open Trey on your laptop")
                             Body("The two find each other on the same Wi-Fi.")
                             Text(

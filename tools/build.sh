@@ -22,7 +22,8 @@ if [ "$only" != phone ]; then
     $running | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
     robocopy .scratch\publish Trey\App /MIR /XD data /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copy failed" }
-    Start-Process Trey\App\Trey.exe --background
+    # Not as a child of this shell: closing the program that runs this script would close Trey, too.
+    Invoke-CimMethod Win32_Process Create @{ CommandLine = "Trey\App\Trey.exe --background" } | Out-Null
     exit 0'
   echo "Laptop: Trey\\App\\Trey.exe"
 fi

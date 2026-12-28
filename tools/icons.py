@@ -137,14 +137,16 @@ def main():
         f'  <path fill="{WHITE}" d="{bar}"/>\n  <path fill="{MINT}" d="{drop}"/>\n</svg>\n')
 
     ns = 'xmlns:android="http://schemas.android.com/apk/res/android"'
-    mark = ''.join(f'<path android:fillColor="{c}" android:pathData="{p}" />' for c, p in ((WHITE, bar), (MINT, drop)))
+    links_in = lambda phone: ''.join(f'<path android:fillColor="{c}" android:pathData="{p}" />' for c, p in ((WHITE, bar), (phone, drop)))
+    mark = links_in(MINT)
     w = lambda p, t: open(f'{res}/{p}', 'w', encoding='utf-8', newline='\n').write(t + '\n')
     # The launcher shows the middle 72 of 108. The colours do not matter where the system tints the icon.
     w('drawable/ic_launcher_mark.xml', f'<vector {ns} android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">'
       f'<group android:translateX="21.36" android:translateY="20.34" android:scaleX="0.68" android:scaleY="0.68">{mark}</group></vector>')
-    # The mark alone, nearly as large as its box.
-    w('drawable/ic_mark.xml', f'<vector {ns} android:width="24dp" android:height="24dp" android:viewportWidth="76" android:viewportHeight="76">'
-      f'<group android:translateX="-10" android:translateY="-11.5">{mark}</group></vector>')
+    # The mark alone, nearly as large as its box. Off: the phone's link in ink3, while the laptop is not there.
+    for name, phone in ('ic_mark', MINT), ('ic_mark_off', '#75FFFFFF'):
+        w(f'drawable/{name}.xml', f'<vector {ns} android:width="24dp" android:height="24dp" android:viewportWidth="76" android:viewportHeight="76">'
+          f'<group android:translateX="-10" android:translateY="-11.5">{links_in(phone)}</group></vector>')
     w('mipmap-anydpi/ic_launcher.xml', f'<adaptive-icon {ns}><background android:drawable="@android:color/black" />'
       '<foreground android:drawable="@drawable/ic_launcher_mark" /><monochrome android:drawable="@drawable/ic_launcher_mark" /></adaptive-icon>')
     ico(f'{ROOT}/windows/Trey/Assets/trey.ico')

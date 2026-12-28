@@ -1,8 +1,9 @@
 package app.trey.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
@@ -92,14 +92,13 @@ fun TopBar(
             Modifier.padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(8.dp).then(
-                    if (connected) Modifier.background(Live, CircleShape) else Modifier.border(1.5.dp, Ink3, CircleShape),
-                ),
-            )
+            // The logo is the connection light: its lower link is this phone.
+            Crossfade(connected, label = "light") {
+                Image(painterResource(if (it) R.drawable.ic_mark else R.drawable.ic_mark_off), null, Modifier.size(30.dp))
+            }
             Text(
                 if (connected) laptop else "Looking for $laptop",
-                Modifier.weight(1f).padding(start = 10.dp, end = 8.dp).semantics {
+                Modifier.weight(1f).padding(start = 12.dp, end = 8.dp).semantics {
                     heading()
                     if (connected) stateDescription = "Connected"
                 },

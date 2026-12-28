@@ -13,8 +13,8 @@ android {
         applicationId = "app.trey"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
     // Outside the repository on purpose; without it release builds are unsigned.
     val keys = file("Keys/release.properties").takeIf { it.isFile }?.let { source ->
