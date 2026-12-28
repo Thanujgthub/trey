@@ -40,6 +40,7 @@ sealed class IslandWindow : Window
             ((HwndSource)PresentationSource.FromVisual(this)).AddHook(Sideways);
             Fit();
         };
+        Island.Secret += on => Os.Guard(() => BarWindow.HideFromCapture(this, on));
         trey.SettingsChanged += Fit;
         SystemEvents.DisplaySettingsChanged += ScreenChanged;
         SystemEvents.UserPreferenceChanged += ScreenChanged;
@@ -60,6 +61,9 @@ sealed class IslandWindow : Window
             {
                 Os.Clipboard = new ClipboardWatcher();
                 Os.Clipboard.TextCopied += trey.MirrorClipboard;
+                Os.Clipboard.PictureCopied += trey.MirrorPicture;
+                Os.Clipboard.PicturesWanted = () => trey.Settings.MirrorClipboard && trey.Phone.State == LinkState.Connected;
+                Os.Clipboard.Copied += Island.OwnerCopied;
             });
             Os.Guard(() =>
             {
@@ -71,7 +75,8 @@ sealed class IslandWindow : Window
             {
                 Os.Wake = new WakeWatcher();
                 Os.Wake.Woke += () => Dispatcher.BeginInvoke(trey.Nudge);
-                Os.Wake.Unlocked += () => Dispatcher.BeginInvoke(Island.Unlocked);
+                Os.Wake.LockChanged += () => Dispatcher.BeginInvoke(() => Island.Locked(Os.Wake.Locked));
+                if (Os.Wake.Locked) Island.Locked(true);
             });
         };
     }

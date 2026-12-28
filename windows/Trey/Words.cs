@@ -17,7 +17,13 @@ static class Words
     public const string ForgotSub = "Open Trey there to connect again", AgainTitle = "Connect this phone?", AgainSub = "It does not know this laptop yet";
     public const string Connect = "Connect", Connecting = "Connecting", TypeAddress = "Type its address instead", AddressHint = "192.168.1.23", Address = "Phone address";
     public const string CompareTitle = "Same number on your phone?", Yes = "Yes, connect", No = "No", WaitingPhone = "Waiting for your phone";
-    public const string Mirror = "Copy here, paste on phone", MirrorSub = "Text you copy on this laptop";
+    public const string Mirror = "Copy here, paste on phone", MirrorSub = "Text and pictures you copy on this laptop";
+    public const string Take = "Copy on phone, paste here", TakeSub = "Text and pictures you copy on the phone";
+    public const string Screenshots = "Phone screenshots", ScreenshotsSub = "A new one is ready to paste here";
+    public const string Codes = "Codes from messages", CodesSub = "Shown here when one arrives. Click copies it";
+    public const string NeedsCable = "Needs the set-up by cable", SetUpPhone = "Set up the phone", SetUpSub = "By cable, only once", SetUp = "Set up";
+    public const string Screenshot = "Screenshot", ReadyToPaste = "Ready to paste", ScreenshotFromPhone = "Screenshot from your phone", PasteIt = "Paste it with Ctrl+V";
+    public const string Ringing = "Ringing", Stop = "Stop", Ring = "Ring", RingPhone = "Ring the phone", StopRinging = "Stop ringing";
     public const string Shots = "Show phone photos", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
     public const string Autostart = "Start with Windows", AutostartSub = "Connects by itself after a restart";
     public const string Received = "Received files", Change = "Change", Forget = "Forget", Sure = "Sure?", Quit = "Quit";
@@ -30,7 +36,42 @@ static class Words
     public const string DeniedTitle = "Photos are off on the phone", DeniedSub = "Allow photos for Trey there and they show up here.";
     public const string ShotsSwitchedOff = "Phone photos are switched off", ShowThem = "Show them";
     public const string NoPhotos = "No photos yet", NoPhotosSub = "New ones on the phone show up here by themselves.";
-    public const string ShowApk = "Not on the phone yet? Show Trey.apk";
+    public const string ShowApk = "No cable? Show Trey.apk", SetUpByCable = "Not on the phone yet? Set it up with the cable";
+    public const string Waits1 = "Waiting for the phone", Waits1Sub = "Use the cable you charge it with.", Look = "Look at the phone", LookSub = "Press Allow there.", ReadySub = "Trey does the rest.";
+    public const string MayAsk = "The phone may ask whether to install it.";
+    public const string OneTap = "One tap is left", OneTapSub = "The phone asks about device logs. Press Allow one-time access.", DebuggingOff = "USB debugging can be switched off again.";
+
+    public static readonly (string Title, string Sub)[] Steps =
+    [
+        ("Switch on developer options", "On the phone: Settings, About device, Version. Tap Version number seven times."),
+        ("Switch on USB debugging", "Search for it in Settings. On realme, OnePlus and OPPO also switch on \"Disable permission monitoring\"."),
+        ("Plug in the cable", "The phone asks whether this laptop may do that. Press Allow."),
+    ];
+
+    public static string Name(SetupPart part) => part switch
+    {
+        SetupPart.App => App(Trey.App.Version),
+        SetupPart.Copy => "Copy there, paste here",
+        SetupPart.Bar => "The bar at its edge",
+        SetupPart.Codes => "Codes",
+        _ => "Stays connected",
+    };
+
+    public static string SetupFailed(string? why) => why switch
+    {
+        "signer" => "Remove the Trey that is on the phone, then try again",
+        "refused" => "The phone did not let Trey be installed. Look at it and try again",
+        "full" => "The phone is full",
+        "guard" => "Switch on \"Disable permission monitoring\" in the developer options, then try again",
+        "gone" => "The cable came off. Plug it in and try again",
+        "old" => "This phone needs Android 10 or newer",
+        "adb" => "Part of Trey is missing on this laptop. Install it again",
+        _ => "That did not work. Try again",
+    };
+
+    /// <summary>The phone has something the cable can give it: a permission, or a newer Trey.</summary>
+    public static bool NeedsSetUp(PhoneInfo p) =>
+        p.State == LinkState.Connected && (p.Lacks != Lacks.Nothing || Version.TryParse(p.App, out var has) && has < Version.Parse(Trey.App.Version));
 
     public static string App(string version) => "Trey " + version;
 
@@ -143,7 +184,7 @@ static class Words
 
     public static string Part(double part) => part.ToString("0%", CultureInfo.InvariantCulture);
     public static string Video(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
-    public static string Code(string code) => code.Length == 6 ? code[..3] + " " + code[3..] : code;
+    public static string Code(string code) => code.Length is 4 or 6 or 8 ? code.Insert(code.Length / 2, " ") : code;
 
     public static string Why(string? why, Direction direction) => why switch
     {

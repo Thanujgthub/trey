@@ -16,6 +16,10 @@ public sealed partial class ClipboardWatcher : IDisposable
     private const nuint Largest = 2_100_000;
     // A 50-megapixel photo would take 200 MB as a picture. Whoever wants every pixel pastes the file that goes along.
     private const int LongestSide = 4096;
+    // What the phone takes of a picture, its longest side when it has to shrink for that, and the most that is read of one.
+    private const int MostPicture = 3_000_000, ShrunkSide = 2560;
+    private const nuint MostRead = 256 << 20;
+    private const uint DibV5 = 17;
 
     private readonly HwndSource _window;
     private readonly uint _own = Format(Own), _png = Format("PNG"), _virtual = Format("FileGroupDescriptorW"),
@@ -26,6 +30,15 @@ public sealed partial class ClipboardWatcher : IDisposable
 
     /// <summary>Plain text was copied by the owner. Not raised for our own writes or for content marked private (password managers).</summary>
     public event Action<string>? TextCopied;
+
+    /// <summary>A picture the owner copied, as PNG or JPEG the phone takes. The same rules as for text.</summary>
+    public event Action<byte[]>? PictureCopied;
+
+    /// <summary>Anything the owner copied, also what is not passed on.</summary>
+    public event Action? Copied;
+
+    /// <summary>Asked before a picture is read: coding one that goes nowhere costs memory.</summary>
+    public Func<bool>? PicturesWanted;
 
     public ClipboardWatcher()
     {
@@ -44,13 +57,19 @@ public sealed partial class ClipboardWatcher : IDisposable
     }
 
     /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.</summary>
-    public static void SetFiles(IReadOnlyList<string> paths)
+    public static Task<bool> SetFiles(IReadOnlyList<string> paths)
     {
         var existing = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(Path.GetFullPath).ToArray();
-        if (existing.Length == 0) return;
-        var thread = new Thread(() => Put(Data(existing)));
+        if (existing.Length == 0) return Task.FromResult(false);
+        var done = new TaskCompletionSource<bool>();
+        var thread = new Thread(() =>
+        {
+            try { done.SetResult(Put(Data(existing))); }
+            catch (Exception e) { done.SetException(e); }
+        });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
+        return done.Task;
     }
 
     internal static DataObject Data(string text, bool secret)
@@ -133,10 +152,22 @@ public sealed partial class ClipboardWatcher : IDisposable
             if (OpenClipboard(_window.Handle))
             {
                 string? text;
-                try { text = PlainText(); }
+                (byte[] Bytes, bool Png)? picture = null;
+                bool copied;
+                try
+                {
+                    copied = !Has(_own) && CountClipboardFormats() > 0;
+                    text = PlainText();
+                    if (copied && text is null && PictureCopied is not null && PicturesWanted?.Invoke() != false) picture = PictureOnIt();
+                }
                 finally { CloseClipboard(); }
                 _seen = sequence;
+                if (copied) Copied?.Invoke();
                 if (text is not null) TextCopied?.Invoke(text);
+                if (picture is not var (raw, png)) return;
+                var coded = await Task.Run(() => ForPhone(raw, png));
+                // Only the newest counts: whatever was copied meanwhile is what the phone should have.
+                if (coded is not null && !_disposed && GetClipboardSequenceNumber() == sequence) PictureCopied?.Invoke(coded);
                 return;
             }
             await Task.Delay(30);
@@ -159,6 +190,60 @@ public sealed partial class ClipboardWatcher : IDisposable
         return text;
     }
 
+    /// <summary>The clipboard must be open. The bytes of a public picture that is the main content, only copied.</summary>
+    private (byte[], bool)? PictureOnIt()
+    {
+        if (Has(_exclude) || Has(_ignore) || IsZero(_history) || IsZero(_cloud) || Has(HDrop) || Has(_virtual)) return null;
+        // More text than is read is still text that was copied.
+        if (Has(UnicodeText) && Native.GlobalSize(GetClipboardData(UnicodeText)) > Largest) return null;
+        // Windows makes the bitmap formats out of each other.
+        foreach (var format in new[] { _png, DibV5, Dib })
+        {
+            if (!Has(format)) continue;
+            var handle = GetClipboardData(format);
+            if (handle != 0 && Native.GlobalSize(handle) is > 8 and <= MostRead) return (Native.FromGlobal(handle), format == _png);
+        }
+        return null;
+    }
+
+    /// <summary>PNG as it is or made from the bitmap; too large for the phone, a JPEG; still too large, a smaller one. Null when it is no picture.</summary>
+    internal static byte[]? ForPhone(byte[] raw, bool png)
+    {
+        try
+        {
+            if (png && raw.Length <= MostPicture) return raw is [0x89, (byte)'P', (byte)'N', (byte)'G', ..] ? raw : null;
+            var image = png ? BitmapFrame.Create(new MemoryStream(raw), BitmapCreateOptions.None, BitmapCacheOption.OnLoad) : DataReader.FromDib(raw);
+            if (image is null) return null;
+            // A photo this large never fits as PNG, and finding that out takes seconds.
+            if (!png && (long)image.PixelWidth * image.PixelHeight <= 12_000_000 && Encoded(new PngBitmapEncoder(), image) is { Length: <= MostPicture } made) return made;
+            // shortcut: what was transparent in a picture too large for PNG gets whatever colour lies under it
+            var jpeg = Encoded(new JpegBitmapEncoder { QualityLevel = 90 }, image);
+            for (var side = ShrunkSide; jpeg.Length > MostPicture && side >= 320; side = side * 3 / 4)
+            {
+                var scale = Math.Min(1.0, (double)side / Math.Max(image.PixelWidth, image.PixelHeight));
+                jpeg = Encoded(new JpegBitmapEncoder { QualityLevel = 90 }, new TransformedBitmap(image, new ScaleTransform(scale, scale)));
+            }
+            return jpeg.Length <= MostPicture ? jpeg : null;
+        }
+        catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException or ExternalException or OverflowException or ArgumentException or OutOfMemoryException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally
+        {
+            // Nothing else here makes enough garbage for the memory of a large picture to be given back.
+            if (raw.Length > 20_000_000) GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive);
+        }
+    }
+
+    private static byte[] Encoded(BitmapEncoder encoder, BitmapSource image)
+    {
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
     private static bool Has(uint format) => IsClipboardFormatAvailable(format);
 
     private static bool IsZero(uint format)
@@ -177,6 +262,8 @@ public sealed partial class ClipboardWatcher : IDisposable
         if (_disposed) return;
         _disposed = true;
         TextCopied = null;
+        PictureCopied = null;
+        Copied = null;
         RemoveClipboardFormatListener(_window.Handle);
         _window.Dispose();
     }
@@ -184,6 +271,7 @@ public sealed partial class ClipboardWatcher : IDisposable
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool AddClipboardFormatListener(nint window);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool RemoveClipboardFormatListener(nint window);
     [LibraryImport("user32")] private static partial uint GetClipboardSequenceNumber();
+    [LibraryImport("user32")] private static partial int CountClipboardFormats();
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool OpenClipboard(nint owner);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseClipboard();
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsClipboardFormatAvailable(uint format);

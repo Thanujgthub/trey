@@ -13,10 +13,11 @@ sealed class AppWindow : Window
     {
         Title = "Trey";
         var room = SystemParameters.WorkArea;
-        Width = Math.Min(1040, room.Width);
-        Height = Math.Min(700, room.Height);
-        MinWidth = Math.Min(640, room.Width);
-        MinHeight = Math.Min(480, room.Height);
+        // What it holds grows with Windows' text size, and so does the smallest it may be.
+        MinWidth = Math.Min(720 * Os.TextSize, room.Width);
+        MinHeight = Math.Min(480 * Os.TextSize, room.Height);
+        Width = Math.Max(MinWidth, Math.Min(1040, room.Width));
+        Height = Math.Max(MinHeight, Math.Min(700, room.Height));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Brush("Page");
         Content = View = new WindowView(trey);

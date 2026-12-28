@@ -16,6 +16,7 @@ interface IShow
     void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture);
     void Modal(Action dialog);
     void ShowSettings(bool on);
+    void ShowSetup(bool on);
     void TakeKeys();
 }
 
@@ -23,6 +24,11 @@ interface IShow
 sealed record Note(string Title, string? Sub, bool Fail)
 {
     public string Line => Fail && Sub is not null ? $"{Title}. {Sub}" : Title;
+
+    // A picture from the phone: what it looks like, the file that can be dragged out, and the button that puts it on the clipboard.
+    public byte[]? Thumb { get; init; }
+    public string? Path { get; init; }
+    public Action? Copy { get; init; }
 
     /// <summary>For a screen reader, all of it, but never a password.</summary>
     public string Aloud => Sub is null or Words.Private ? Title : $"{Title}, {Sub}";

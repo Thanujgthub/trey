@@ -118,6 +118,12 @@
     <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource Ink}"/></Trigger></Style.Triggers>
   </Style>
 
+  <!-- A quiet button that is a link: a little brighter and larger. -->
+  <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource Quiet}">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="Foreground" Value="{StaticResource Ink2}"/>
+  </Style>
+
   <Style x:Key="Toggle" TargetType="CheckBox">
     <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
     <Setter Property="Template">

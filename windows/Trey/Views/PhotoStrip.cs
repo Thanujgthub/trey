@@ -146,7 +146,7 @@ sealed class PhotoTile : Button
         });
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item(Words.Open, async () => { if (await Keep() is string path) Os.Open(path); }));
-        menu.Items.Add(Ui.Item(Words.Copy, async () => { if (await Keep() is string path) Os.SetFiles([path]); }));
+        menu.Items.Add(Ui.Item(Words.Copy, async () => { if (await Keep() is string path) _ = Os.SetFiles([path]); }));
         menu.Items.Add(Ui.Item(Words.Show, async () => { if (await Keep() is string path) Os.ShowInFolder(path); }));
         bar.Menu(this, menu);
     }

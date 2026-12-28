@@ -6,9 +6,9 @@ namespace Trey.Views;
 public partial class SettingsView : UserControl
 {
     readonly IShow bar;
-    readonly CheckBox mirror = new(), shots = new(), autostart = new();
-    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), shotsSub;
-    readonly Button forget;
+    readonly CheckBox mirror = new(), take = new(), screenshots = new(), codes = new(), shots = new(), autostart = new();
+    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), takeSub, codesSub, shotsSub;
+    readonly Button forget, ring;
     readonly FrameworkElement phoneRow;
     readonly DispatcherTimer unsure = new() { Interval = TimeSpan.FromSeconds(3) };
     long asked;
@@ -22,9 +22,12 @@ public partial class SettingsView : UserControl
         Back.Click += (_, _) => bar.ShowSettings(false);
         var trey = bar.Trey;
 
-        Switch(mirror, Words.Mirror, Words.MirrorSub, on => trey.Update(trey.Settings with { MirrorClipboard = on }));
-        shotsSub = Switch(shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
-        Switch(autostart, Words.Autostart, Words.AutostartSub, on => trey.Update(trey.Settings with { StartWithWindows = on }));
+        Switch(Left, mirror, Words.Mirror, Words.MirrorSub, on => trey.Update(trey.Settings with { MirrorClipboard = on }));
+        takeSub = Switch(Left, take, Words.Take, Words.TakeSub, on => trey.Update(trey.Settings with { TakeClipboard = on }));
+        Switch(Left, screenshots, Words.Screenshots, Words.ScreenshotsSub, on => trey.Update(trey.Settings with { TakeScreenshots = on }));
+        codesSub = Switch(Left, codes, Words.Codes, Words.CodesSub, on => trey.Update(trey.Settings with { ShowCodes = on }));
+        shotsSub = Switch(Left, shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
+        Switch(Right, autostart, Words.Autostart, Words.AutostartSub, on => trey.Update(trey.Settings with { StartWithWindows = on }));
 
         var change = Pill(Words.Change);
         change.Click += (_, _) => bar.Modal(() =>
@@ -32,7 +35,14 @@ public partial class SettingsView : UserControl
             var dialog = new OpenFolderDialog { Title = Words.Received, InitialDirectory = trey.Settings.ReceivedFolder };
             if (dialog.ShowDialog(Window.GetWindow(this)) == true) trey.Update(trey.Settings with { ReceivedFolder = dialog.FolderName });
         });
-        Row(Label(Words.Received), folder, change);
+        Row(Right, Label(Words.Received), folder, change);
+
+        var setUp = Pill(Words.Open);
+        Ui.Name(setUp, Words.SetUpPhone);
+        setUp.Click += (_, _) => bar.ShowSetup(true);
+        var setUpSub = Sub();
+        setUpSub.Text = Words.SetUpSub;
+        Row(Right, Label(Words.SetUpPhone), setUpSub, setUp);
 
         forget = Pill(Words.Forget);
         forget.Click += (_, _) =>
@@ -52,12 +62,18 @@ public partial class SettingsView : UserControl
             unsure.Start();
         };
         unsure.Tick += (_, _) => Calm();
-        phoneRow = Row(phone, lane, forget);
+        ring = Pill(Words.Ring);
+        ring.Margin = new Thickness(0, 0, 8, 0);
+        ring.Click += (_, _) => trey.Ring(!trey.Phone.Rings);
+        var both = new StackPanel { Orientation = Orientation.Horizontal };
+        both.Children.Add(ring);
+        both.Children.Add(forget);
+        phoneRow = Row(Right, phone, lane, both);
 
         var quit = Pill(Words.Quit);
         quit.Click += (_, _) => Application.Current.Shutdown();
         var version = Ui.Text(Words.App(App.Version), 13, FontWeights.SemiBold);
-        Row(version, null, quit, 40);
+        Row(Right, version, null, quit);
         Show();
     }
 
@@ -78,28 +94,28 @@ public partial class SettingsView : UserControl
         Ui.Name(forget, Words.Forget);
     }
 
-    TextBlock Switch(CheckBox box, string title, string sub, Action<bool> set)
+    TextBlock Switch(Panel column, CheckBox box, string title, string sub, Action<bool> set)
     {
         box.Style = Ui.Res<Style>("Toggle");
         Ui.Name(box, title);
         box.Click += (_, _) => set(box.IsChecked == true);
         var text = Sub();
         text.Text = sub;
-        Row(Label(title), text, box);
+        Row(column, Label(title), text, box);
         return text;
     }
 
-    FrameworkElement Row(TextBlock title, TextBlock? sub, FrameworkElement control, double height = 46)
+    static FrameworkElement Row(Panel column, TextBlock title, TextBlock? sub, FrameworkElement control)
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         text.Children.Add(title);
         if (sub is not null) text.Children.Add(sub);
         control.VerticalAlignment = VerticalAlignment.Center;
-        var row = new DockPanel { Height = height };
+        var row = new DockPanel { Height = 46 };
         DockPanel.SetDock(control, Dock.Right);
         row.Children.Add(control);
         row.Children.Add(text);
-        Rows.Children.Add(row);
+        column.Children.Add(row);
         return row;
     }
 
@@ -109,13 +125,20 @@ public partial class SettingsView : UserControl
         var p = bar.Trey.Phone;
         mirror.IsChecked = s.MirrorClipboard;
         shots.IsChecked = s.ShowShots;
+        take.IsChecked = s.TakeClipboard;
+        screenshots.IsChecked = s.TakeScreenshots;
+        codes.IsChecked = s.ShowCodes;
+        takeSub.Text = p.Lacks.HasFlag(Lacks.Copy) ? Words.NeedsCable : Words.TakeSub;
+        codesSub.Text = p.Lacks.HasFlag(Lacks.Codes) ? Words.NeedsCable : Words.CodesSub;
+        ring.Content = p.Rings ? Words.Stop : Words.Ring;
+        Ui.Name(ring, p.Rings ? Words.StopRinging : Words.RingPhone);
+        ring.Visibility = p.State == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
         shotsSub.Text = p.State == LinkState.Connected && s.ShowShots && !p.HasShots ? Words.ShotsOff : Words.ShotsSub;
         autostart.IsChecked = s.StartWithWindows;
         folder.Text = s.ReceivedFolder;
         folder.ToolTip = s.ReceivedFolder;
         bool paired = p.State != LinkState.Unpaired;
         phoneRow.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
-        Height = paired ? 344 : 298;
         phone.Text = p.Name ?? "";
         lane.Text = Words.ConnectedOver(p);
     }

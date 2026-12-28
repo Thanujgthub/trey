@@ -62,8 +62,16 @@ sealed class Island : Grid, IShow
     bool running, again;
     DateTime holdUntil, noteUntil;
     public Note? Note { get; private set; }
-    /// <summary>"Open Trey" was asked for.</summary>
-    public event Action? OpenAsked;
+    double noteFor;
+    /// <summary>The one-time code on the bar, or waiting for it: until codeUntil.</summary>
+    PhoneCode? code;
+    DateTime codeUntil;
+    bool codeShown, codeCopied, codeFailed, excluded;
+    long ownerCopied = long.MinValue / 2;
+    /// <summary>"Open Trey" was asked for, with true on its set-up page.</summary>
+    public event Action<bool>? OpenAsked;
+    /// <summary>True while a code can be seen: the bar stays out of screenshots then.</summary>
+    public event Action<bool>? Secret;
     /// <summary>What was copied on the phone, so the window can say it too.</summary>
     public event Action<string, string?, bool, double>? Heard;
     bool windowInFront;
@@ -161,6 +169,8 @@ sealed class Island : Grid, IShow
         trey.PairingChanged += () => { again &= trey.Pairing.Step != PairStep.Done; Update(); };
         trey.SettingsChanged += () => { settings.Show(); open.ShowPhone(); Update(); };
         trey.ClipboardArrived += (text, secret) => Copy(text, secret, 2);
+        trey.PictureArrived += picture => Arrived(picture, picture.Screenshot ? 5 : 2);
+        trey.CodeArrived += OnCode;
 
         MouseEnter += (_, _) => Pointer(true);
         MouseLeave += (_, _) => Pointer(false);
@@ -174,12 +184,16 @@ sealed class Island : Grid, IShow
         DragLeave += (_, _) => dragGone.Start();
         Drop += OnDrop;
         var own = new ContextMenu();
-        own.Items.Add(Ui.Item(Words.OpenApp, AskOpen));
+        own.Items.Add(Ui.Item(Words.OpenApp, () => AskOpen()));
+        var ring = Ui.Item(Words.RingPhone, () => trey.Ring(!trey.Phone.Rings));
+        own.Items.Add(ring);
         own.Items.Add(Ui.Item(Words.Settings, () => ShowSettings(true)));
         own.Items.Add(Ui.Item(Words.Quit, Application.Current.Shutdown));
         Menu(this, own);
         ContextMenuOpening += (_, _) =>
         {
+            ring.Header = trey.Phone.Rings ? Words.StopRinging : Words.RingPhone;
+            ring.Visibility = trey.Phone.State == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
             bool small = State is BarState.Tucked or BarState.Rest;
             ContextMenuService.SetPlacement(this, small ? PlacementMode.Relative : PlacementMode.MousePoint);
             ContextMenuService.SetHorizontalOffset(this, small ? cx.Value - 80 : 0);
@@ -218,13 +232,20 @@ sealed class Island : Grid, IShow
         // The pointer resting on a finished one keeps it, so it can be dragged away.
         bool held = DateTime.UtcNow < holdUntil || IsMouseOver && State == BarState.Live || dragOut && State == BarState.Live;
         if (!running && !held && Note is null) crossing.Clear();
-        return Note is not null || crossed.Count > 0 && (running || held);
+        return code is not null || Note is not null || Trey.Phone.Rings || crossed.Count > 0 && (running || held);
     }
 
     public void Update()
     {
         var p = Trey.Phone;
-        if (Note is not null && DateTime.UtcNow >= noteUntil)
+        if (code is not null && DateTime.UtcNow >= codeUntil)
+        {
+            code = null;
+            // What waited behind it has not been seen yet.
+            if (Note is not null) noteUntil = DateTime.UtcNow.AddSeconds(noteFor);
+        }
+        // A note stays behind a code, and under the pointer when something can be dragged out of it.
+        if (Note is not null && DateTime.UtcNow >= noteUntil && !(State == BarState.Live && (code is not null || Note.Path is not null && (IsMouseOver || dragOut))))
         {
             Note = null;
             open.ShowPhone();
@@ -249,6 +270,14 @@ sealed class Island : Grid, IShow
             minute.IsEnabled = state == BarState.Open;
             State = state;
         }
+        if (state == BarState.Live && code is not null && !codeShown)
+        {
+            // Its time runs from when it can be seen. A pointer already resting there opens nothing.
+            codeShown = true;
+            codeUntil = DateTime.UtcNow.AddSeconds(40);
+            openTimer.Stop();
+            Tell($"{Words.Code(code.Code)}, {code.From}, {code.App}");
+        }
         bool wantFind = state == BarState.Find || state == BarState.Open && p.State == LinkState.Searching;
         Shows.Find(this, wantFind);
 
@@ -272,7 +301,12 @@ sealed class Island : Grid, IShow
             BarState.Settings => settings,
             _ => null,
         };
-        if (state == BarState.Live) live.Show(crossed, running, Note);
+        if (state == BarState.Live)
+        {
+            if (code is null) live.Show(crossed, running, Note, p.Rings);
+            else if (codeCopied) live.Show(crossed, false, new Note(Words.Copied, Words.PasteIt, false), false);
+            else live.ShowCode(code, codeFailed);
+        }
         if (view == pair) pair.Show(state == BarState.Compare);
         if (view != shown)
         {
@@ -289,7 +323,7 @@ sealed class Island : Grid, IShow
             BarState.Drop => (400, 148, 28, 12),
             BarState.Open => (652, open.Height, 28, 12),
             BarState.Find or BarState.Compare => (420, pair.Height, 28, 12),
-            BarState.Settings => (460, settings.Height, 28, 12),
+            BarState.Settings => (652, settings.Height, 28, 12),
             _ => (64, 0, 4, 3),
         };
         // Opening has a little bounce, closing has none.
@@ -304,7 +338,7 @@ sealed class Island : Grid, IShow
 
         if (Host is { } window) AutomationProperties.SetName(window, Words.BarName(state, p, fail));
         var now = DateTime.UtcNow;
-        var until = new[] { holdUntil, noteUntil, due.Count > 0 ? now.AddSeconds(1) : default }.Where(t => t > now).DefaultIfEmpty().Min();
+        var until = new[] { holdUntil, noteUntil, code is null ? default : codeUntil, due.Count > 0 ? now.AddSeconds(1) : default }.Where(t => t > now).DefaultIfEmpty().Min();
         holdTimer.Stop();
         if (until != default)
         {
@@ -401,6 +435,9 @@ sealed class Island : Grid, IShow
             fill.Data = content.Clip = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, true);
             hair.Data = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, false, 0.4);
         }
+        // Before the first frame that has the digits, and until the last one that has them has faded.
+        bool secret = live.Digits && (shown == live || alpha[live] > 0);
+        if (secret != excluded) Secret?.Invoke(excluded = secret);
         shownFor += dt;
         live.Lift = lift.Value;
         foreach (var view in alpha.Keys.ToList())
@@ -494,21 +531,25 @@ sealed class Island : Grid, IShow
     }
 
     /// <summary>In the header while the bar is open, else as a small live bar.</summary>
-    public void Say(string title, string? sub = null, bool fail = false, double seconds = 3)
+    public void Say(string title, string? sub = null, bool fail = false, double seconds = 3) => Say(new Note(title, sub, fail), seconds);
+
+    void Say(Note note, double seconds)
     {
-        Note = new Note(title, sub, fail);
+        Note = note;
+        noteFor = seconds;
         noteUntil = DateTime.UtcNow.AddSeconds(seconds);
         Tell(Note.Aloud);
         open.ShowPhone();
         Update();
     }
 
-    (string Text, bool Secret)? late;
+    /// <summary>What came while the laptop was locked.</summary>
+    Action? late;
 
     /// <summary>What was copied on the phone. A locked laptop has no clipboard, so there it waits for the owner.</summary>
     void Copy(string text, bool secret, double seconds)
     {
-        late = Os.Wake?.Locked == true ? (text, secret) : null;
+        late = Os.Wake?.Locked == true ? () => Copy(text, secret, 5) : null;
         if (late is not null) return;
         var (title, sub, fail) = Os.SetText(text, secret)
             ? (Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), false)
@@ -517,9 +558,74 @@ sealed class Island : Grid, IShow
         Heard?.Invoke(title, sub, fail, fail ? 3 : seconds);
     }
 
-    public void Unlocked()
+    /// <summary>A picture copied there, or a screenshot. That one leaves alone what the owner copied here a moment ago.</summary>
+    void Arrived(PhonePicture picture, double seconds)
     {
-        if (late is var (text, secret)) Copy(text, secret, 5);
+        late = Os.Wake?.Locked == true ? () => Arrived(picture, 5) : null;
+        if (late is not null) return;
+        var (title, sub) = picture.Screenshot ? (Words.Screenshot, Words.ReadyToPaste) : (Words.CopiedFromPhone, (string?)null);
+        if (picture.Screenshot && Environment.TickCount64 - ownerCopied < 120_000)
+        {
+            var asks = new Note(Words.ScreenshotFromPhone, null, false) { Thumb = picture.Thumb, Path = picture.Path };
+            Show(asks with { Copy = () => Put(picture, Words.Copied, Words.PasteIt, 2) }, 8);
+        }
+        else Put(picture, title, sub, seconds);
+    }
+
+    async void Put(PhonePicture picture, string title, string? sub, double seconds)
+    {
+        if (await Os.SetFiles([picture.Path])) Show(new Note(title, sub, false) { Thumb = picture.Thumb, Path = picture.Path }, seconds);
+        else Show(new Note(Words.CouldNotCopy, Words.ClipboardBusy, true), 3);
+    }
+
+    /// <summary>Said here, and in the window.</summary>
+    void Show(Note note, double seconds)
+    {
+        Say(note, seconds);
+        Heard?.Invoke(note.Title, note.Sub, note.Fail, seconds);
+    }
+
+    public void OwnerCopied() => ownerCopied = Environment.TickCount64;
+
+    // ---- codes ----
+
+    void OnCode(PhoneCode arrived)
+    {
+        if (Os.Wake?.Locked == true) return;
+        code = arrived;
+        codeShown = codeCopied = codeFailed = false;
+        // It waits this long for a full-screen app to end or the bar to close.
+        codeUntil = DateTime.UtcNow.AddMinutes(2);
+        Update();
+    }
+
+    /// <summary>The plain digits, as a secret: Windows' clipboard history does not get them.</summary>
+    public void CopyCode()
+    {
+        if (code is null || codeCopied) return;
+        codeFailed = !Os.SetText(code.Code, true);
+        if (!codeFailed)
+        {
+            codeCopied = true;
+            codeUntil = DateTime.UtcNow.AddSeconds(2);
+            Tell($"{Words.Copied}, {Words.PasteIt}");
+        }
+        else Tell($"{Words.CouldNotCopy}, {Words.ClipboardBusy}");
+        Update();
+    }
+
+    public void Locked(bool locked)
+    {
+        Trey.Locked(locked);
+        if (locked)
+        {
+            code = null;
+            Update();
+            return;
+        }
+        var waited = late;
+        late = null;
+        waited?.Invoke();
     }
 
     void Tell(string text) => Ui.Tell(Host, text);
@@ -541,7 +647,7 @@ sealed class Island : Grid, IShow
         {
             // A finished transfer must stay as it is under the pointer, or it could not be dragged out.
             bool finished = State == BarState.Live && !running;
-            if (!wantOpen && !finished && down is null) Rests(Mouse.GetPosition(this));
+            if (!wantOpen && !finished && down is null && !(State == BarState.Live && code is not null)) Rests(Mouse.GetPosition(this));
         }
         else closeTimer.Start();
     }
@@ -560,7 +666,11 @@ sealed class Island : Grid, IShow
         if (Held) return;
         closeTimer.Stop();
         if (IsMouseOver || Active) return;
-        if (State == BarState.Live) holdUntil = DateTime.UtcNow.AddSeconds(0.4);
+        if (State == BarState.Live)
+        {
+            holdUntil = DateTime.UtcNow.AddSeconds(0.4);
+            if (Note?.Path is not null && noteUntil < holdUntil) noteUntil = holdUntil;
+        }
         SetOpen(false);
     }
 
@@ -586,11 +696,13 @@ sealed class Island : Grid, IShow
     }
 
     /// <summary>The window takes over from the bar.</summary>
-    public void AskOpen()
+    public void AskOpen(bool setup = false)
     {
         SetOpen(false);
-        OpenAsked?.Invoke();
+        OpenAsked?.Invoke(setup);
     }
+
+    public void ShowSetup(bool on) => AskOpen(on);
 
     public void ShowSettings(bool on)
     {
@@ -726,7 +838,9 @@ sealed class Island : Grid, IShow
     {
         bool moved = moving is not null;
         LetGo();
-        if (!moved && !wantOpen) { openTimer.Stop(); SetOpen(true); }
+        // A click anywhere on a code copies it.
+        if (State == BarState.Live && code is not null && !codeCopied) CopyCode();
+        else if (!moved && !wantOpen) { openTimer.Stop(); SetOpen(true); }
     }
 
     /// <summary>The press is over. Its release can also go to another window.</summary>
