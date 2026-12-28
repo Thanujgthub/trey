@@ -1,15 +1,11 @@
-using Microsoft.Win32;
-using Trey.Shell;
-
 namespace Trey.Views;
 
 public partial class OpenView : UserControl
 {
-    const int MaxChips = 60;
     readonly Island bar;
     readonly ITrey trey;
     readonly PhotoStrip strip;
-    readonly Dictionary<string, ItemChip> chips = [];
+    readonly ChipRow chips;
 
     internal OpenView(Island bar)
     {
@@ -18,25 +14,17 @@ public partial class OpenView : UserControl
         trey = bar.Trey;
         strip = new PhotoStrip(bar);
         StripHost.Content = strip;
-        Ui.WheelSideways(Chips);
-        Empty.Text = Words.EmptyRow;
+        chips = new ChipRow(bar, 18, 10);
+        RowHost.Content = chips;
         Ui.Name(Paste, Words.Paste, true);
         Ui.Name(Add, Words.Add, true);
         Ui.Name(Folder, Words.Folder, true);
+        Ui.Name(Full, Words.OpenTheWindow, true);
         Ui.Name(Gear, Words.Settings, true);
-        Paste.Click += (_, _) =>
-        {
-            var what = Incoming.Nothing;
-            Os.Guard(() => what = Os.ReadClipboard(trey.TempFolder));
-            if (what.IsEmpty) bar.Say(Words.NothingToPaste, null, true);
-            else Os.Guard(() => bar.Send(what));
-        };
-        Add.Click += (_, _) => AddFiles();
-        Folder.Click += (_, _) => Os.Guard(() =>
-        {
-            Directory.CreateDirectory(trey.Settings.ReceivedFolder);
-            Os.Open(trey.Settings.ReceivedFolder);
-        });
+        Paste.Click += (_, _) => Shows.Paste(bar);
+        Add.Click += (_, _) => Shows.AddFiles(bar, this);
+        Folder.Click += (_, _) => Shows.OpenReceived(bar);
+        Full.Click += (_, _) => bar.AskOpen();
         Gear.Click += (_, _) => bar.ShowSettings(true);
         ShowPhone();
         ShowItems();
@@ -44,15 +32,6 @@ public partial class OpenView : UserControl
     }
 
     internal bool HasStrip => trey.Phone.State == LinkState.Connected && trey.Settings.ShowShots && trey.Shots.Count > 0;
-
-    void AddFiles()
-    {
-        var dialog = new OpenFileDialog { Multiselect = true, Title = Words.Add };
-        bar.Modal(() =>
-        {
-            if (dialog.ShowDialog(Window.GetWindow(this)) == true) trey.SendFiles(dialog.FileNames);
-        });
-    }
 
     internal void ShowPhone()
     {
@@ -71,34 +50,16 @@ public partial class OpenView : UserControl
     {
         bool has = HasStrip;
         StripHost.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.SetTop(Row, has ? 158 : 60);
+        Canvas.SetTop(RowHost, has ? 158 : 60);
         Height = has ? 226 : 128;
         strip.Show(has ? trey.Shots : []);
     }
 
-    /// <summary>One chip for each thing; more than three files sent together are one thing. Also refreshes the relative times.</summary>
-    internal void ShowItems()
-    {
-        var things = trey.Items.GroupBy(i => i.Thing).Take(MaxChips).Select(g => (g.Key, Set: g.ToArray())).ToList();
-        Empty.Visibility = things.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var keep = things.Select(t => t.Key).ToHashSet();
-        foreach (var key in chips.Keys.Where(key => !keep.Contains(key)).ToList()) chips.Remove(key);
-        var wanted = things.Select(t =>
-        {
-            if (!chips.TryGetValue(t.Key, out var chip)) chips[t.Key] = chip = new ItemChip(bar);
-            chip.Show(t.Set);
-            return chip;
-        }).ToList();
-        if (wanted.SequenceEqual(ChipPanel.Children.Cast<ItemChip>())) return;
-        bool newFirst = wanted.Count > 0 && (ChipPanel.Children.Count == 0 || ChipPanel.Children[0] != wanted[0]);
-        ChipPanel.Children.Clear();
-        foreach (var chip in wanted) ChipPanel.Children.Add(chip);
-        if (newFirst) Chips.ScrollToHorizontalOffset(0);
-    }
+    internal void ShowItems() => chips.ShowItems();
 
     internal void Rewind()
     {
-        Chips.ScrollToHorizontalOffset(0);
+        chips.Rewind();
         strip.Rewind();
     }
 }

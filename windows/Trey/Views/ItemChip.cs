@@ -6,7 +6,7 @@ namespace Trey.Views;
 /// <summary>One thing that crossed, or several files sent together: picture or kind, name, where it is.</summary>
 sealed class ItemChip : Button
 {
-    readonly Island bar;
+    readonly IShow bar;
     readonly Border well = new() { Width = 34, Height = 34, CornerRadius = new CornerRadius(9) };
     readonly TextBlock name = Ui.Text("", 12.5, FontWeights.Medium);
     readonly TextBlock status = Ui.Text("", 11.5, FontWeights.Normal, "Ink2");
@@ -16,7 +16,7 @@ sealed class ItemChip : Button
     IReadOnlyList<BarItem> set = [];
     string? pictured, title;
 
-    public ItemChip(Island bar)
+    public ItemChip(IShow bar)
     {
         this.bar = bar;
         Height = 48;

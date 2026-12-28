@@ -106,11 +106,16 @@ sealed class IslandWindow : Window
         front?.Place = Island.RestPlace;
     }
 
+    /// <summary>True while a sideways wheel is told as an upright one.</summary>
+    public static bool GoingSideways;
+
     /// <summary>WPF knows only the upright wheel. Two fingers sideways go the same way, with the sign it has there.</summary>
-    static nint Sideways(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    public static nint Sideways(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message != 0x020E /* WM_MOUSEHWHEEL */ || Mouse.DirectlyOver is not UIElement under) return 0;
+        GoingSideways = true;
         under.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -(short)(wParam >> 16)) { RoutedEvent = PreviewMouseWheelEvent });
+        GoingSideways = false;
         handled = true;
         return 0;
     }

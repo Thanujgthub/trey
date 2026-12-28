@@ -92,14 +92,38 @@ sealed class DemoTrey : ITrey
     /// <summary>Takes the bar from rest into the scene.</summary>
     public void Play(Island island)
     {
-        const string photo = "IMG_20261228_0114.jpg";
-        const long size = 29L << 20;
         switch (scene)
         {
             case "tucked": island.SetFront(Front.Maximized); break;
             case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again": island.SetOpen(true); break;
             case "settings": island.ShowSettings(true); break;
             case "drop" or "dropaway": island.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
+            case "fetching":
+                island.SetOpen(true);
+                Pictures.Wait(0.2);
+                First<PhotoTile>(island)?.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                break;
+            default: Cross(); break;
+        }
+    }
+
+    public void Play(WindowView view)
+    {
+        switch (scene)
+        {
+            case "settings": view.ShowSettings(true); break;
+            case "drop" or "dropaway": view.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
+            default: Cross(); break;
+        }
+    }
+
+    /// <summary>The scenes in which something crosses.</summary>
+    void Cross()
+    {
+        const string photo = "IMG_20261228_0114.jpg";
+        const long size = 29L << 20;
+        switch (scene)
+        {
             case "waiting": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0, ItemState.Waiting)); break;
             case "private": ClipboardArrived?.Invoke("482913", true); break;
             case "moving": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Moving, 7, size, size * 62 / 100, 18L << 20)); break;
@@ -119,11 +143,6 @@ sealed class DemoTrey : ITrey
             case "rested":
                 Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Failed, 7, why: "gone"));
                 Pictures.Wait(5.5);
-                break;
-            case "fetching":
-                island.SetOpen(true);
-                Pictures.Wait(0.2);
-                First<PhotoTile>(island)?.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 break;
         }
     }

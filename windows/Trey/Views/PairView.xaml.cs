@@ -4,11 +4,12 @@ namespace Trey.Views;
 
 public partial class PairView : UserControl
 {
-    readonly Island bar;
+    readonly IShow bar;
+    Button? aside;
     PairingState? old;
     IReadOnlyList<FoundPhone> listed = [];
 
-    internal PairView(Island bar)
+    internal PairView(IShow bar)
     {
         InitializeComponent();
         this.bar = bar;
@@ -43,8 +44,18 @@ public partial class PairView : UserControl
         if (Address.Text.Trim() is { Length: > 0 } text) bar.Trey.PairAddress(text);
     }
 
+    /// <summary>A second quiet button beside "Type its address instead".</summary>
+    internal void Aside(string text, Action act)
+    {
+        aside = new Button { Style = Ui.Res<Style>("Quiet"), Content = text, VerticalAlignment = VerticalAlignment.Center };
+        Ui.Name(aside, text);
+        aside.Click += (_, _) => act();
+        Line.Children.Insert(0, aside);
+    }
+
     internal void Typing(bool on)
     {
+        aside?.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         Entry.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         Type.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         if (!on) return;

@@ -5,7 +5,7 @@ namespace Trey.Views;
 
 public partial class SettingsView : UserControl
 {
-    readonly Island bar;
+    readonly IShow bar;
     readonly CheckBox mirror = new(), shots = new(), autostart = new();
     readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), shotsSub;
     readonly Button forget;
@@ -13,7 +13,7 @@ public partial class SettingsView : UserControl
     readonly DispatcherTimer unsure = new() { Interval = TimeSpan.FromSeconds(3) };
     long asked;
 
-    internal SettingsView(Island bar)
+    internal SettingsView(IShow bar)
     {
         InitializeComponent();
         this.bar = bar;

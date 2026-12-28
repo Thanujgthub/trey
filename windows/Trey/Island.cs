@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -14,14 +13,8 @@ namespace Trey;
 
 enum BarState { Hidden, Tucked, Rest, Live, Drop, Open, Find, Compare, Settings }
 
-/// <summary>Something short the bar says for a moment.</summary>
-sealed record Note(string Title, string? Sub, bool Fail)
-{
-    public string Line => Fail && Sub is not null ? $"{Title}. {Sub}" : Title;
-}
-
 /// <summary>The bar itself: decides its state in one place, moves the shape, shows the right view.</summary>
-sealed class Island : Grid
+sealed class Island : Grid, IShow
 {
     public const double CanvasWidth = 720, CanvasHeight = 420;
 
@@ -55,7 +48,7 @@ sealed class Island : Grid
     FrameworkElement? shown;
     double shownFor;
 
-    bool wantOpen, wantSettings, dragOver, dragOut, modal, finding, hooked, leaving;
+    bool wantOpen, wantSettings, dragOver, dragOut, modal, hooked, leaving;
     double leaveT;
     Front front = Front.Normal;
     ContextMenu? menu;
@@ -69,6 +62,21 @@ sealed class Island : Grid
     bool running, again;
     DateTime holdUntil, noteUntil;
     public Note? Note { get; private set; }
+    /// <summary>"Open Trey" was asked for.</summary>
+    public event Action? OpenAsked;
+    /// <summary>What was copied on the phone, so the window can say it too.</summary>
+    public event Action<string, string?, bool, double>? Heard;
+    bool windowInFront;
+    public bool WindowInFront
+    {
+        set
+        {
+            if (windowInFront == value) return;
+            windowInFront = value;
+            Update();
+        }
+    }
+    readonly Throttle items;
 
     readonly DispatcherTimer openTimer = new();
     readonly DispatcherTimer closeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
@@ -95,6 +103,11 @@ sealed class Island : Grid
         live = new LiveView(this);
         pair = new PairView(this);
         settings = new SettingsView(this);
+        items = new Throttle(() =>
+        {
+            if (State == BarState.Open) open.ShowItems();
+            Update();
+        });
 
         Canvas.SetLeft(tuckedLine, 19);
         Canvas.SetTop(tuckedLine, 1);
@@ -161,6 +174,7 @@ sealed class Island : Grid
         DragLeave += (_, _) => dragGone.Start();
         Drop += OnDrop;
         var own = new ContextMenu();
+        own.Items.Add(Ui.Item(Words.OpenApp, AskOpen));
         own.Items.Add(Ui.Item(Words.Settings, () => ShowSettings(true)));
         own.Items.Add(Ui.Item(Words.Quit, Application.Current.Shutdown));
         Menu(this, own);
@@ -189,7 +203,7 @@ sealed class Island : Grid
     {
         if (dragOver || leaving && State == BarState.Drop) return BarState.Drop;
         if (front == Front.FullScreen) return BarState.Hidden;
-        if (Trey.Pairing.Step == PairStep.Compare) return BarState.Compare;
+        if (Trey.Pairing.Step == PairStep.Compare && (wantOpen || !windowInFront)) return BarState.Compare;
         if (wantOpen)
             return wantSettings ? BarState.Settings
                 : again || Trey.Phone is { State: LinkState.Unpaired } or { Trouble: "unpaired" } ? BarState.Find : BarState.Open;
@@ -236,11 +250,7 @@ sealed class Island : Grid
             State = state;
         }
         bool wantFind = state == BarState.Find || state == BarState.Open && p.State == LinkState.Searching;
-        if (wantFind != finding)
-        {
-            finding = wantFind;
-            if (finding) Trey.StartFinding(); else Trey.StopFinding();
-        }
+        Shows.Find(this, wantFind);
 
         if (state is BarState.Open or BarState.Find) missed.Clear();
         bool on = p.State == LinkState.Connected, fail = missed.Count > 0;
@@ -411,22 +421,7 @@ sealed class Island : Grid
 
     // ---- leaving through the edge ----
 
-    void Send(Incoming what, BitmapSource? picture)
-    {
-        if (what.IsEmpty) return;
-        if (what.Secret)
-        {
-            bool sent = Trey.SendSecret(what.Text!);
-            if (sent) Fly(null, "Type");
-            Say(sent ? Words.OnClipboard : Words.CouldNotSend, null, !sent);
-            return;
-        }
-        Fly(picture, what.Files.Count > 0 ? "File" : "Type");
-        if (what.Files.Count > 0) Trey.SendFiles(what.Files);
-        else Trey.SendText(what.Text!);
-    }
-
-    public void Send(Incoming what) => Send(what, null);
+    public void Send(Incoming what) => Shows.Deliver(this, what, icon => Fly(null, icon));
 
     public void Fly(BitmapSource? picture, string icon)
     {
@@ -503,7 +498,7 @@ sealed class Island : Grid
     {
         Note = new Note(title, sub, fail);
         noteUntil = DateTime.UtcNow.AddSeconds(seconds);
-        Tell(sub is null or Words.Private ? title : $"{title}, {sub}");
+        Tell(Note.Aloud);
         open.ShowPhone();
         Update();
     }
@@ -515,8 +510,11 @@ sealed class Island : Grid
     {
         late = Os.Wake?.Locked == true ? (text, secret) : null;
         if (late is not null) return;
-        if (Os.SetText(text, secret)) Say(Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), seconds: seconds);
-        else Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
+        var (title, sub, fail) = Os.SetText(text, secret)
+            ? (Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), false)
+            : (Words.CouldNotCopy, Words.ClipboardBusy, true);
+        Say(title, sub, fail, fail ? 3 : seconds);
+        Heard?.Invoke(title, sub, fail, fail ? 3 : seconds);
     }
 
     public void Unlocked()
@@ -524,29 +522,11 @@ sealed class Island : Grid
         if (late is var (text, secret)) Copy(text, secret, 5);
     }
 
-    /// <summary>For a screen reader: the bar never has the keyboard by itself, so nothing else would be read.</summary>
-    void Tell(string text)
-    {
-        if (Host is not { } window || !AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
-        UIElementAutomationPeer.CreatePeerForElement(window).RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.All, text, "Trey");
-    }
+    void Tell(string text) => Ui.Tell(Host, text);
 
-    bool stale, landed;
-    long refreshed;
+    bool landed;
 
-    /// <summary>At most ten times a second: a folder of thousands of files makes thousands of changes.</summary>
-    async void ShowItems()
-    {
-        if (stale) return;
-        stale = true;
-        if (refreshed + 100 - Environment.TickCount64 is > 0 and var wait) await Task.Delay((int)wait);
-        // After clicks and frames: they come first when there is a lot to go through.
-        await Dispatcher.Yield(DispatcherPriority.Background);
-        stale = false;
-        refreshed = Environment.TickCount64;
-        if (State == BarState.Open) open.ShowItems();
-        Update();
-    }
+    void ShowItems() => items.Ask();
 
     // ---- pointer ----
 
@@ -605,19 +585,11 @@ sealed class Island : Grid
         Update();
     }
 
-    /// <summary>Trey was started once more: show where it is, for a moment or as long as the keyboard is in it.</summary>
-    public async void Greet()
+    /// <summary>The window takes over from the bar.</summary>
+    public void AskOpen()
     {
-        SetOpen(true);
-        if (shown is not null)
-        {
-            TakeKeys();
-            // Shown for the first time it has no buttons before it was measured.
-            shown.UpdateLayout();
-            shown.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
-        }
-        await Task.Delay(5000);
-        if (Trey.Phone.State != LinkState.Unpaired) CloseIfGone();
+        SetOpen(false);
+        OpenAsked?.Invoke();
     }
 
     public void ShowSettings(bool on)
@@ -671,7 +643,7 @@ sealed class Island : Grid
     public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
     {
         dragOut = true;
-        try { Os.Drag(source, paths, picture); }
+        try { Shows.Drag(source, paths, picture); }
         finally
         {
             dragOut = false;
@@ -702,7 +674,7 @@ sealed class Island : Grid
     {
         var window = GetForegroundWindow();
         GetWindowThreadProcessId(window, out int process);
-        if (process != Environment.ProcessId) keys = window;
+        if (process != Environment.ProcessId || window == FrontWatcher.AppWindow) keys = window;
     }
 
     void GiveKeysBack()
@@ -774,15 +746,8 @@ sealed class Island : Grid
 
     void OnDragOver(object sender, DragEventArgs e)
     {
-        e.Handled = true;
-        e.Effects = DragDropEffects.None;
         dragGone.Stop();
-        if (dragOut) return;
-        DropPeek peek = default;
-        Os.Guard(() => peek = Os.Peek(e.Data));
-        if (!peek.CanSend) return;
-        e.Effects = DragDropEffects.Copy;
-        ShowDrop(peek);
+        if (Shows.Offers(e, out var peek)) ShowDrop(peek);
     }
 
     public void ShowDrop(DropPeek peek)
@@ -795,17 +760,9 @@ sealed class Island : Grid
 
     void OnDrop(object sender, DragEventArgs e)
     {
-        e.Handled = true;
         dragGone.Stop();
-        if (dragOut) return;
-        // Read now: a mail attachment or a picture from a browser is gone once this returns.
-        var what = Incoming.Nothing;
-        Os.Guard(() => what = Os.Read(e.Data, Trey.TempFolder));
-        e.Effects = what.IsEmpty ? DragDropEffects.None : DragDropEffects.Copy;
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        Shows.Drop(this, e, Dispatcher, () =>
         {
-            if (what.IsEmpty) Say(Words.CouldNotRead, Words.SaveFirst, true);
-            else Os.Guard(() => Send(what));
             dragOver = false;
             Update();
         });

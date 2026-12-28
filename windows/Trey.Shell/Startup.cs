@@ -23,6 +23,11 @@ public static class Startup
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "Trey.lnk"),
         Environment.ProcessPath!);
 
+    /// <summary>Trey in the Start menu.</summary>
+    public static void EnsureStartMenu() => EnsureSendTo(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Trey.lnk"),
+        Environment.ProcessPath!);
+
     internal static void EnsureSendTo(string link, string exe)
     {
         object shell = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"))!)!;

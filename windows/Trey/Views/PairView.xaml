@@ -5,6 +5,7 @@
       <TextBlock x:Name="FindSub" Canvas.Top="49" Width="420" TextAlignment="Center" FontSize="11.5" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis"/>
       <StackPanel x:Name="Phones" Canvas.Left="24" Canvas.Top="79" Width="372"/>
       <Grid x:Name="Manual" Width="420" Height="28">
+        <StackPanel x:Name="Line" Orientation="Horizontal" HorizontalAlignment="Center">
         <Button x:Name="Type" Style="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <StackPanel x:Name="Entry" Orientation="Horizontal" HorizontalAlignment="Center" Visibility="Collapsed">
           <Grid Width="170">
@@ -12,6 +13,7 @@
             <TextBlock x:Name="Hint" Margin="10,0,0,1" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Ink3}" IsHitTestVisible="False"/>
           </Grid>
           <Button x:Name="Go" Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+        </StackPanel>
         </StackPanel>
       </Grid>
     </Canvas>

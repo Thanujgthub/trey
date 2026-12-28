@@ -18,12 +18,19 @@ static class Words
     public const string Connect = "Connect", Connecting = "Connecting", TypeAddress = "Type its address instead", AddressHint = "192.168.1.23", Address = "Phone address";
     public const string CompareTitle = "Same number on your phone?", Yes = "Yes, connect", No = "No", WaitingPhone = "Waiting for your phone";
     public const string Mirror = "Copy here, paste on phone", MirrorSub = "Text you copy on this laptop";
-    public const string Shots = "Phone photos on the bar", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
+    public const string Shots = "Show phone photos", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
     public const string Autostart = "Start with Windows", AutostartSub = "Connects by itself after a restart";
     public const string Received = "Received files", Change = "Change", Forget = "Forget", Sure = "Sure?", Quit = "Quit";
     public const string NothingToPaste = "Nothing to paste", CouldNotRead = "Could not read this", SaveFirst = "Save it as a file first", Gone = "Moved or deleted";
     public const string CouldNotCopy = "Could not copy", ClipboardBusy = "Another app is using the clipboard";
     public const string OnClipboard = "On the phone's clipboard", CouldNotSend = "Could not send this", Private = "••••••••";
+
+    public const string OpenApp = "Open Trey", OpenTheWindow = "Open the window", ClipboardButton = "Clipboard", FilesButton = "Files";
+    public const string AwayTitle = "It connects by itself", AwaySub = "Same Wi-Fi or the cable is enough. What you drop here goes when the phone is back.";
+    public const string DeniedTitle = "Photos are off on the phone", DeniedSub = "Allow photos for Trey there and they show up here.";
+    public const string ShotsSwitchedOff = "Phone photos are switched off", ShowThem = "Show them";
+    public const string NoPhotos = "No photos yet", NoPhotosSub = "New ones on the phone show up here by themselves.";
+    public const string ShowApk = "Not on the phone yet? Show Trey.apk";
 
     public static string App(string version) => "Trey " + version;
 

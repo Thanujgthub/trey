@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -28,10 +29,33 @@ public sealed class Icon : FrameworkElement
     }
 }
 
+/// <summary>The logo. It is the connection light: the phone's link is live while it is on. Height decides the size.</summary>
+public sealed class Mark : FrameworkElement
+{
+    public static readonly DependencyProperty OnProperty = DependencyProperty.Register(nameof(On), typeof(bool), typeof(Mark), new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    public bool On { get => (bool)GetValue(OnProperty); set => SetValue(OnProperty, value); }
+
+    // The two outlines sit on a 96 grid; the mark itself covers x 14 to 82, y 16 to 83.
+    protected override Size MeasureOverride(Size room) => new(Height * 68 / 67, Height);
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.PushTransform(new ScaleTransform(Height / 67, Height / 67));
+        dc.PushTransform(new TranslateTransform(-14, -16));
+        dc.DrawGeometry(Ui.Brush("Ink"), null, Ui.Res<Geometry>("Logo.Bar"));
+        dc.DrawGeometry(Ui.Brush(On ? "Live" : "Ink3"), null, Ui.Res<Geometry>("Logo.Phone"));
+        dc.Pop();
+        dc.Pop();
+    }
+}
+
 static class Ui
 {
     /// <summary>Pixels per DIP on the primary screen.</summary>
     public static double Scale = 1.25;
+
+    /// <summary>The same where this is shown: the window can be on another screen than the bar.</summary>
+    public static double ScaleAt(Visual where) => VisualTreeHelper.GetDpi(where).DpiScaleX * (Application.Current.Resources["Zoom"] is ScaleTransform zoom ? zoom.ScaleX : 1);
 
     public static T Res<T>(string key) => (T)Application.Current.FindResource(key);
     public static Brush Brush(string key) => Res<Brush>(key);
@@ -85,6 +109,13 @@ static class Ui
         if (tip) e.ToolTip = name;
     }
 
+    /// <summary>Read out by a screen reader: what is said for a moment never has the keyboard.</summary>
+    public static void Tell(Window? window, string text)
+    {
+        if (window is null || !AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        UIElementAutomationPeer.CreatePeerForElement(window).RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.All, text, "Trey");
+    }
+
     public static MenuItem Item(string header, Action action)
     {
         var item = new MenuItem { Header = header };
@@ -106,32 +137,43 @@ static class Ui
         };
     }
 
-    /// <summary>The wheel scrolls sideways and glides to where it was sent. A finger does, too.</summary>
-    public static void WheelSideways(ScrollViewer view)
+    /// <summary>The wheel glides to where it was sent, sideways or upright. A finger scrolls, too.</summary>
+    public static void Wheel(ScrollViewer view, bool upright = false)
     {
-        view.PanningMode = PanningMode.HorizontalOnly;
+        view.PanningMode = upright ? PanningMode.VerticalOnly : PanningMode.HorizontalOnly;
         double target = 0;
         bool running = false;
         TimeSpan last = default;
+        double At() => upright ? view.VerticalOffset : view.HorizontalOffset;
+        void Stop()
+        {
+            running = false;
+            CompositionTarget.Rendering -= Tick;
+        }
         void Tick(object? s, EventArgs a)
         {
             var now = ((RenderingEventArgs)a).RenderingTime;
             double dt = last == default ? 1 / 60.0 : (now - last).TotalSeconds;
             if (dt <= 0) return;
             last = now;
-            double at = view.HorizontalOffset, next = at + (target - at) * (1 - Math.Exp(-dt * 18));
+            double at = At(), next = at + (target - at) * (1 - Math.Exp(-dt * 18));
             if (Math.Abs(target - next) < 0.6 || !SystemParameters.ClientAreaAnimation)
             {
                 next = target;
-                running = false;
-                CompositionTarget.Rendering -= Tick;
+                Stop();
             }
-            view.ScrollToHorizontalOffset(next);
+            // Upright, the photos stay on whole pixels.
+            double pixels = ScaleAt(view);
+            if (upright) view.ScrollToVerticalOffset(Math.Round(next * pixels) / pixels);
+            else view.ScrollToHorizontalOffset(next);
         }
+        // Rendering is for the whole app: a view that is gone must not stay on it.
+        view.Unloaded += (_, _) => Stop();
         view.PreviewMouseWheel += (_, e) =>
         {
             e.Handled = true;
-            target = Math.Clamp((running ? target : view.HorizontalOffset) - e.Delta * 1.1, 0, view.ScrollableWidth);
+            if (upright && IslandWindow.GoingSideways) return;
+            target = Math.Clamp((running ? target : At()) - e.Delta * 1.1, 0, upright ? view.ScrollableHeight : view.ScrollableWidth);
             if (running) return;
             running = true;
             last = default;

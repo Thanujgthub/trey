@@ -11,6 +11,7 @@ public partial class App : Application
     static readonly string DataFolder = Path.Combine(AppContext.BaseDirectory, "data");
 
     ITrey? trey;
+    AppWindow? window;
     SingleInstance? single;
 
     public static void Log(Exception e)
@@ -47,8 +48,23 @@ public partial class App : Application
             Os.Demo = true;
             var demo = new DemoTrey(scene);
             trey = demo;
-            if (After("--shot") is string png) Pictures.Shot(demo, png);
+            bool wide = args.Contains("--window");
+            if (After("--shot") is string png && wide) Pictures.ShotWindow(demo, png, After("--window"));
+            else if (After("--shot") is string bare) Pictures.Shot(demo, bare);
             else if (After("--film") is string folder) Pictures.Film(demo, folder);
+            else if (wide)
+            {
+                var shown = Open(demo);
+                if (Environment.GetEnvironmentVariable("TREY_PERF") is { Length: > 0 } wideReport) Pictures.MeasureWindow(demo, shown.Island, wideReport);
+                else
+                {
+                    // A look at it must not take the keyboard from the owner.
+                    OpenWindow(shown.Island, false);
+                    demo.Play(window!.View);
+                    demo.Animate();
+                }
+                return;
+            }
             else
             {
                 var shown = Open(demo);
@@ -72,13 +88,14 @@ public partial class App : Application
         }
         var engine = CreateEngine();
         trey = engine;
-        var window = Open(engine);
-        single.Called += more => Dispatcher.BeginInvoke(() => { if (!SendArguments(window.Island, more) && !more.Contains("--background")) window.Island.Greet(); });
+        var island = Open(engine).Island;
+        single.Called += more => Dispatcher.BeginInvoke(() => { if (!SendArguments(island, more) && !more.Contains("--background")) OpenWindow(island); });
         engine.Start();
 
         bool autostart = engine.Settings.StartWithWindows;
         Os.Guard(() => Shell.Startup.SetAutostart(autostart));
         Os.Guard(Shell.Startup.EnsureSendTo);
+        Os.Guard(Shell.Startup.EnsureStartMenu);
         engine.SettingsChanged += () =>
         {
             if (engine.Settings.StartWithWindows == autostart) return;
@@ -86,13 +103,26 @@ public partial class App : Application
             Os.Guard(() => Shell.Startup.SetAutostart(autostart));
         };
 
-        SendArguments(window.Island, args);
-        if (engine.Phone.State == LinkState.Unpaired && !args.Contains("--background")) window.Island.SetOpen(true);
+        if (!SendArguments(island, args) && !args.Contains("--background")) OpenWindow(island);
     }
 
-    static IslandWindow Open(ITrey engine)
+    /// <summary>Opens the window, or brings the one there is to the front.</summary>
+    void OpenWindow(Island island, bool activate = true)
+    {
+        if (window is null)
+        {
+            window = new AppWindow(trey!, island) { ShowActivated = activate };
+            window.Closed += (_, _) => window = null;
+            window.Show();
+        }
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        if (activate) window.Activate();
+    }
+
+    IslandWindow Open(ITrey engine)
     {
         var window = new IslandWindow(engine);
+        window.Island.OpenAsked += () => OpenWindow(window.Island);
         window.Closed += (_, _) => Current.Shutdown();
         window.Show();
         return window;

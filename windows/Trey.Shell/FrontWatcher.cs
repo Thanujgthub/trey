@@ -23,6 +23,9 @@ public sealed partial class FrontWatcher : IDisposable
     private long _looked;
     private (int Left, int Right) _place = (0, int.MaxValue);
 
+    /// <summary>The app's own window, if it is open. It counts like any other; the bar, menus and dialogs do not.</summary>
+    public static nint AppWindow { get; set; }
+
     public Front Front { get; private set; }
     public event Action<Front>? Changed;
 
@@ -106,7 +109,7 @@ public sealed partial class FrontWatcher : IDisposable
         var screen = info.Monitor;
         if (frame.Top > info.Work.Top || frame.Bottom <= info.Work.Top || frame.Right <= place.Left || frame.Left >= place.Right) return Front.Normal;
         GetWindowThreadProcessId(window, out var pid);
-        if (pid == Environment.ProcessId || IsShell(window, pid)) return Front.Normal;
+        if (pid == Environment.ProcessId && window != AppWindow || IsShell(window, pid)) return Front.Normal;
 
         var covers = frame.Left <= screen.Left && frame.Top <= screen.Top && frame.Right >= screen.Right && frame.Bottom >= screen.Bottom;
         // with a hidden taskbar an ordinary maximized window covers the screen too; its title bar tells it apart

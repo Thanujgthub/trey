@@ -10,13 +10,13 @@ sealed class PhotoStrip : ScrollViewer
     // Six whole tiles and a piece of the seventh, so it shows that there is more.
     public const double Tile = 92;
     const double Gap = 8, Pitch = Tile + Gap, Pad = 18;
-    readonly Island bar;
+    readonly IShow bar;
     readonly Canvas canvas = new() { Height = Tile, HorizontalAlignment = HorizontalAlignment.Left };
     readonly Dictionary<string, PhotoTile> tiles = [];
     IReadOnlyList<Shot> shots = [];
     double scale;
 
-    public PhotoStrip(Island bar)
+    public PhotoStrip(IShow bar)
     {
         this.bar = bar;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
@@ -25,7 +25,7 @@ sealed class PhotoStrip : ScrollViewer
         // One stop for the Tab key, or it would go through the whole camera roll. The arrow keys go from photo to photo.
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Once);
         Content = canvas;
-        Ui.WheelSideways(this);
+        Ui.Wheel(this);
         ScrollChanged += (_, _) => Realise();
     }
 
@@ -57,7 +57,7 @@ sealed class PhotoStrip : ScrollViewer
             keep.Add(shot.Id);
             if (!tiles.TryGetValue(shot.Id, out var tile))
             {
-                tiles[shot.Id] = tile = new PhotoTile(bar, shot);
+                tiles[shot.Id] = tile = new PhotoTile(bar, shot, Tile, Ui.Scale);
                 canvas.Children.Add(tile);
             }
             Canvas.SetLeft(tile, Pad + i * Pitch);
@@ -74,27 +74,34 @@ sealed class PhotoStrip : ScrollViewer
 
 sealed class PhotoTile : Button
 {
-    const double LineWidth = PhotoStrip.Tile - 20;
-    readonly Island bar;
+    readonly IShow bar;
     readonly Shot shot;
     readonly Border line, shade;
     readonly TextBlock part = Ui.Text(Words.Part(0), 13, FontWeights.SemiBold);
-    readonly BitmapSource? picture;
+    readonly Border back = new() { CornerRadius = new CornerRadius(12) };
+    readonly double scale;
+    readonly bool exact;
+    BitmapSource? picture;
+    int made;
     readonly DispatcherTimer rest = new() { Interval = TimeSpan.FromMilliseconds(120) };
     bool dragged;
 
     /// <summary>The owner wants it now, it is not fetched ahead.</summary>
     public bool Asked { get; private set; }
 
-    public PhotoTile(Island bar, Shot shot)
+    public string Id => shot.Id;
+
+    /// <summary>Exact: the picture is made for the very pixels of the tile and copied, not resampled, in every frame.</summary>
+    public PhotoTile(IShow bar, Shot shot, double size, double scale, bool exact = false)
     {
         this.bar = bar;
         this.shot = shot;
-        Width = Height = PhotoStrip.Tile;
+        this.scale = scale;
+        this.exact = exact;
+        Width = Height = size;
         Style = Ui.Res<Style>("Bare");
-        picture = Ui.Picture(shot.Thumb, PhotoStrip.Tile * Ui.Scale);
+        Decode();
         var grid = new Grid();
-        var back = new Border { CornerRadius = new CornerRadius(12), Background = picture is null ? Ui.Brush("Fill1") : new ImageBrush(picture) { Stretch = Stretch.UniformToFill } };
         if (picture is null)
         {
             var kind = Ui.Icon(shot.IsVideo ? "Video" : "Image", 22);
@@ -144,6 +151,17 @@ sealed class PhotoTile : Button
         bar.Menu(this, menu);
     }
 
+    /// <summary>Makes the picture for the size the tile has now.</summary>
+    public void Decode()
+    {
+        int pixels = (int)Math.Round(Width * scale);
+        if (pixels == made) return;
+        made = pixels;
+        picture = Ui.Picture(shot.Thumb, pixels);
+        back.Background = picture is null ? Ui.Brush("Fill1") : new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+        if (exact) RenderOptions.SetBitmapScalingMode(back, BitmapScalingMode.NearestNeighbor);
+    }
+
     /// <summary>Null when it is here, else why not.</summary>
     async Task<string?> Fetch()
     {
@@ -154,7 +172,7 @@ sealed class PhotoTile : Button
             await bar.Trey.FetchAsync(shot, new Progress<double>(p =>
             {
                 part.Text = Words.Part(p);
-                line.Width = p < 1 && shade.Visibility != Visibility.Visible ? LineWidth * p : 0;
+                line.Width = p < 1 && shade.Visibility != Visibility.Visible ? (Width - 20) * p : 0;
             }));
             line.Width = 0;
             return null;
@@ -162,7 +180,7 @@ sealed class PhotoTile : Button
         catch (Exception e)
         {
             App.Log(e);
-            line.Width = LineWidth;
+            line.Width = Width - 20;
             line.Background = Ui.Brush("Fail");
             var why = Words.Why((e as IOException)?.Message, Direction.FromPhone);
             ToolTip = why;

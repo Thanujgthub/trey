@@ -96,6 +96,7 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 - Nothing to show: one line 17 semibold (Display), one line 13 ink2, sometimes one button, in the middle of the page.
 - Anything can be dropped anywhere on the window: the page goes under 80% black, in the middle a well 560 x 250, radius 28, `#1B1C1E`, with the drop panel's icon and words. Ctrl+V does what `Clipboard` does.
 - What the bar would say in its header, the window says in its status line. Escape leaves the settings.
+- Keyboard: Tab goes through the bar, then to the photos as one stop. Arrows, Page Up, Page Down, Home and End go from photo to photo, and the one that has the keyboard is never under the bar.
 - While the window is the one in front, it asks to compare the number, not the bar.
 - A maximized window or one at the top edge makes the bar tuck itself, like any other window.
 
