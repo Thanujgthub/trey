@@ -112,7 +112,12 @@ public partial class App : Application
         if (window is null)
         {
             window = new AppWindow(trey!, island) { ShowActivated = activate };
-            window.Closed += (_, _) => window = null;
+            window.Closed += (_, _) =>
+            {
+                window = null;
+                // The bar alone asks for so little memory that nothing would clear the window's photos out for hours.
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive));
+            };
             window.Show();
         }
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;

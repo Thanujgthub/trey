@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds both sides for daily use:
-#   Trey\App\Trey.exe   the laptop bar; a running one is closed first and started again
+#   Trey\App\Trey.exe   the laptop bar; a running one is closed first; then it starts and shows its window
 #   Trey\Trey.apk       the phone app, signed with Keys
 # Usage: bash /trey/Code/tools/build.sh [laptop|phone]
 set -eo pipefail
@@ -24,8 +24,8 @@ if [ "$only" != phone ]; then
     $running | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
     robocopy .scratch\publish Trey\App /MIR /XD data /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copy failed" }
-    # Not as a child of this shell: closing the program that runs this script would close Trey, too.
-    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "Trey\App\Trey.exe --background" } | Out-Null
+    # Through Explorer, not as a child of this shell: closing the program that runs this script would close Trey, too.
+    Start-Process explorer.exe Trey\App\Trey.exe
     exit 0'
   echo "Laptop: Trey\\App\\Trey.exe"
 fi
