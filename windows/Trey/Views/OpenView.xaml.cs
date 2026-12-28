@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using Trey.Shell;
 
 namespace Trey.Views;
 
@@ -23,7 +24,13 @@ public partial class OpenView : UserControl
         Ui.Name(Add, Words.Add, true);
         Ui.Name(Folder, Words.Folder, true);
         Ui.Name(Gear, Words.Settings, true);
-        Paste.Click += (_, _) => Os.Guard(() => bar.Send(Os.ReadClipboard(trey.TempFolder)));
+        Paste.Click += (_, _) =>
+        {
+            var what = Incoming.Nothing;
+            Os.Guard(() => what = Os.ReadClipboard(trey.TempFolder));
+            if (what.IsEmpty) bar.Say(Words.NothingToPaste, null, true);
+            else Os.Guard(() => bar.Send(what));
+        };
         Add.Click += (_, _) => AddFiles();
         Folder.Click += (_, _) => Os.Guard(() =>
         {
@@ -54,8 +61,8 @@ public partial class OpenView : UserControl
         Dot.Fill = on ? Ui.Brush("Live") : null;
         Dot.Stroke = on ? null : Ui.Brush("Ink3");
         PhoneName.Text = p.Name ?? "";
-        PhoneStatus.Text = Words.Header(p);
-        PhoneStatus.Foreground = Ui.Brush(p.Trouble is null ? "Ink2" : "Fail");
+        PhoneStatus.Text = bar.Note?.Line ?? Words.Header(p, trey.Settings.ShowShots);
+        PhoneStatus.Foreground = Ui.Brush((bar.Note?.Fail ?? p.Trouble is not null) ? "Fail" : "Ink2");
         Paste.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         ShowShots();
     }

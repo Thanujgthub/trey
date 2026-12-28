@@ -40,18 +40,18 @@ public static class DataReader
                 if (!file.Exists) { bytes = null; break; }
                 bytes += file.Length;
             }
-            return new(true, paths.Length, bytes, false);
+            return new(true, paths.Length, bytes, false, IsFolder: paths.All(Directory.Exists));
         }
         if (data.GetDataPresent(Descriptor))
         {
             // a link drag also offers a .url "file"; only the names tell it apart from a picture
             if (data.GetDataPresent(Url) && VirtualFiles.List(data) is { } list && VirtualFiles.IsOnlyLinks(list))
-                return new(true, 1, null, true);
+                return new(true, 1, null, true, IsLink: true);
             return new(true, 1, null, false);
         }
         if (ImageFormats.Any(f => data.GetDataPresent(f))) return new(true, 1, null, false);
-        if (data.GetDataPresent(Url) || data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text))
-            return new(true, 1, null, true);
+        if (data.GetDataPresent(Url)) return new(true, 1, null, true, IsLink: true);
+        if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text)) return new(true, 1, null, true);
         return default;
     }
 
@@ -87,7 +87,7 @@ public static class DataReader
                 text = data.GetData(DataFormats.UnicodeText) as string;
             if (string.IsNullOrEmpty(text) && data.GetDataPresent(DataFormats.Text))
                 text = data.GetData(DataFormats.Text) as string;
-            return string.IsNullOrEmpty(text) ? Incoming.Nothing : new([], text);
+            return string.IsNullOrEmpty(text) ? Incoming.Nothing : new([], text, IsPrivate(data));
         }
         catch (Exception) { return Incoming.Nothing; }
     }
@@ -109,6 +109,14 @@ public static class DataReader
         }
         return Incoming.Nothing;
     }
+
+    /// <summary>How password managers mark what must not be seen or kept.</summary>
+    internal const string Unwatched = "ExcludeClipboardContentFromMonitorProcessing", Ignore = "Clipboard Viewer Ignore",
+        History = "CanIncludeInClipboardHistory", Cloud = "CanUploadToCloudClipboard";
+
+    private static bool IsPrivate(IDataObject data) =>
+        data.GetDataPresent(Unwatched) || data.GetDataPresent(Ignore)
+        || new[] { History, Cloud }.Any(f => data.GetDataPresent(f) && Bytes(data, f) is { Length: >= 4 } b && BitConverter.ToInt32(b, 0) == 0);
 
     private static string[] DroppedPaths(IDataObject data) =>
         data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] all

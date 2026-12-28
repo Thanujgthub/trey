@@ -8,6 +8,7 @@ public partial class LiveView : UserControl
     IReadOnlyList<BarItem> set = [];
     BarItem? item;
     string? pictured;
+    (string, double) titled;
 
     internal LiveView(Island bar)
     {
@@ -19,7 +20,7 @@ public partial class LiveView : UserControl
         Ui.Name(ShowIt, Words.Show, true);
         OpenIt.Click += (_, _) => { if ((item?.Path ?? item?.Text) is string it) Os.Open(it); };
         ShowIt.Click += (_, _) => { if (item?.Path is string p) Os.ShowInFolder(p); };
-        Again.Click += (_, _) => { if (item is not null) bar.Trey.Retry(item.Id); };
+        Again.Click += (_, _) => { foreach (var i in set.Where(i => i.State == ItemState.Failed)) bar.Trey.Retry(i.Id); };
         Background = Brushes.Transparent;
         Ui.Draggable(this, () =>
         {
@@ -28,90 +29,80 @@ public partial class LiveView : UserControl
         });
     }
 
-    /// <summary>set is what is crossing or just crossed, newest first; clip is text that just landed on the clipboard.</summary>
-    internal void Show(IReadOnlyList<BarItem> things, string? clip)
+    /// <summary>things is what is crossing or just crossed, newest first. A note goes before it.</summary>
+    internal void Show(IReadOnlyList<BarItem> things, bool running, Note? note)
     {
-        double right = 0, sub = 0;
-        set = things;
+        set = note is null ? things : [];
         item = null;
-        Sub.Foreground = Ui.Brush("Ink2");
-        bool progress = false, actions = false, again = false, many = false;
-        string? name;
-        if (clip is not null)
+        bool actions = false, again = false, many = false, whole = true;
+        string name, sub = "", right = "";
+        if (note is not null)
         {
-            name = Words.CopiedFromPhone;
-            Sub.Text = clip.TrimStart().Split('\n')[0].TrimEnd();
-            sub = 1;
-            Icon("clip", "Clipboard");
+            (name, sub) = (note.Title, note.Sub ?? "");
+            Icon(note.Fail ? "TriangleAlert" : "Clipboard", note.Fail ? "Fail" : "Ink");
         }
         else
         {
-            var moving = set.Where(i => i.State == ItemState.Moving).ToList();
-            var failed = set.FirstOrDefault(i => i.State == ItemState.Failed);
-            item = moving.FirstOrDefault() ?? failed ?? set.FirstOrDefault(i => i.State == ItemState.Done) ?? set.FirstOrDefault();
-            if (item is null) return;
+            item = set.FirstOrDefault(i => i.State == ItemState.Moving) ?? set.FirstOrDefault(i => i.State == ItemState.Failed) ?? set[0];
             int total = Words.Total(set);
             many = total > 1;
-            name = Words.Title([item]);
-            if (moving.Count > 0)
+            whole = many || item.Kind is ItemKind.Text or ItemKind.Link;
+            // The first one stays the picture of its batch while the others follow.
+            var face = many ? set[^1] : item;
+            name = Words.Title(set);
+            if (running)
             {
                 // Those the phone has not told yet count as big as the others.
                 long done = set.Sum(i => i.State == ItemState.Done ? i.Size : i.Done), size = (long)(set.Sum(i => i.Size) * ((double)total / set.Count));
-                progress = true;
-                if (many)
-                {
-                    name = Words.Count(set.Count(i => i.State == ItemState.Done), total);
-                    Right.Text = Words.Moving(done, size, moving);
-                    right = 1;
-                }
-                else
-                {
-                    Right.Text = $"{Words.Percent(done, size)}%";
-                    right = 1;
-                }
-                Done.Width = (many ? 190 : 230) * Words.Percent(done, size) / 100.0;
-                Progress.Width = many ? 190 : 230;
-            }
-            else if (failed is not null)
-            {
-                Sub.Text = Words.Why(failed);
-                Sub.Foreground = Ui.Brush("Fail");
-                sub = 1;
-                again = true;
+                int percent = Words.Percent(done, size);
+                if (many) name = Words.Count(set.Count(i => i.State == ItemState.Done), total);
+                right = many ? Words.Moving(done, size, set) : $"{percent}%";
+                Progress.Width = many ? 170 : 230;
+                Done.Width = Progress.Width * percent / 100;
             }
             else
             {
-                if (many) name = Words.Title(set);
-                bool came = item.Direction == Direction.FromPhone;
-                Sub.Text = !came ? Words.OnYourPhone : item.Path is null ? Words.CopiedFromPhone : Words.Saved;
-                sub = 1;
-                actions = came && (item.Path is not null || item.Kind == ItemKind.Link);
+                sub = Words.Ended(set, bar.Trey.Phone.State);
+                again = item.State == ItemState.Failed && !set.Any(Words.Unfinished);
+                actions = item is { State: ItemState.Done, Direction: Direction.FromPhone } && (item.Path is not null || item.Kind == ItemKind.Link);
             }
-            var key = $"{item.Id} {item.State == ItemState.Failed} {item.Path} {item.Thumb?.Length}";
+            var key = $"{face.Id} {face.Path} {face.Thumb?.Length} {Ui.Scale}";
             if (key != pictured)
             {
                 pictured = key;
-                ItemChip.Picture(Well, item);
+                ItemChip.Picture(Well, face);
             }
         }
-        Title.Text = name;
-        Sub.Visibility = sub > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Right.Visibility = right > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Progress.Visibility = progress ? Visibility.Visible : Visibility.Collapsed;
-        Actions.Visibility = actions ? Visibility.Visible : Visibility.Collapsed;
-        ShowIt.Visibility = item?.Path is null ? Visibility.Collapsed : Visibility.Visible;
-        Again.Visibility = again ? Visibility.Visible : Visibility.Collapsed;
-        OpenIt.Visibility = many ? Visibility.Collapsed : Visibility.Visible;
-        Words1.Width = actions || again ? 185 : progress ? 230 : 265;
-        Ui.Name(this, $"{Title.Text} {(sub > 0 ? Sub.Text : Right.Text)}");
+        static Visibility If(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+        Sub.Text = sub;
+        Sub.Foreground = Ui.Brush(again || note?.Fail == true ? "Fail" : "Ink2");
+        Sub.Visibility = If(sub.Length > 0);
+        Right.Text = right;
+        Progress.Visibility = Right.Visibility = If(right.Length > 0);
+        Actions.Visibility = If(actions);
+        ShowIt.Visibility = If(item?.Path is not null);
+        Again.Visibility = If(again);
+        OpenIt.Visibility = If(!many);
+        Words1.Width = actions || again ? 185 : right.Length > 0 ? 230 : 265;
+        // A note without a second line stands in the middle.
+        Canvas.SetTop(Words1, sub.Length + right.Length > 0 ? 14 : 23);
+        if (titled != (name, Words1.Width))
+        {
+            titled = (name, Words1.Width);
+            Title.Text = whole ? name : Ui.Middle(name, Words1.Width);
+        }
+        Ui.Name(this, $"{name} {sub}{right}");
     }
 
-    void Icon(string key, string icon)
+    void Icon(string icon, string brush)
     {
-        if (pictured == key) return;
-        pictured = key;
+        if (pictured == icon) return;
+        pictured = icon;
+        Well.Tag = null;
         Well.Background = Ui.Brush("Fill1");
-        Well.Child = Ui.Icon(icon);
+        var drawn = Ui.Icon(icon);
+        drawn.Brush = Ui.Brush(brush);
+        Well.Child = drawn;
     }
 
     internal double Lift { set => Arrive.Y = value; }

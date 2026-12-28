@@ -56,7 +56,7 @@ object PhoneNow() => new { State = trey.Phone.State.ToString(), trey.Phone.Name,
 trey.PhoneChanged += () => Say("phone", PhoneNow());
 trey.ItemChanged += Item;
 trey.ItemRemoved += id => Say("removed", new { id });
-trey.ClipboardArrived += text => Say("clipboard", new { text });
+trey.ClipboardArrived += (text, secret) => Say("clipboard", new { text, secret });
 trey.ShotsChanged += () => Say("shots", new { count = trey.Shots.Count, newest = trey.Shots.Count > 0 ? trey.Shots[0].Name : null });
 trey.FoundChanged += () => Say("found", new { phones = trey.Found.Select(f => $"{f.Name} {f.Address}:{f.Port}") });
 trey.PairingChanged += () =>
@@ -101,6 +101,7 @@ while (await Console.In.ReadLineAsync() is { } line)
         case "send": trey.SendFiles(rest.Split('|', StringSplitOptions.TrimEntries)); break;
         case "text": trey.SendText(rest); break;
         case "copy": trey.MirrorClipboard(rest); break;
+        case "secret": trey.SendSecret(rest); break;
         case "shots": foreach (var s in trey.Shots) Say("shot", new { s.Id, s.Name, s.Mime, s.Size, taken = s.Taken, s.Width, s.Height, video = s.Length.TotalMilliseconds, thumb = s.Thumb.Length }); break;
         case "more": trey.LoadMoreShots(); break;
         case "fetch": _ = Get(rest, false); break;

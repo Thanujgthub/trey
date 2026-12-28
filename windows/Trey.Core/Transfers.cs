@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
@@ -36,12 +37,15 @@ internal sealed class Pace
 internal sealed class Transfers(TreyEngine engine)
 {
     const int MaxPipes = 4;
-    const long WorthSwitching = 16 << 20;
+    const int BlockedTries = 12; // about 25 s
+    const long Big = 16 << 20;
+    const long Spare = 100 << 20;
     readonly Lock _gate = new();
     readonly Dictionary<string, Job> _jobs = [];
     int _workers;
     Pipe? _spare;
     bool _warming;
+    Lane _best;
 
     public bool Busy { get { lock (_gate) return _jobs.Count > 0; } }
 
@@ -51,8 +55,9 @@ internal sealed class Transfers(TreyEngine engine)
     {
         lock (_gate)
         {
+            if (_workers >= MaxPipes) return;
             var wanted = engine.Link.Connected
-                ? engine.ShotRoll.WaitingFetches().Count(f => !_jobs.ContainsKey(f.Key)) + Items.Unfinished().Count(e => NeedsPipe(e) && !_jobs.ContainsKey(e.Item.Id))
+                ? engine.ShotRoll.WaitingFetches().Count(f => !_jobs.ContainsKey(f.Key)) + Items.Count(e => NeedsPipe(e) && !_jobs.ContainsKey(e.Item.Id), MaxPipes)
                 : 0;
             for (var n = Math.Min(wanted, MaxPipes - _workers); n > 0; n--)
             {
@@ -75,8 +80,9 @@ internal sealed class Transfers(TreyEngine engine)
         bool worse;
         lock (_gate)
         {
+            _best = lane;
             foreach (var job in _jobs.Values)
-                if (job.Pipe is { } pipe && Lanes.Rank(lane) < Lanes.Rank(pipe.Lane) && job.Remaining > WorthSwitching)
+                if (job.Pipe is { } pipe && Lanes.Rank(lane) < Lanes.Rank(pipe.Lane) && job.Remaining > Big)
                     pipe.Abort();
             worse = _spare is { } spare && Lanes.Rank(lane) < Lanes.Rank(spare.Lane);
         }
@@ -106,6 +112,7 @@ internal sealed class Transfers(TreyEngine engine)
         lock (_gate)
             if (kept = _spare is null && !pipe.Broken && engine.Link.Connected && !engine.Stopping.IsCancellationRequested) _spare = pipe;
         if (!kept) { await pipe.DisposeAsync(); return; }
+        pipe.Rest();
         engine.Run(async () =>
         {
             await Task.Delay(engine.Options.SpareTtl, engine.Stopping);
@@ -138,7 +145,10 @@ internal sealed class Transfers(TreyEngine engine)
     {
         DropSpare();
         lock (_gate)
+        {
+            _best = Lane.None;
             foreach (var job in _jobs.Values) job.Pipe?.Abort();
+        }
     }
 
     (Job Job, Fetch? Fetch, Entry? Entry)? Take()
@@ -149,10 +159,11 @@ internal sealed class Transfers(TreyEngine engine)
             {
                 foreach (var fetch in engine.ShotRoll.WaitingFetches())
                     if (!_jobs.ContainsKey(fetch.Key))
-                        return (_jobs[fetch.Key] = new Job(fetch.Key, fetch.Cancel.Token), fetch, null);
-                foreach (var entry in Items.Unfinished())
-                    if (NeedsPipe(entry) && !_jobs.ContainsKey(entry.Item.Id))
-                        return (_jobs[entry.Item.Id] = new Job(entry.Item.Id, engine.Stopping), null, entry);
+                        return (_jobs[fetch.Key] = new Job(fetch.Key, fetch.Cancel.Token) { Remaining = fetch.Size }, fetch, null);
+                // The last pipe is for small things: a photo does not wait behind four films.
+                var smallOnly = _jobs.Values.Count(j => j.Remaining > Big) >= MaxPipes - 1;
+                if (Items.Next(e => NeedsPipe(e) && !_jobs.ContainsKey(e.Item.Id) && !(smallOnly && e.Item.Size - e.Item.Done > Big)) is { } entry)
+                    return (_jobs[entry.Item.Id] = new Job(entry.Item.Id, engine.Stopping) { Remaining = entry.Item.Size - entry.Item.Done }, null, entry);
             }
             _workers--;
             return null;
@@ -189,7 +200,7 @@ internal sealed class Transfers(TreyEngine engine)
     async Task<Pipe?> RunAsync(Job job, Fetch? fetch, Entry? entry, Pipe? pipe)
     {
         var cancel = job.Cancel.Token;
-        var delay = 100;
+        var (delay, blocked) = (100, 0);
         while (!cancel.IsCancellationRequested && engine.Link.Connected)
         {
             try
@@ -201,19 +212,23 @@ internal sealed class Transfers(TreyEngine engine)
                 else if (entry!.Item.Direction == Direction.ToPhone) await PutAsync(job, entry, pipe);
                 else await GetAsync(job, entry, pipe);
                 job.Pipe = null;
-                if (!pipe.Broken) return pipe;
+                // The next thing takes the better way, if one appeared meanwhile.
+                if (!pipe.Broken && Lanes.Rank(pipe.Lane) <= Lanes.Rank(_best)) return pipe;
                 await pipe.DisposeAsync();
                 return null;
             }
-            catch (Final f)
+            catch (Exception e) when (e is Final || e is Blocked && ++blocked > BlockedTries)
             {
+                var why = (e as Final)?.Why ?? "unreadable";
                 await Drop();
                 if (cancel.IsCancellationRequested) break;
-                if (fetch is not null) fetch.Result.TrySetException(new IOException(f.Why));
+                if (fetch is not null) fetch.Result.TrySetException(new IOException(why));
                 else
                 {
-                    Items.Update(job.Id, i => i with { State = ItemState.Failed, Why = f.Why, BytesPerSecond = 0 });
-                    await engine.Link.SendAsync(new JsonObject { ["t"] = "failed", ["id"] = job.Id, ["why"] = f.Why });
+                    // Gives back the space it took.
+                    if (why == "full") entry!.DeletePartial(engine.Store);
+                    Items.Update(job.Id, i => i with { State = ItemState.Failed, Why = why, BytesPerSecond = 0 });
+                    await engine.Link.SendAsync(new JsonObject { ["t"] = "failed", ["id"] = job.Id, ["why"] = why });
                 }
                 return null;
             }
@@ -272,34 +287,30 @@ internal sealed class Transfers(TreyEngine engine)
         var path = entry.Item.Path!;
         FileStream file;
         long size, mtime;
+        DateTime written;
         try
         {
             file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.SequentialScan | FileOptions.Asynchronous);
             size = file.Length;
+            written = File.GetLastWriteTimeUtc(file.SafeFileHandle);
             mtime = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { throw new Final("gone"); }
+        catch (Exception e) when (Blocked.Is(e)) { throw new Blocked(e); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { throw new Final("unreadable"); }
 
         await using var _ = file;
         if (size != entry.Item.Size || mtime != entry.Mtime)
         {
-            // Changed since it was queued: a new thing under a new id, so no stale partial is continued.
-            var old = entry.Item.Id;
-            if (Items.Remove(old) is null) return;
-            await engine.SendCancelAsync(old);
-            Items.Add(new Entry
-            {
-                Item = entry.Item with { Id = TreyEngine.NewId("p"), Size = size, Done = 0, State = ItemState.Waiting, BytesPerSecond = 0 },
-                Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN,
-            });
+            await AgainAsync(entry, size, mtime);
             return;
         }
 
         var request = new JsonObject
         {
             ["t"] = "put", ["id"] = job.Id, ["name"] = entry.Item.Name, ["dir"] = entry.Dir,
-            ["mime"] = entry.Mime, ["size"] = size, ["mtime"] = mtime,
+            // Before 1970 is not a date the phone takes.
+            ["mime"] = entry.Mime, ["size"] = size, ["mtime"] = Math.Max(0, mtime),
         };
         if (entry.Item.Batch is { } batch) request["batch"] = new JsonObject { ["id"] = batch, ["n"] = entry.BatchN, ["of"] = entry.Item.BatchOf };
         var reply = await pipe.AskAsync(request);
@@ -309,7 +320,22 @@ internal sealed class Transfers(TreyEngine engine)
             if (offset < 0 || offset > size) throw new Final("bad");
             var moved = ItemMeter(job, entry, size, offset);
             file.Position = offset;
-            await pipe.SendAsync(file, size - offset, moved);
+            try
+            {
+                await pipe.SendAsync(file, size - offset, moved, () =>
+                {
+                    // A file that never rests, like a log, goes as it is after a few times.
+                    if (entry.Changes < 3 && (file.Length != size || File.GetLastWriteTimeUtc(file.SafeFileHandle) != written)) throw new Changed();
+                });
+            }
+            catch (Changed)
+            {
+                // Half old, half new: the phone never gets the end of it.
+                pipe.Abort();
+                entry.Changes++;
+                await AgainAsync(entry, file.Length, new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds());
+                return;
+            }
             reply = await pipe.ReadAsync();
         }
         switch (reply.Str("t"))
@@ -319,6 +345,25 @@ internal sealed class Transfers(TreyEngine engine)
             default: throw new IOException("unexpected reply");
         }
     }
+
+    sealed class Changed : Exception;
+
+    /// <summary>The source is not what was queued any more: a new thing under a new id, so no stale partial is continued.</summary>
+    async Task AgainAsync(Entry entry, long size, long mtime)
+    {
+        var old = entry.Item.Id;
+        if (Items.Remove(old) is null) return;
+        Items.Owe(old);
+        await engine.SendCancelAsync(old);
+        Items.Add(new Entry
+        {
+            Item = entry.Item with { Id = TreyEngine.NewId("p"), Size = size, Done = 0, State = ItemState.Waiting, BytesPerSecond = 0 },
+            Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN, Changes = entry.Changes,
+        });
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetDiskFreeSpaceExW(string folder, out long free, nint total, nint all);
 
     /// <summary>Continues the partial file from its length; starts over if the source is not what it was made from.</summary>
     static async Task DownloadAsync(Pipe pipe, string id, string partial, Func<(long Size, long Mtime)> expected,
@@ -333,6 +378,8 @@ internal sealed class Transfers(TreyEngine engine)
         }
         catch (IOException e) { throw Final.Writing(e); }
         if (offset > size) offset = 0;
+        // Before it fills the drive and everything else on it stops, too.
+        if (GetDiskFreeSpaceExW(Path.GetDirectoryName(partial)!, out var free, 0, 0) && free - Spare < size - offset) throw new Final("full");
 
         var reply = await pipe.AskAsync(new JsonObject { ["t"] = "get", ["id"] = id, ["offset"] = offset });
         if (reply.Str("t") == "no") throw new Final(reply.Str("why"));
@@ -340,10 +387,11 @@ internal sealed class Transfers(TreyEngine engine)
         var (newSize, newTime) = (reply.Num("size"), reply.Num("mtime"));
         if (newSize != size || (mtime != 0 && newTime != mtime))
         {
+            // Deleted first: if that fails, the next attempt still knows that it is another version.
+            if (offset > 0) File.Delete(partial);
             changed(newSize, newTime);
             if (offset > 0)
             {
-                File.Delete(partial);
                 // The phone is already sending from the old offset, so this pipe is no use any more.
                 pipe.Abort();
                 throw new IOException("source changed");

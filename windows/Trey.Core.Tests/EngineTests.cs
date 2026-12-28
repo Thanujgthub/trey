@@ -272,6 +272,15 @@ public class EngineTests(ITestOutputHelper output)
         await Task.Delay(100);
         var sent = Assert.Single(rig.Phone.Of("text"));
         Assert.Equal(("yes", "copy"), (sent.Str("text"), sent.Str("how")));
+
+        // Pasted on purpose, so also when mirroring is off.
+        engine.Update(engine.Settings with { MirrorClipboard = false });
+        Assert.True(engine.SendSecret("hunter2"));
+        await Until(() => rig.Phone.Of("text").Count() == 2);
+        var secret = rig.Phone.Of("text").Last();
+        Assert.Equal(("hunter2", "copy", true), (secret.Str("text"), secret.Str("how"), secret.Bool("secret")));
+        await rig.Phone.SendAsync(new JsonObject { ["t"] = "text", ["id"] = "x-1", ["text"] = "1234", ["how"] = "copy", ["secret"] = true });
+        await Until(() => { lock (rig.Clipboard) return rig.Clipboard.Contains("secret 1234"); });
         Assert.Empty(engine.Items);
     }
 
@@ -464,7 +473,8 @@ public class EngineTests(ITestOutputHelper output)
     [Fact]
     public async Task OnlyWholeThingsLeaveTheList()
     {
-        await using var rig = new Rig();
+        // No phone: it would be asked to take the waiting one, which has no file.
+        await using var rig = new Rig(paired: false);
         var list = rig.Start().ItemList;
         void Add(string name, int files, int waiting = 0)
         {

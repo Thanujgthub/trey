@@ -73,7 +73,7 @@ public partial class App : Application
         var engine = CreateEngine();
         trey = engine;
         var window = Open(engine);
-        single.Called += more => Dispatcher.BeginInvoke(() => SendArguments(window.Island, more));
+        single.Called += more => Dispatcher.BeginInvoke(() => { if (!SendArguments(window.Island, more) && !more.Contains("--background")) window.Island.Greet(); });
         engine.Start();
 
         bool autostart = engine.Settings.StartWithWindows;
@@ -98,10 +98,11 @@ public partial class App : Application
         return window;
     }
 
-    void SendArguments(Island island, string[] args)
+    static bool SendArguments(Island island, string[] args)
     {
         var files = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal) && (File.Exists(a) || Directory.Exists(a))).Select(Path.GetFullPath).ToList();
         if (files.Count > 0) island.Send(new Incoming(files, null));
+        return files.Count > 0;
     }
 
     static ITrey CreateEngine()

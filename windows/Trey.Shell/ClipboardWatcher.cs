@@ -12,11 +12,15 @@ public sealed partial class ClipboardWatcher : IDisposable
 {
     private const string Own = "Trey.OwnWrite";
     private const uint UnicodeText = 13, Bitmap = 2, Dib = 8, HDrop = 15;
+    // More text than the phone takes is not even read.
+    private const nuint Largest = 2_100_000;
+    // A 50-megapixel photo would take 200 MB as a picture. Whoever wants every pixel pastes the file that goes along.
+    private const int LongestSide = 4096;
 
     private readonly HwndSource _window;
     private readonly uint _own = Format(Own), _png = Format("PNG"), _virtual = Format("FileGroupDescriptorW"),
-        _exclude = Format("ExcludeClipboardContentFromMonitorProcessing"), _ignore = Format("Clipboard Viewer Ignore"),
-        _history = Format("CanIncludeInClipboardHistory"), _cloud = Format("CanUploadToCloudClipboard");
+        _exclude = Format(DataReader.Unwatched), _ignore = Format(DataReader.Ignore),
+        _history = Format(DataReader.History), _cloud = Format(DataReader.Cloud);
     private uint _ownSequence, _seen;
     private bool _disposed;
 
@@ -31,22 +35,40 @@ public sealed partial class ClipboardWatcher : IDisposable
         AddClipboardFormatListener(_window.Handle);
     }
 
-    public void SetText(string text)
+    /// <summary>False when another app would not let go of the clipboard. A secret stays out of Windows' clipboard history.</summary>
+    public bool SetText(string text, bool secret = false)
     {
-        var data = new DataObject();
-        data.SetData(DataFormats.UnicodeText, text);
-        Put(data);
+        if (!Put(Data(text, secret))) return false;
+        _ownSequence = GetClipboardSequenceNumber();
+        return true;
     }
 
-    public void SetFiles(IReadOnlyList<string> paths)
+    /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.</summary>
+    public static void SetFiles(IReadOnlyList<string> paths)
     {
         var existing = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(Path.GetFullPath).ToArray();
         if (existing.Length == 0) return;
+        var thread = new Thread(() => Put(Data(existing)));
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    internal static DataObject Data(string text, bool secret)
+    {
         var data = new DataObject();
-        data.SetData(DataFormats.FileDrop, existing);
+        data.SetData(DataFormats.UnicodeText, text);
+        if (secret)
+            foreach (var format in new[] { DataReader.Unwatched, DataReader.History, DataReader.Cloud }) data.SetData(format, new MemoryStream(new byte[4]));
+        return data;
+    }
+
+    internal static DataObject Data(string[] files)
+    {
+        var data = new DataObject();
+        data.SetData(DataFormats.FileDrop, files);
         data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(1 /* copy */)));
-        if (existing.Length == 1) AddPicture(data, existing[0]);
-        Put(data);
+        if (files.Length == 1) AddPicture(data, files[0]);
+        return data;
     }
 
     private static void AddPicture(DataObject data, string path)
@@ -56,8 +78,15 @@ public sealed partial class ClipboardWatcher : IDisposable
         try
         {
             var bytes = File.ReadAllBytes(path);
-            var frame = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            data.SetImage(Upright(frame));
+            var frame = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.StreamSource = new MemoryStream(bytes);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            if (frame.PixelWidth >= frame.PixelHeight) image.DecodePixelWidth = Math.Min(frame.PixelWidth, LongestSide);
+            else image.DecodePixelHeight = Math.Min(frame.PixelHeight, LongestSide);
+            image.EndInit();
+            data.SetImage(Upright(frame, image));
             if (ext == ".png") data.SetData("PNG", new MemoryStream(bytes));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException or ExternalException or OverflowException or ArgumentException)
@@ -67,24 +96,24 @@ public sealed partial class ClipboardWatcher : IDisposable
     }
 
     // phone photos are often stored sideways with an EXIF orientation
-    private static BitmapSource Upright(BitmapFrame frame)
+    private static BitmapSource Upright(BitmapFrame frame, BitmapSource image)
     {
         object? orientation = null;
         try { orientation = (frame.Metadata as BitmapMetadata)?.GetQuery("/app1/ifd/{ushort=274}"); }
         catch (NotSupportedException) { }
         var angle = orientation is ushort o ? o switch { 3 => 180, 6 => 90, 8 => 270, _ => 0 } : 0;
-        return angle == 0 ? frame : new TransformedBitmap(frame, new RotateTransform(angle));
+        return angle == 0 ? image : new TransformedBitmap(image, new RotateTransform(angle));
     }
 
-    private void Put(DataObject data)
+    private static bool Put(DataObject data)
     {
         data.SetData(Own, new MemoryStream([1]));
         try
         {
             Clipboard.SetDataObject(data, true);
-            _ownSequence = GetClipboardSequenceNumber();
+            return true;
         }
-        catch (ExternalException) { /* another app held the clipboard through all of WPF's retries */ }
+        catch (ExternalException) { return false; /* another app held the clipboard through all of WPF's retries */ }
     }
 
     private nint Hook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -120,7 +149,7 @@ public sealed partial class ClipboardWatcher : IDisposable
         if (Has(_own) || Has(_exclude) || Has(_ignore) || IsZero(_history) || IsZero(_cloud)) return null;
         if (Has(HDrop) || Has(_virtual) || !Has(UnicodeText)) return null;
         var handle = GetClipboardData(UnicodeText);
-        if (handle == 0) return null;
+        if (handle == 0 || Native.GlobalSize(handle) > Largest) return null;
         var chars = System.Text.Encoding.Unicode.GetString(Native.FromGlobal(handle));
         var end = chars.IndexOf('\0');
         var text = end < 0 ? chars : chars[..end];

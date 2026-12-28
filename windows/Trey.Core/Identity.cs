@@ -24,17 +24,22 @@ internal sealed class Identity : IDisposable
     {
         var name = KeyName(dataFolder);
         var file = Path.Combine(dataFolder, "identity.cer");
-        try
+        for (var tries = 0; tries < Store.ReadTries; tries++)
         {
-            if (File.Exists(file) && CngKey.Exists(name))
+            try
             {
-                using var bare = X509CertificateLoader.LoadCertificateFromFile(file);
-                using var ecdsa = new ECDsaCng(CngKey.Open(name));
-                if (bare.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(ecdsa.ExportSubjectPublicKeyInfo()))
-                    return From(bare.CopyWithPrivateKey(ecdsa));
+                if (File.Exists(file) && CngKey.Exists(name))
+                {
+                    using var bare = X509CertificateLoader.LoadCertificateFromFile(file);
+                    using var ecdsa = new ECDsaCng(CngKey.Open(name));
+                    if (bare.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(ecdsa.ExportSubjectPublicKeyInfo()))
+                        return From(bare.CopyWithPrivateKey(ecdsa));
+                }
+                break;
             }
+            // Locked for a moment is not lost: a new key would end the pairing.
+            catch (CryptographicException) { Thread.Sleep(100); }
         }
-        catch (CryptographicException) { }
 
         using var key = CngKey.Create(CngAlgorithm.ECDsaP256, name, new CngKeyCreationParameters
         {

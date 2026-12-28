@@ -19,6 +19,7 @@ internal sealed class Link(TreyEngine engine)
     {
         public readonly Conn Conn = conn;
         public readonly CancellationTokenSource Dead = new();
+        public readonly long Born = Environment.TickCount64;
         public long LastSent = Environment.TickCount64, LastReceived = Environment.TickCount64;
     }
 
@@ -35,7 +36,8 @@ internal sealed class Link(TreyEngine engine)
     {
         _sweptAt = long.MinValue;
         _searchingSince = Environment.TickCount64;
-        Poke();
+        // Whatever came a moment ago came over the old network.
+        if (_session is { } s) engine.Run(() => PingAsync(s, Options.PokeWait));
         Wake();
     }
 
@@ -61,12 +63,17 @@ internal sealed class Link(TreyEngine engine)
 
     async Task<bool> WriteAsync(Session s, JsonObject message)
     {
+        var frame = Wire.Encode(message);
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(s.Dead.Token);
-            limit.CancelAfter(TimeSpan.FromSeconds(10));
             await _write.WaitAsync(limit.Token);
-            try { await Wire.WriteAsync(s.Conn.Stream, message, limit.Token); }
+            try
+            {
+                // Enough for 20 KB/s.
+                limit.CancelAfter(TimeSpan.FromSeconds(10 + frame.Length / 20_000));
+                await Wire.WriteAsync(s.Conn.Stream, frame, limit.Token);
+            }
             finally { _write.Release(); }
             s.LastSent = Environment.TickCount64;
             return true;
@@ -89,7 +96,7 @@ internal sealed class Link(TreyEngine engine)
             {
                 var conn = await RoundAsync(peer, stop);
                 if (conn is null)
-                    gap = Environment.TickCount64 - _searchingSince > Options.SlowAfter.TotalMilliseconds || Locked() ? Options.SlowGap : Options.RoundGap;
+                    gap = Environment.TickCount64 - _searchingSince > Options.SlowAfter.TotalMilliseconds ? Options.SlowGap : Options.RoundGap;
                 else
                     gap = await SessionAsync(conn, stop);
             }
@@ -123,6 +130,8 @@ internal sealed class Link(TreyEngine engine)
             if (first.Str("t") != "welcome") return Options.RoundGap;
 
             _session = s;
+            // Forgotten while the phone was answering.
+            if (engine.Peer?.Pin != conn.Pin) return TimeSpan.Zero;
             welcomed = true;
             engine.OnWelcome(first, conn.Target);
             var keepAlive = KeepAliveAsync(s, cancel.Token);
@@ -130,7 +139,7 @@ internal sealed class Link(TreyEngine engine)
             {
                 while (true)
                 {
-                    var message = await Wire.ReadAsync(conn.Stream, cancel.Token);
+                    var message = await Wire.ReadAsync(conn.Stream, cancel.Token, () => s.LastReceived = Environment.TickCount64);
                     s.LastReceived = Environment.TickCount64;
                     try { engine.OnMessage(message); }
                     catch (Exception e) { engine.Store.Log("message", e); }
@@ -144,7 +153,7 @@ internal sealed class Link(TreyEngine engine)
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or InvalidDataException or ObjectDisposedException && !stop.IsCancellationRequested)
         {
-            return welcomed ? TimeSpan.Zero : Options.RoundGap;
+            return welcomed && Environment.TickCount64 - s.Born > Options.RoundGap.TotalMilliseconds ? TimeSpan.Zero : Options.RoundGap;
         }
         finally
         {
@@ -211,7 +220,8 @@ internal sealed class Link(TreyEngine engine)
             // Everything else gets a second to find the phone before the whole network is asked.
             await Task.Delay(1000, round.Token);
             _sweptAt = Environment.TickCount64;
-            using var slots = new SemaphoreSlim(32);
+            // Not disposed: when the round is over, probes still running give their slot back.
+            var slots = new SemaphoreSlim(32);
             var all = new List<Task>();
             foreach (var nic in nics.Where(n => n.Gateways.Count > 0))
             {
@@ -269,21 +279,11 @@ internal sealed class Link(TreyEngine engine)
 
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Tick; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
-    [DllImport("user32.dll")] static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
-    [DllImport("user32.dll")] static extern bool CloseDesktop(nint desktop);
 
     /// <summary>Nobody touched this laptop for two minutes.</summary>
     static bool Away()
     {
         var last = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
         return GetLastInputInfo(ref last) && (uint)Environment.TickCount - last.Tick > 120_000;
-    }
-
-    static bool Locked()
-    {
-        var desktop = OpenInputDesktop(0, false, 1);
-        if (desktop == 0) return true;
-        CloseDesktop(desktop);
-        return false;
     }
 }

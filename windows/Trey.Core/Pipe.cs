@@ -12,6 +12,12 @@ internal sealed class Final(string why) : Exception(why)
     public static Final Writing(Exception e) => new((uint)e.HResult is 0x80070070 or 0x80070027 ? "full" : "unwritable");
 }
 
+/// <summary>A file of this laptop that cannot be read just now: locked, or its drive is not back yet.</summary>
+internal sealed class Blocked(Exception e) : IOException(e.Message, e)
+{
+    public static bool Is(Exception e) => e is IOException && (e.HResult & 0xFFFF) is 21 or 32 or 33 or 53 or 54 or 55 or 59 or 64 or 121 or 362 or 1231 or 1232 or 1236;
+}
+
 /// <summary>One connection that carries file bytes, one request at a time (section 7).</summary>
 internal sealed class Pipe : IAsyncDisposable
 {
@@ -35,6 +41,12 @@ internal sealed class Pipe : IAsyncDisposable
         Broken = true;
         try { _cancel.Cancel(); }
         catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>Idle on purpose: nothing has to come.</summary>
+    public void Rest()
+    {
+        if (!_cancel.IsCancellationRequested) _cancel.CancelAfter(Timeout.Infinite);
     }
 
     CancellationToken Alive()
@@ -68,7 +80,8 @@ internal sealed class Pipe : IAsyncDisposable
 
     public Task<JsonObject> ReadAsync() => Wire.ReadAsync(_stream, Alive());
 
-    public async Task SendAsync(FileStream file, long count, Action<long> moved)
+    /// <param name="last">Called before the last part goes out: the phone takes the file as complete after it.</param>
+    public async Task SendAsync(FileStream file, long count, Action<long> moved, Action last)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(Buffer);
         try
@@ -77,9 +90,11 @@ internal sealed class Pipe : IAsyncDisposable
             {
                 int read;
                 try { read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(count, Buffer)), Alive()); }
+                catch (Exception e) when (Blocked.Is(e)) { throw new Blocked(e); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new Final("unreadable"); }
                 // Shorter than promised: the next attempt sees the new size and starts over.
                 if (read == 0) throw new IOException("source changed");
+                if (read == count) last();
                 _cork.Cork();
                 await _stream.WriteAsync(buffer.AsMemory(0, read), Alive());
                 await _cork.UncorkAsync(Alive());

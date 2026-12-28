@@ -1,17 +1,17 @@
 using System.Windows.Input;
-using System.Windows.Interop;
 
 namespace Trey.Views;
 
 public partial class PairView : UserControl
 {
     readonly Island bar;
+    PairingState? old;
+    IReadOnlyList<FoundPhone> listed = [];
 
     internal PairView(Island bar)
     {
         InitializeComponent();
         this.bar = bar;
-        FindTitle.Text = Words.FindTitle;
         Type.Content = Words.TypeAddress;
         Hint.Text = Words.AddressHint;
         CompareTitle.Text = Words.CompareTitle;
@@ -28,7 +28,10 @@ public partial class PairView : UserControl
         Address.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) Dial();
-            else if (e.Key == Key.Escape) Typing(false);
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            Typing(false);
+            Type.Focus();
         };
         Go.Click += (_, _) => Dial();
         // Answers is centred by hand: a horizontal StackPanel does not centre its child.
@@ -45,10 +48,12 @@ public partial class PairView : UserControl
         Entry.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         Type.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         if (!on) return;
-        // The one time the bar takes the keyboard.
-        if (Window.GetWindow(this) is { } w && PresentationSource.FromVisual(w) is HwndSource) w.Activate();
+        bar.TakeKeys();
         Address.Focus();
     }
+
+    /// <summary>What failed before the bar was opened is over.</summary>
+    internal void Opened() => old = bar.Trey.Pairing;
 
     internal void Show(bool compare)
     {
@@ -64,24 +69,33 @@ public partial class PairView : UserControl
             Ui.Name(Yes, (string)Yes.Content);
             return;
         }
-        var found = bar.Trey.Found.Take(4).ToList();
-        bool busy = pairing.Step == PairStep.Connecting;
-        Go.IsEnabled = !busy;
-        FindSub.Text = pairing.Step == PairStep.Failed ? Words.PairFailed(pairing.Why) : Words.FindSub;
-        FindSub.Foreground = Ui.Brush(pairing.Step == PairStep.Failed ? "Fail" : "Ink2");
-        Phones.Children.Clear();
-        foreach (var phone in found) Phones.Children.Add(Row(phone, busy));
+        var (title, sub) = Words.Find(bar.Trey.Phone);
+        bool busy = pairing.Step == PairStep.Connecting, failed = pairing.Step == PairStep.Failed && !ReferenceEquals(pairing, old);
+        FindTitle.Text = title;
+        FindSub.Text = bar.Note?.Line ?? (failed ? Words.PairFailed(pairing.Why) : busy ? Words.Connecting : sub);
+        FindSub.Foreground = Ui.Brush((bar.Note?.Fail ?? failed) ? "Fail" : "Ink2");
+        Go.IsEnabled = Phones.IsEnabled = !busy;
+        IReadOnlyList<FoundPhone> found = [.. bar.Trey.Found.Take(4)];
+        // The phone the panel asks about stays in it, also while it is not heard for a moment.
+        if (found.Count == 0 && title == Words.AgainTitle) found = listed;
+        // Only when it changed: the keyboard may be on one of the buttons.
+        if (!found.SequenceEqual(listed))
+        {
+            listed = found;
+            Phones.Children.Clear();
+            foreach (var phone in found) Phones.Children.Add(Row(phone));
+        }
         Height = found.Count == 0 ? 138 : 126 + 56 * found.Count;
         Canvas.SetTop(Manual, found.Count == 0 ? 89 : 77 + 56 * found.Count);
     }
 
-    Border Row(FoundPhone phone, bool busy)
+    Border Row(FoundPhone phone)
     {
         var icon = Ui.Icon("Smartphone", 18);
         var name = Ui.Text(phone.Name, 12.5, FontWeights.Medium);
         name.Margin = new Thickness(12, 0, 12, 1);
         name.VerticalAlignment = VerticalAlignment.Center;
-        var connect = new Button { Style = Ui.Res<Style>("Primary"), Content = Words.Connect, IsEnabled = !busy };
+        var connect = new Button { Style = Ui.Res<Style>("Primary"), Content = Words.Connect };
         Ui.Name(connect, $"{Words.Connect} {phone.Name}");
         connect.Click += (_, _) => bar.Trey.Pair(phone);
         var row = new DockPanel { Margin = new Thickness(16, 0, 10, 0) };

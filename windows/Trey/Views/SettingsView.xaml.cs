@@ -7,10 +7,11 @@ public partial class SettingsView : UserControl
 {
     readonly Island bar;
     readonly CheckBox mirror = new(), shots = new(), autostart = new();
-    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub();
+    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), shotsSub;
     readonly Button forget;
     readonly FrameworkElement phoneRow;
     readonly DispatcherTimer unsure = new() { Interval = TimeSpan.FromSeconds(3) };
+    long asked;
 
     internal SettingsView(Island bar)
     {
@@ -22,7 +23,7 @@ public partial class SettingsView : UserControl
         var trey = bar.Trey;
 
         Switch(mirror, Words.Mirror, Words.MirrorSub, on => trey.Update(trey.Settings with { MirrorClipboard = on }));
-        Switch(shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
+        shotsSub = Switch(shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
         Switch(autostart, Words.Autostart, Words.AutostartSub, on => trey.Update(trey.Settings with { StartWithWindows = on }));
 
         var change = Pill(Words.Change);
@@ -38,6 +39,8 @@ public partial class SettingsView : UserControl
         {
             if (unsure.IsEnabled)
             {
+                // The second half of a double click is no answer.
+                if (Environment.TickCount64 - asked < 600) return;
                 Calm();
                 bar.ShowSettings(false);
                 trey.Forget();
@@ -45,6 +48,7 @@ public partial class SettingsView : UserControl
             }
             forget.Content = Words.Sure;
             Ui.Name(forget, Words.Sure);
+            asked = Environment.TickCount64;
             unsure.Start();
         };
         unsure.Tick += (_, _) => Calm();
@@ -74,7 +78,7 @@ public partial class SettingsView : UserControl
         Ui.Name(forget, Words.Forget);
     }
 
-    void Switch(CheckBox box, string title, string sub, Action<bool> set)
+    TextBlock Switch(CheckBox box, string title, string sub, Action<bool> set)
     {
         box.Style = Ui.Res<Style>("Toggle");
         Ui.Name(box, title);
@@ -82,6 +86,7 @@ public partial class SettingsView : UserControl
         var text = Sub();
         text.Text = sub;
         Row(Label(title), text, box);
+        return text;
     }
 
     FrameworkElement Row(TextBlock title, TextBlock? sub, FrameworkElement control, double height = 46)
@@ -104,6 +109,7 @@ public partial class SettingsView : UserControl
         var p = bar.Trey.Phone;
         mirror.IsChecked = s.MirrorClipboard;
         shots.IsChecked = s.ShowShots;
+        shotsSub.Text = p.State == LinkState.Connected && s.ShowShots && !p.HasShots ? Words.ShotsOff : Words.ShotsSub;
         autostart.IsChecked = s.StartWithWindows;
         folder.Text = s.ReceivedFolder;
         folder.ToolTip = s.ReceivedFolder;

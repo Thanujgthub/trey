@@ -1,4 +1,5 @@
 using System.Globalization;
+using Trey.Shell;
 
 namespace Trey;
 
@@ -8,17 +9,21 @@ static class Words
     public const string Looking = "Looking for it", ForgotYou = "The phone forgot this laptop", UpdateBoth = "Update Trey on both";
     public const string Paste = "Paste to phone", Add = "Add files", Folder = "Received folder", Settings = "Settings", Back = "Back";
     public const string EmptyRow = "Drop anything here. It lands on your phone.";
-    public const string Waiting = "Goes when the phone is back", Next = "Up next";
+    public const string Waiting = "Goes when the phone is back", WaitingFirst = "Goes once a phone is connected", WaitingFrom = "Comes when the phone is back", Next = "Up next";
     public const string Drop = "Drop to send", Text = "Text", Link = "Link";
     public const string Saved = "Saved. Drag it anywhere.", OnYourPhone = "On your phone", CopiedFromPhone = "Copied from phone", Copied = "Copied";
     public const string Open = "Open", Copy = "Copy", Show = "Show in folder", TryAgain = "Try again", Remove = "Remove", Cancel = "Cancel";
     public const string FindTitle = "Open Trey on your phone", FindSub = "It shows up here by itself when both are on the same Wi-Fi.";
-    public const string Connect = "Connect", TypeAddress = "Type its address instead", AddressHint = "192.168.1.23", Address = "Phone address";
+    public const string ForgotSub = "Open Trey there to connect again", AgainTitle = "Connect this phone?", AgainSub = "It does not know this laptop yet";
+    public const string Connect = "Connect", Connecting = "Connecting", TypeAddress = "Type its address instead", AddressHint = "192.168.1.23", Address = "Phone address";
     public const string CompareTitle = "Same number on your phone?", Yes = "Yes, connect", No = "No", WaitingPhone = "Waiting for your phone";
     public const string Mirror = "Copy here, paste on phone", MirrorSub = "Text you copy on this laptop";
-    public const string Shots = "Phone photos on the bar", ShotsSub = "Newest first, nothing is saved until you use it";
-    public const string Autostart = "Start with Windows", AutostartSub = "Keeps the two connected";
+    public const string Shots = "Phone photos on the bar", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
+    public const string Autostart = "Start with Windows", AutostartSub = "Connects by itself after a restart";
     public const string Received = "Received files", Change = "Change", Forget = "Forget", Sure = "Sure?", Quit = "Quit";
+    public const string NothingToPaste = "Nothing to paste", CouldNotRead = "Could not read this", SaveFirst = "Save it as a file first", Gone = "Moved or deleted";
+    public const string CouldNotCopy = "Could not copy", ClipboardBusy = "Another app is using the clipboard";
+    public const string OnClipboard = "On the phone's clipboard", CouldNotSend = "Could not send this", Private = "••••••••";
 
     public static string App(string version) => "Trey " + version;
 
@@ -30,11 +35,15 @@ static class Words
         _ => "Wi-Fi",
     };
 
-    public static string Header(PhoneInfo p) =>
+    public static string Header(PhoneInfo p, bool shots = false) =>
         p.Trouble == "unpaired" ? ForgotYou :
         p.Trouble == "version" ? UpdateBoth :
         p.State != LinkState.Connected ? Looking :
-        p.Battery is int b ? $"{b}%, {Via(p.Lane)}" : Via(p.Lane);
+        (p.Battery is int b ? $"{b}%, {Via(p.Lane)}" : Via(p.Lane)) + (shots && !p.HasShots ? ", photos off on the phone" : "");
+
+    /// <summary>Title and second line of the pairing panel: no phone yet, one that forgot this laptop, or one that never knew it.</summary>
+    public static (string Title, string Sub) Find(PhoneInfo p) =>
+        p.State == LinkState.Unpaired ? (FindTitle, FindSub) : p.Trouble == "unpaired" ? (ForgotYou, ForgotSub) : (AgainTitle, AgainSub);
 
     public static string ConnectedOver(PhoneInfo p) => p.State != LinkState.Connected ? Looking : "Connected over " + Via(p.Lane);
 
@@ -59,17 +68,36 @@ static class Words
     }
 
     public static int Percent(long done, long size) => size <= 0 ? 0 : (int)Math.Clamp(done * 100 / size, 0, 100);
-    // Slower than that it is a heap of tiny files: their count says more.
-    static string Rate(IEnumerable<BarItem> set) => set.Max(i => i.BytesPerSecond) is >= 100_000 and var speed ? $", {Size(speed)}/s" : "";
-    public static string Moving(long done, long size, IEnumerable<BarItem> set) => $"{Percent(done, size)}%{Rate(set)}";
+    static (string? Thing, long Speed) pace;
+
+    static string Rate(IReadOnlyList<BarItem> set)
+    {
+        var thing = set.FirstOrDefault()?.Thing;
+        var speed = set.Select(i => i.BytesPerSecond).DefaultIfEmpty().Max();
+        // Every file starts without a pace: until it has one, that of the file before it stays.
+        if (speed > 0) pace = (thing, speed);
+        else if (pace.Thing == thing) speed = pace.Speed;
+        // Slower than that it is a heap of tiny files: their count says more.
+        return speed >= 100_000 ? $", {Size(speed)}/s" : "";
+    }
+
+    public static string Moving(long done, long size, IReadOnlyList<BarItem> set) => $"{Percent(done, size)}%{Rate(set)}";
     public static string Count(int done, int total) => $"{done} of {total}";
     public static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
 
     public static bool Unfinished(BarItem i) => i.State is ItemState.Moving or ItemState.Waiting;
 
+    /// <summary>Under way, also between two files of a batch.</summary>
+    public static bool Runs(IEnumerable<BarItem> set, LinkState link) =>
+        set.Any(i => i.State == ItemState.Moving || i.State == ItemState.Waiting && link == LinkState.Connected) || set.GroupBy(i => i.Thing).Any(Growing);
+
+    // A batch comes on the list file by file, and a small one can be done before the next is there.
+    static bool Growing(IGrouping<string, BarItem> thing) =>
+        thing.First() is { BatchOf: > 3 } newest && (DateTimeOffset.Now - newest.At).TotalSeconds is >= 0 and < 1 && thing.Count() < newest.BatchOf;
+
     /// <summary>How many it will be: the phone tells its files one by one, but says at once how many are coming.</summary>
     public static int Total(IReadOnlyList<BarItem> set) =>
-        set.GroupBy(i => i.Batch ?? i.Id).Sum(g => g.Any(Unfinished) ? Math.Max(g.Count(), g.Max(i => i.BatchOf)) : g.Count());
+        set.GroupBy(i => i.Batch ?? i.Id).Sum(g => g.Any(Unfinished) || Growing(g) ? Math.Max(g.Count(), g.Max(i => i.BatchOf)) : g.Count());
 
     static int Shown(IReadOnlyList<BarItem> set) => set.Count > 1 || set[0].BatchOf > 3 ? Total(set) : 1;
 
@@ -86,32 +114,59 @@ static class Words
             if (link.StartsWith(start, StringComparison.OrdinalIgnoreCase)) link = link[start.Length..];
         return link.TrimEnd('/');
     }
-    public static string DropInfo(int count, long? bytes) => bytes is long b ? $"{Files(count)}, {Size(b)}" : Files(count);
+
+    public static string DropInfo(DropPeek p, LinkState link)
+    {
+        var what = p.IsLink ? Link : p.IsText ? Text
+            : p.IsFolder ? p.Count == 1 ? "1 folder" : $"{p.Count} folders"
+            : p.Bytes is long b ? $"{Files(p.Count)}, {Size(b)}"
+            : p.Count == 1 ? Files(1) : $"{p.Count} things";
+        return link == LinkState.Connected ? what : $"{what}. {Waits(Direction.ToPhone, link)}";
+    }
+
+    static string Waits(Direction direction, LinkState link) =>
+        link == LinkState.Connected ? Next : direction == Direction.FromPhone ? WaitingFrom : link == LinkState.Unpaired ? WaitingFirst : Waiting;
+
+    /// <summary>What there is to see of a longer text.</summary>
+    public static string Line(string text)
+    {
+        var line = text.TrimStart().Split('\n', 2)[0].TrimEnd();
+        return line.Length > 100 ? line[..100] : line;
+    }
+
+    public static string Part(double part) => part.ToString("0%", CultureInfo.InvariantCulture);
     public static string Video(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     public static string Code(string code) => code.Length == 6 ? code[..3] + " " + code[3..] : code;
 
-    public static string Why(BarItem i) => i.Why switch
+    public static string Why(string? why, Direction direction) => why switch
     {
-        "gone" => i.Direction == Direction.FromPhone ? "No longer on the phone" : "Could not read this file",
-        "full" => i.Direction == Direction.FromPhone ? "This disk is full" : "The phone is full",
-        "denied" => "Trey needs photo access on the phone",
+        "gone" => direction == Direction.FromPhone ? "No longer on the phone" : "Could not read this file",
+        "full" => direction == Direction.FromPhone ? "This disk is full" : "The phone is full",
+        "denied" => "No photo access on the phone",
         "unwritable" => "Could not save this file",
         _ => "Could not read this file",
     };
 
-    public static string Status(IReadOnlyList<BarItem> set, bool connected)
+    public static string Status(IReadOnlyList<BarItem> set, LinkState link)
     {
         var first = set[0];
         int total = Shown(set);
         int Are(ItemState state) => set.Count(i => i.State == state);
-        if (Are(ItemState.Moving) > 0)
+        if (Are(ItemState.Moving) > 0 || Are(ItemState.Done) > 0 && Runs(set, link))
         {
             return total == 1 ? Moving(first.Done, first.Size, set) : Count(Are(ItemState.Done), total) + Rate(set);
         }
-        if (Are(ItemState.Waiting) > 0) return connected ? Next : Waiting;
-        if (Are(ItemState.Failed) is > 0 and var failed) return set.Count == 1 ? Why(first) : $"{failed} of {set.Count} failed";
+        if (set.FirstOrDefault(i => i.State == ItemState.Waiting) is { } waiting) return Waits(waiting.Direction, link);
+        if (Are(ItemState.Failed) is > 0 and var failed)
+            return set.Select(i => i.State == ItemState.Failed ? Why(i.Why, i.Direction) : null).Distinct().ToList() is [{ } same] ? same : $"{failed} of {set.Count} failed";
         return (first.Direction == Direction.FromPhone ? "From phone, " : "On phone, ") + Ago(first.At);
     }
+
+    /// <summary>Second line in Live once nothing of it moves any more.</summary>
+    public static string Ended(IReadOnlyList<BarItem> set, LinkState link) =>
+        set.Any(i => i.State != ItemState.Done) ? Status(set, link)
+        : set[0].Direction == Direction.ToPhone ? OnYourPhone
+        : set[0].Path is not null ? Saved : Status(set, link);
 
     public static string PairFailed(string? why) => why switch
     {
@@ -122,12 +177,12 @@ static class Words
         _ => "Not connected. Try again.",
     };
 
-    public static string BarName(BarState state, PhoneInfo p) => "Trey, " + state switch
+    public static string BarName(BarState state, PhoneInfo p, bool missed) => "Trey, " + state switch
     {
         BarState.Drop => Drop,
-        BarState.Find => FindTitle,
+        BarState.Find => Find(p).Title,
         BarState.Compare => CompareTitle,
         BarState.Settings => Settings,
-        _ => p.State == LinkState.Connected ? $"{p.Name} connected, {Header(p)}" : "phone not connected",
+        _ => (p.State == LinkState.Connected ? $"{p.Name} connected, {Header(p)}" : "phone not connected") + (missed ? ", something did not arrive" : ""),
     };
 }

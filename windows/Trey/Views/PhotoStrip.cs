@@ -14,6 +14,7 @@ sealed class PhotoStrip : ScrollViewer
     readonly Canvas canvas = new() { Height = Tile, HorizontalAlignment = HorizontalAlignment.Left };
     readonly Dictionary<string, PhotoTile> tiles = [];
     IReadOnlyList<Shot> shots = [];
+    double scale;
 
     public PhotoStrip(Island bar)
     {
@@ -21,6 +22,8 @@ sealed class PhotoStrip : ScrollViewer
         HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         Focusable = false;
+        // One stop for the Tab key, or it would go through the whole camera roll. The arrow keys go from photo to photo.
+        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Once);
         Content = canvas;
         Ui.WheelSideways(this);
         ScrollChanged += (_, _) => Realise();
@@ -37,6 +40,13 @@ sealed class PhotoStrip : ScrollViewer
 
     void Realise()
     {
+        if (scale != Ui.Scale)
+        {
+            // Their pictures are decoded for the pixels of one scale.
+            scale = Ui.Scale;
+            tiles.Clear();
+            canvas.Children.Clear();
+        }
         double view = ViewportWidth > 0 ? ViewportWidth : 652;
         int first = Math.Max(0, (int)((HorizontalOffset - Pad) / Pitch) - 2);
         int last = Math.Min(shots.Count - 1, (int)((HorizontalOffset + view) / Pitch) + 2);
@@ -52,7 +62,8 @@ sealed class PhotoStrip : ScrollViewer
             }
             Canvas.SetLeft(tile, Pad + i * Pitch);
         }
-        foreach (var id in tiles.Keys.Where(id => !keep.Contains(id)).ToList())
+        // One the owner waits for stays, however far it is scrolled away.
+        foreach (var id in tiles.Keys.Where(id => !keep.Contains(id) && !(shots.Count > 0 && tiles[id].Asked)).ToList())
         {
             canvas.Children.Remove(tiles[id]);
             tiles.Remove(id);
@@ -66,10 +77,14 @@ sealed class PhotoTile : Button
     const double LineWidth = PhotoStrip.Tile - 20;
     readonly Island bar;
     readonly Shot shot;
-    readonly Border line;
+    readonly Border line, shade;
+    readonly TextBlock part = Ui.Text(Words.Part(0), 13, FontWeights.SemiBold);
     readonly BitmapSource? picture;
     readonly DispatcherTimer rest = new() { Interval = TimeSpan.FromMilliseconds(120) };
     bool dragged;
+
+    /// <summary>The owner wants it now, it is not fetched ahead.</summary>
+    public bool Asked { get; private set; }
 
     public PhotoTile(Island bar, Shot shot)
     {
@@ -101,6 +116,11 @@ sealed class PhotoTile : Button
         }
         line = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = Ui.Brush("Ink"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10, 0, 0, 4), Width = 0 };
         grid.Children.Add(line);
+        part.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+        part.HorizontalAlignment = HorizontalAlignment.Center;
+        part.VerticalAlignment = VerticalAlignment.Center;
+        shade = new Border { Child = part, Background = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)), CornerRadius = new CornerRadius(12), Visibility = Visibility.Collapsed };
+        grid.Children.Add(shade);
         Content = grid;
         Ui.Name(this, $"{shot.Name}, {Words.Size(shot.Size)}");
         // Fetched while the pointer rests on it, so a drag starts at once. A long video only when it is asked for.
@@ -124,30 +144,53 @@ sealed class PhotoTile : Button
         bar.Menu(this, menu);
     }
 
-    async Task<bool> Fetch()
+    /// <summary>Null when it is here, else why not.</summary>
+    async Task<string?> Fetch()
     {
+        line.Background = Ui.Brush("Ink");
+        ToolTip = null;
         try
         {
-            var progress = new Progress<double>(p => line.Width = p < 1 ? LineWidth * p : 0);
-            await bar.Trey.FetchAsync(shot, progress);
+            await bar.Trey.FetchAsync(shot, new Progress<double>(p =>
+            {
+                part.Text = Words.Part(p);
+                line.Width = p < 1 && shade.Visibility != Visibility.Visible ? LineWidth * p : 0;
+            }));
             line.Width = 0;
-            return true;
+            return null;
         }
         catch (Exception e)
         {
             App.Log(e);
             line.Width = LineWidth;
             line.Background = Ui.Brush("Fail");
-            ToolTip = Words.Why(new BarItem { Id = shot.Id, Name = shot.Name, Kind = ItemKind.Photo, Direction = Direction.FromPhone, At = shot.Taken, Why = "gone" });
-            return false;
+            var why = Words.Why((e as IOException)?.Message, Direction.FromPhone);
+            ToolTip = why;
+            return why;
         }
     }
 
     async Task<string?> Keep()
     {
-        line.Background = Ui.Brush("Ink");
-        if (!await Fetch()) return null;
-        try { return await bar.Trey.KeepAsync(shot); }
-        catch (Exception e) { App.Log(e); return null; }
+        Asked = true;
+        var fetch = Fetch();
+        if (await Task.WhenAny(fetch, Task.Delay(250)) != fetch)
+        {
+            line.Width = 0;
+            shade.Visibility = Visibility.Visible;
+        }
+        var why = await fetch;
+        shade.Visibility = Visibility.Collapsed;
+        Asked = false;
+        // The phone went away in between: a viewer that opens minutes later only startles.
+        if (!IsLoaded) return null;
+        try { if (why is null) return await bar.Trey.KeepAsync(shot); }
+        catch (Exception e)
+        {
+            App.Log(e);
+            why = Words.Why("unwritable", Direction.FromPhone);
+        }
+        bar.Say(why, null, true);
+        return null;
     }
 }

@@ -4,18 +4,24 @@ using System.Windows.Threading;
 
 namespace Trey.Shell;
 
-/// <summary>Create on the UI thread. Changed comes on the UI thread.</summary>
+/// <summary>
+/// Tells what reaches the top edge where the bar hangs: also behind a small window, the Start menu or Alt+Tab,
+/// and whatever is in front on another screen. Create on the UI thread. Changed comes on the UI thread.
+/// </summary>
 public sealed partial class FrontWatcher : IDisposable
 {
     private const uint Foreground = 0x0003, MinimizeEnd = 0x0017, LocationChange = 0x800B;
     private const int Throttle = 200;
+    private const nint TopMost = 0x8, ClickThrough = 0x20, ToolWindow = 0x80, Layered = 0x80000, NoActivate = 0x08000000;
 
+    private delegate bool EnumProc(nint window, nint tag);
     private delegate void WinEvent(nint hook, uint type, nint window, int objectId, int childId, uint thread, uint time);
 
     private readonly WinEvent _callback; // kept alive for as long as the hooks are
     private readonly List<nint> _hooks = [];
     private readonly DispatcherTimer _later;
     private long _looked;
+    private (int Left, int Right) _place = (0, int.MaxValue);
 
     public Front Front { get; private set; }
     public event Action<Front>? Changed;
@@ -28,7 +34,19 @@ public sealed partial class FrontWatcher : IDisposable
         var callback = Marshal.GetFunctionPointerForDelegate(_callback);
         foreach (var type in new[] { Foreground, MinimizeEnd, LocationChange })
             _hooks.Add(SetWinEventHook(type, type, 0, callback, 0, 0, 0 /* out of context */));
-        Front = Evaluate(GetForegroundWindow());
+        Front = Look(GetForegroundWindow(), _place);
+    }
+
+    /// <summary>Where the resting bar hangs, in pixels.</summary>
+    public (int Left, int Right) Place
+    {
+        get => _place;
+        set
+        {
+            if (_place == value) return;
+            _place = value;
+            Update();
+        }
     }
 
     private void OnEvent(nint hook, uint type, nint window, int objectId, int childId, uint thread, uint time)
@@ -58,40 +76,45 @@ public sealed partial class FrontWatcher : IDisposable
     {
         _later.Stop();
         _looked = Environment.TickCount64;
-        var now = Evaluate(GetForegroundWindow());
+        var now = Look(GetForegroundWindow(), _place);
         if (now == Front) return;
         Front = now;
         Changed?.Invoke(now);
     }
 
-    internal static unsafe Front Evaluate(nint window)
+    /// <summary>The first window from the top down that reaches the top edge at that place decides.</summary>
+    internal static Front Look(nint active, (int Left, int Right) place)
     {
-        if (window == 0 || !IsWindowVisible(window) || IsIconic(window)) return Front.Normal;
+        var found = Front.Normal;
+        EnumWindows((window, _) => (found = Judge(window, window == active, place)) == Front.Normal, 0);
+        return found;
+    }
+
+    private static unsafe Front Judge(nint window, bool active, (int Left, int Right) place)
+    {
+        if (!IsWindowVisible(window) || IsIconic(window)) return Front.Normal;
+        var style = GetWindowLongPtr(window, -20);
+        // Overlays and gadgets lie over everything without being what the owner looks at.
+        if (!active && (style & (ToolWindow | NoActivate | ClickThrough)) != 0) return Front.Normal;
         if (DwmGetWindowAttribute(window, 14 /* cloaked */, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return Front.Normal;
-
-        var primary = MonitorFromPoint(default, 1 /* primary */);
-        if (MonitorFromWindow(window, 2 /* nearest */) != primary) return Front.Normal;
-        var info = new MonitorInfo { Size = sizeof(MonitorInfo) };
-        if (!GetMonitorInfo(primary, ref info)) return Front.Normal;
-
-        GetWindowThreadProcessId(window, out var pid);
-        if (IsShell(window, pid)) return Front.Normal;
-
         if (DwmGetWindowAttribute(window, 9 /* extended frame bounds */, out Native.Rect frame, sizeof(Native.Rect)) != 0
             && !GetWindowRect(window, out frame))
             return Front.Normal;
 
-        var zoomed = IsZoomed(window);
+        var info = new MonitorInfo { Size = sizeof(MonitorInfo) };
+        if (!GetMonitorInfo(MonitorFromPoint(default, 1 /* primary */), ref info)) return Front.Normal;
         var screen = info.Monitor;
+        if (frame.Top > info.Work.Top || frame.Bottom <= info.Work.Top || frame.Right <= place.Left || frame.Left >= place.Right) return Front.Normal;
+        GetWindowThreadProcessId(window, out var pid);
+        if (pid == Environment.ProcessId || IsShell(window, pid)) return Front.Normal;
+
         var covers = frame.Left <= screen.Left && frame.Top <= screen.Top && frame.Right >= screen.Right && frame.Bottom >= screen.Bottom;
         // with a hidden taskbar an ordinary maximized window covers the screen too; its title bar tells it apart
         var captioned = (GetWindowLongPtr(window, -16 /* style */) & 0x00C00000) == 0x00C00000;
-        if (covers && !(zoomed && captioned) && pid != Environment.ProcessId) return Front.FullScreen;
-
-        var work = info.Work;
-        return zoomed || (frame.Left <= work.Left && frame.Right >= work.Right && frame.Top <= work.Top)
-            ? Front.Maximized
-            : Front.Normal;
+        var full = covers && !(IsZoomed(window) && captioned);
+        // Another bar at the top edge, or a see-through layer over the whole screen.
+        if (!active && (style & TopMost) != 0 && (!full || (style & Layered) != 0)) return Front.Normal;
+        return full ? Front.FullScreen : Front.Maximized;
     }
 
     private static unsafe bool IsShell(nint window, uint pid)
@@ -129,7 +152,7 @@ public sealed partial class FrontWatcher : IDisposable
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsIconic(nint window);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsZoomed(nint window);
     [LibraryImport("user32")] private static partial nint MonitorFromPoint(Point point, uint flags);
-    [LibraryImport("user32")] private static partial nint MonitorFromWindow(nint window, uint flags);
+    [DllImport("user32")] private static extern bool EnumWindows(EnumProc each, nint tag);
     [LibraryImport("user32", EntryPoint = "GetMonitorInfoW")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint window, out uint pid);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetWindowRect(nint window, out Native.Rect rect);

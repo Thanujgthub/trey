@@ -19,20 +19,29 @@ internal static class Wire
         return frame;
     }
 
-    public static async Task WriteAsync(Stream stream, JsonObject message, CancellationToken cancel)
+    public static Task WriteAsync(Stream stream, JsonObject message, CancellationToken cancel) => WriteAsync(stream, Encode(message), cancel);
+
+    public static async Task WriteAsync(Stream stream, byte[] frame, CancellationToken cancel)
     {
-        await stream.WriteAsync(Encode(message), cancel);
+        await stream.WriteAsync(frame, cancel);
         await stream.FlushAsync(cancel);
     }
 
-    public static async Task<JsonObject> ReadAsync(Stream stream, CancellationToken cancel)
+    /// <param name="arrived">Called for every part: a big frame on a slow way takes its time.</param>
+    public static async Task<JsonObject> ReadAsync(Stream stream, CancellationToken cancel, Action? arrived = null)
     {
         var head = new byte[4];
         await stream.ReadExactlyAsync(head, cancel);
         var length = BinaryPrimitives.ReadUInt32BigEndian(head);
         if (length > MaxFrame) throw new InvalidDataException("frame too large");
         var body = new byte[length];
-        await stream.ReadExactlyAsync(body, cancel);
+        for (var at = 0; at < body.Length;)
+        {
+            var read = await stream.ReadAsync(body.AsMemory(at), cancel);
+            if (read == 0) throw new EndOfStreamException();
+            at += read;
+            arrived?.Invoke();
+        }
         try { return JsonNode.Parse(body) as JsonObject ?? throw new InvalidDataException("not an object"); }
         catch (System.Text.Json.JsonException e) { throw new InvalidDataException("not json", e); }
     }

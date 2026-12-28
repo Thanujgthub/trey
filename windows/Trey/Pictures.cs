@@ -51,11 +51,16 @@ static class Pictures
         Settle(root);
         island.Snap();
         // Toggles slide by WPF's own clock.
-        var wait = new DispatcherFrame();
-        Task.Delay(300).ContinueWith(_ => wait.Continue = false);
-        Dispatcher.PushFrame(wait);
+        Wait(0.3);
         Settle(root);
         Save(root, file);
+    }
+
+    public static void Wait(double seconds)
+    {
+        var wait = new DispatcherFrame();
+        Task.Delay(TimeSpan.FromSeconds(seconds)).ContinueWith(_ => wait.Continue = false);
+        Dispatcher.PushFrame(wait);
     }
 
     public static void Film(DemoTrey demo, string folder)

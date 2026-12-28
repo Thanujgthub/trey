@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Trey.Core;
 
 /// <summary>A bar item and what the engine needs to finish it.</summary>
@@ -16,16 +14,26 @@ internal sealed class Entry
 
     internal long Raised;
     internal Pace Pace = new();
+
+    /// <summary>How often the source changed while it was sent.</summary>
+    internal int Changes;
+
+    /// <summary>What arrived of a file that is not complete.</summary>
+    public void DeletePartial(Store store)
+    {
+        if (Item is { Direction: Direction.FromPhone, State: not ItemState.Done } && PartFolder is { } folder)
+            store.TryDelete(Path.Combine(Transfers.PartialFolder(folder), Item.Id));
+    }
 }
 
 internal sealed class ItemsFile
 {
     public List<Entry> Items { get; set; } = [];
 
-    /// <summary>Shot id to the file it was kept as.</summary>
-    public Dictionary<string, string> Kept { get; set; } = [];
+    /// <summary>Shot id to the file it was kept as, oldest first.</summary>
+    public OrderedDictionary<string, string> Kept { get; set; } = [];
 
-    /// <summary>Cancels the phone has not heard yet.</summary>
+    /// <summary>Things and batches the owner stopped. Told again after every welcome: nobody knows whether the phone heard it.</summary>
     public List<string> Owed { get; set; } = [];
 }
 
@@ -33,11 +41,12 @@ internal sealed class ItemsFile
 internal sealed class ItemList
 {
     // The newest thing is always kept, however many files it is.
-    const int ThingsKept = 60, FilesKept = 3000;
+    const int ThingsKept = 60, FilesKept = 3000, KeptKept = 500, OwedKept = 100;
     readonly TreyEngine _engine;
-    readonly Lock _gate = new();
+    readonly Lock _gate = new(), _writing = new();
     readonly List<Entry> _entries;
-    readonly Dictionary<string, string> _kept;
+    readonly Dictionary<string, Entry> _byId = [];
+    readonly OrderedDictionary<string, string> _kept;
     readonly List<string> _owed;
     IReadOnlyList<BarItem>? _snapshot;
     int _saving;
@@ -48,7 +57,9 @@ internal sealed class ItemList
         var file = engine.Store.Load<ItemsFile>("items.json") ?? new ItemsFile();
         _kept = file.Kept ?? [];
         _owed = file.Owed ?? [];
-        _entries = [.. (file.Items ?? []).Where(e => e?.Item is { Id: not null, Name: not null } i && Wire.IsId(i.Id))];
+        // Killed before items.json said so: that one is in its place already, it must not come twice.
+        bool Arrived(BarItem i) => i.Direction == Direction.FromPhone && i.State is ItemState.Waiting or ItemState.Moving && engine.Store.IsDone(i.Id);
+        _entries = [.. (file.Items ?? []).Where(e => e?.Item is { Id: not null, Name: not null } i && Wire.IsId(i.Id) && !Arrived(i) && _byId.TryAdd(i.Id, e))];
         foreach (var e in _entries)
         {
             var state = e.Item.State == ItemState.Moving ? ItemState.Waiting : e.Item.State;
@@ -72,7 +83,7 @@ internal sealed class ItemList
 
     public Entry? Find(string id)
     {
-        lock (_gate) return _entries.Find(e => e.Item.Id == id);
+        lock (_gate) return _byId.GetValueOrDefault(id);
     }
 
     /// <summary>Oldest first.</summary>
@@ -81,14 +92,27 @@ internal sealed class ItemList
         lock (_gate) return [.. _entries.Where(e => !Finished(e)).Reverse()];
     }
 
+    /// <summary>The oldest unfinished one that fits. Copies nothing: with thousands waiting this is asked for each of them.</summary>
+    public Entry? Next(Predicate<Entry> fits)
+    {
+        lock (_gate) return _entries.FindLast(e => !Finished(e) && fits(e));
+    }
+
+    /// <summary>How many unfinished ones fit, counted up to <paramref name="most"/>.</summary>
+    public int Count(Predicate<Entry> fits, int most)
+    {
+        lock (_gate) return _entries.Where(e => !Finished(e) && fits(e)).Take(most).Count();
+    }
+
     public string? Kept(string shotId) { lock (_gate) return _kept.GetValueOrDefault(shotId); }
 
     public void Keep(string shotId, string path)
     {
         lock (_gate)
         {
+            _kept.Remove(shotId);
             _kept[shotId] = path;
-            while (_kept.Count > 500) _kept.Remove(_kept.Keys.First());
+            while (_kept.Count > KeptKept) _kept.RemoveAt(0);
         }
         Changed();
     }
@@ -98,26 +122,28 @@ internal sealed class ItemList
         lock (_gate)
         {
             _owed.Add(cancelled);
-            if (_owed.Count > 500) _owed.RemoveAt(0);
+            if (_owed.Count > OwedKept) _owed.RemoveAt(0);
         }
         Changed();
     }
 
-    public string[] TakeOwed()
+    public string[] Owed() { lock (_gate) return [.. _owed]; }
+
+    public void DropOwed()
     {
-        string[] all;
-        lock (_gate)
-        {
-            if (_owed.Count == 0) return [];
-            all = [.. _owed];
-            _owed.Clear();
-        }
+        lock (_gate) _owed.Clear();
         Changed();
-        return all;
+    }
+
+    /// <summary>The owner stopped this thing or its batch.</summary>
+    public bool Cancelled(string id, string? batch = null)
+    {
+        lock (_gate) return _owed.Contains(id) || batch is not null && _owed.Contains(batch);
     }
 
     public void Add(Entry entry)
     {
+        if (Cancelled(entry.Item.Id, entry.Item.Batch)) return;
         if (entry.Item.Thumb is { } thumb)
         {
             try { File.WriteAllBytes(ThumbPath(entry.Item.Id), thumb); }
@@ -125,8 +151,11 @@ internal sealed class ItemList
         }
         lock (_gate)
         {
-            _entries.RemoveAll(e => e.Item.Id == entry.Item.Id);
+            // Stopped a moment ago.
+            if (Cancelled(entry.Item.Id, entry.Item.Batch)) { _engine.Store.TryDelete(ThumbPath(entry.Item.Id)); return; }
+            if (_byId.TryGetValue(entry.Item.Id, out var same)) _entries.Remove(same);
             if (entry.Item.Batch is { } batch && _entries.Find(e => e.Item.Batch == batch) is { } mate) entry.Pace = mate.Pace;
+            _byId[entry.Item.Id] = entry;
             _entries.Insert(0, entry);
             _snapshot = null;
             Raise(entry);
@@ -139,7 +168,7 @@ internal sealed class ItemList
     {
         lock (_gate)
         {
-            if (_entries.Find(e => e.Item.Id == id) is not { } entry) return;
+            if (_byId.GetValueOrDefault(id) is not { } entry) return;
             var next = change(entry.Item);
             if (next == entry.Item) return;
             var stateChanged = next.State != entry.Item.State;
@@ -164,7 +193,7 @@ internal sealed class ItemList
         Entry? gone;
         lock (_gate)
         {
-            gone = _entries.Find(e => e.Item.Id == id);
+            gone = _byId.GetValueOrDefault(id);
             if (gone is null) return null;
             Drop(gone);
         }
@@ -176,8 +205,11 @@ internal sealed class ItemList
     {
         var id = entry.Item.Id;
         _entries.Remove(entry);
+        _byId.Remove(id);
         _snapshot = null;
         if (entry.Item.Thumb is not null) _engine.Store.TryDelete(ThumbPath(id));
+        // The running download may hold the file for a moment; it is opened with delete sharing.
+        entry.DeletePartial(_engine.Store);
         _engine.Events.Post(() => _engine.RaiseRemoved(id));
     }
 
@@ -204,20 +236,16 @@ internal sealed class ItemList
     public void Save()
     {
         Interlocked.Exchange(ref _saving, 0);
-        lock (_gate)
+        // One after the other, so the newest is written last. Not under _gate: the bar reads the list all the time.
+        lock (_writing)
         {
-            Trim();
-            var file = new ItemsFile
+            ItemsFile now;
+            lock (_gate)
             {
-                Kept = _kept,
-                Owed = _owed,
-                Items = [.. _entries.Select(e => new Entry
-                {
-                    Item = e.Item with { Thumb = null }, Mime = e.Mime, Dir = e.Dir, Mtime = e.Mtime,
-                    BatchN = e.BatchN, PartFolder = e.PartFolder,
-                })],
-            };
-            _engine.Store.SaveBytes("items.json", JsonSerializer.SerializeToUtf8Bytes(file));
+                Trim();
+                now = new ItemsFile { Items = [.. _entries], Kept = new(_kept), Owed = [.. _owed] };
+            }
+            _engine.Store.Save("items.json", now);
         }
     }
 }

@@ -15,6 +15,8 @@ internal sealed class Peer
 /// <summary>Files under the data folder: atomic json, done ids, the log.</summary>
 internal sealed class Store
 {
+    /// <summary>A scanner or a backup may hold a file for a moment: that long, 100 ms apart.</summary>
+    public const int ReadTries = 20;
     const int DoneKept = 500;
     readonly Lock _gate = new();
     readonly List<string> _done;
@@ -34,28 +36,35 @@ internal sealed class Store
     public T? Load<T>(string name) where T : class
     {
         var path = Path.Combine(Root, name);
-        try
+        for (var tries = 1; ; tries++)
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllBytes(path)) : null;
-        }
-        catch (Exception e)
-        {
-            Log("broken " + name, e);
-            try { File.Move(path, path + ".bad", true); } catch (Exception x) { Log("set aside", x); }
-            return null;
+            try
+            {
+                return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllBytes(path)) : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < ReadTries) { Thread.Sleep(100); }
+            catch (Exception e)
+            {
+                Log("broken " + name, e);
+                try { File.Move(path, path + ".bad", true); } catch (Exception x) { Log("set aside", x); }
+                return null;
+            }
         }
     }
 
-    public void Save<T>(string name, T value) => SaveBytes(name, JsonSerializer.SerializeToUtf8Bytes(value));
-
-    public void SaveBytes(string name, byte[] json)
+    /// <param name="flush">On the disk before it takes the old one's place, so a power cut costs nothing.</param>
+    public void Save<T>(string name, T value, bool flush = true)
     {
         lock (_gate)
         {
             try
             {
                 var path = Path.Combine(Root, name);
-                File.WriteAllBytes(path + ".tmp", json);
+                using (var file = File.Create(path + ".tmp"))
+                {
+                    JsonSerializer.Serialize(file, value);
+                    file.Flush(flush);
+                }
                 File.Move(path + ".tmp", path, true);
             }
             catch (Exception e) { Log("save " + name, e); }
@@ -69,14 +78,16 @@ internal sealed class Store
 
     public bool IsDone(string id) { lock (_gate) return _done.Contains(id); }
 
-    public void MarkDone(string id)
+    public void MarkDone(params IEnumerable<string> ids)
     {
         lock (_gate)
         {
-            if (_done.Contains(id)) return;
-            _done.Add(id);
+            var fresh = ids.Except(_done).ToArray();
+            if (fresh.Length == 0) return;
+            _done.AddRange(fresh);
             if (_done.Count > DoneKept) _done.RemoveRange(0, _done.Count - DoneKept);
-            Save("done.json", _done);
+            // Once for each file that arrives: a flush would slow down a batch of small ones.
+            Save("done.json", _done, flush: false);
         }
     }
 
@@ -96,13 +107,20 @@ internal sealed class Store
         }
     }
 
-    public void Clean(IEnumerable<string> keep)
+    /// <summary>What was dropped a moment ago may not be on the list yet, so new files stay.</summary>
+    /// <param name="partials">Folder of unfinished downloads, each named after its id.</param>
+    public void Clean(IEnumerable<string> keep, string partials, Func<string, bool> unfinished)
     {
         var kept = keep.ToHashSet(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var file in Directory.EnumerateFiles(Temp, "*", SearchOption.AllDirectories))
-                if (!kept.Contains(file)) TryDelete(file);
+            var settled = DateTime.UtcNow.AddHours(-1);
+            if (Directory.Exists(partials))
+                foreach (var file in new DirectoryInfo(partials).GetFiles())
+                    if (file.LastWriteTimeUtc < settled && Wire.IsId(file.Name) && !unfinished(file.Name)) TryDelete(file.FullName);
+
+            foreach (var file in new DirectoryInfo(Temp).GetFiles("*", SearchOption.AllDirectories))
+                if (file.CreationTimeUtc < settled && !kept.Contains(file.FullName)) TryDelete(file.FullName);
 
             long total = 0;
             var old = DateTime.UtcNow.AddDays(-7);

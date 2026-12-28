@@ -1,6 +1,8 @@
+using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Trey.Shell;
+using Trey.Views;
 
 namespace Trey;
 
@@ -21,13 +23,14 @@ sealed class DemoTrey : ITrey
         files = Directory.Exists(Photos) ? Directory.GetFiles(Photos, "*.jpg") : [];
         foreach (var file in files) thumbs.Add(Small(file));
         bool unpaired = scene is "find" or "found" or "compare";
+        bool away = scene is "away" or "waiting" or "dropaway" or "forgot" or "again", shotless = scene is "empty" or "nophotos" or "nophotoaccess";
         Phone = unpaired ? new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false)
-            : scene == "away" ? new PhoneInfo(LinkState.Searching, "realme GT 6T", null, false, Lane.None, false)
-            : new PhoneInfo(LinkState.Connected, scene == "long" ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, true);
-        if (scene == "found") Found = [new FoundPhone("1", "realme GT 6T", "192.168.1.23", 28740)];
+            : away ? new PhoneInfo(LinkState.Searching, "realme GT 6T", null, false, Lane.None, false) { Trouble = scene == "forgot" ? "unpaired" : null }
+            : new PhoneInfo(LinkState.Connected, scene == "long" ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess");
+        if (scene is "found" or "again") Found = [new FoundPhone("1", "realme GT 6T", "192.168.1.23", 28740)];
         if (scene == "compare") Pairing = new PairingState(PairStep.Compare, "realme GT 6T", "482913");
 
-        if (scene is not ("empty" or "nophotos") && !unpaired && thumbs.Count > 0)
+        if (!shotless && !unpaired && thumbs.Count > 0)
             for (int i = 0; i < 240; i++)
                 shots.Add(new Shot($"m-{i}", $"IMG_{i:0000}.jpg", i % 40 == 2 ? "video/mp4" : "image/jpeg", 3_400_000, DateTimeOffset.Now.AddMinutes(-i), 4000, 2500,
                     i % 40 == 2 ? TimeSpan.FromSeconds(14) : TimeSpan.Zero, thumbs[i % thumbs.Count]));
@@ -39,14 +42,14 @@ sealed class DemoTrey : ITrey
         }
         else if (scene == "long")
         {
+            items.Add(Item("Final final really final report of the whole year, version 27 (1).pdf", ItemKind.File, Direction.FromPhone, 0));
             items.Add(Item("🎉 party 🎂 plan.txt", ItemKind.Text, Direction.FromPhone, 2000, text: "party"));
             items.Add(Item("हिन्दी दस्तावेज़.docx", ItemKind.File, Direction.ToPhone, 70));
             items.Add(Item("తెలుగు ఫోటోలు.zip", ItemKind.File, Direction.FromPhone, 4));
-            items.Add(Item("Final final really final report of the whole year, version 27 (1).pdf", ItemKind.File, Direction.FromPhone, 0));
             items.Add(Item("holiday footage.mov", ItemKind.Video, Direction.ToPhone, 1, ItemState.Moving, size: 4L << 30, done: 1L << 30, speed: 41L << 20));
             items.Add(Item("big-backup.iso", ItemKind.File, Direction.FromPhone, 9000, ItemState.Failed, size: 4L << 30, why: "full"));
         }
-        else if (scene is not ("empty" or "moving" or "arrived" or "sent" or "failed" or "batch") && !unpaired)
+        else if (scene is not ("empty" or "moving" or "arrived" or "sent" or "failed" or "batch" or "batchfailed" or "waiting") && !unpaired)
         {
             items.Add(Item("IMG_20261228_0114.jpg", ItemKind.Photo, Direction.FromPhone, 0, thumb: 7));
             items.Add(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 2));
@@ -94,9 +97,11 @@ sealed class DemoTrey : ITrey
         switch (scene)
         {
             case "tucked": island.SetFront(Front.Maximized); break;
-            case "open" or "away" or "empty" or "nophotos" or "long" or "find" or "found": island.SetOpen(true); break;
+            case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again": island.SetOpen(true); break;
             case "settings": island.ShowSettings(true); break;
-            case "drop": island.ShowDrop(Words.DropInfo(3, 24L << 20)); break;
+            case "drop" or "dropaway": island.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
+            case "waiting": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0, ItemState.Waiting)); break;
+            case "private": ClipboardArrived?.Invoke("482913", true); break;
             case "moving": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Moving, 7, size, size * 62 / 100, 18L << 20)); break;
             case "arrived": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, thumb: 7)); break;
             case "sent": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0)); break;
@@ -107,7 +112,27 @@ sealed class DemoTrey : ITrey
                 foreach (var item in batch) Put(item);
                 foreach (var item in batch.Take(3)) Put(item with { State = ItemState.Done });
                 break;
+            case "batchfailed":
+                foreach (int i in Enumerable.Range(0, 24))
+                    Put(Item($"IMG_{i:0000}.jpg", ItemKind.Photo, Direction.ToPhone, 0, i is > 2 and < 6 ? ItemState.Failed : ItemState.Done, i, why: i == 3 ? "gone" : "full") with { Batch = "b", BatchOf = 24 });
+                break;
+            case "rested":
+                Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Failed, 7, why: "gone"));
+                Pictures.Wait(5.5);
+                break;
+            case "fetching":
+                island.SetOpen(true);
+                Pictures.Wait(0.2);
+                First<PhotoTile>(island)?.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                break;
         }
+    }
+
+    static T? First<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            if ((VisualTreeHelper.GetChild(root, i) is var child && child is T here ? here : First<T>(child)) is { } found) return found;
+        return null;
     }
 
     /// <summary>Moving things move in the real window.</summary>
@@ -136,7 +161,7 @@ sealed class DemoTrey : ITrey
     public event Action? FoundChanged { add { } remove { } }
     public PairingState Pairing { get; private set; } = new(PairStep.Idle);
     public event Action? PairingChanged;
-    public event Action<string>? ClipboardArrived { add { } remove { } }
+    public event Action<string, bool>? ClipboardArrived;
     public TreySettings Settings { get; private set; } = new() { ReceivedFolder = @"Trey\Received" };
     public event Action? SettingsChanged;
     public string TempFolder => Path.GetTempPath();
@@ -145,6 +170,7 @@ sealed class DemoTrey : ITrey
     public void Nudge() { }
     public void SendFiles(IReadOnlyList<string> paths) { }
     public void SendText(string text) { }
+    public bool SendSecret(string text) => Phone.State == LinkState.Connected;
     public void MirrorClipboard(string text) { }
     public void Cancel(string itemId) => Remove(itemId);
     public void Retry(string itemId) => Put(items.First(i => i.Id == itemId) with { State = ItemState.Moving, Why = null, Done = 0, BytesPerSecond = 1 << 20 });
@@ -154,7 +180,12 @@ sealed class DemoTrey : ITrey
         ItemRemoved?.Invoke(itemId);
     }
     public void LoadMoreShots() { }
-    public Task<string> FetchAsync(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default) => Task.FromResult(files.FirstOrDefault() ?? "");
+    public Task<string> FetchAsync(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default)
+    {
+        if (scene != "fetching") return Task.FromResult(files.FirstOrDefault() ?? "");
+        progress?.Report(0.42);
+        return new TaskCompletionSource<string>().Task;
+    }
     public Task<string> KeepAsync(Shot shot, CancellationToken cancel = default) => FetchAsync(shot, null, cancel);
     public void StartFinding() { }
     public void StopFinding() { }

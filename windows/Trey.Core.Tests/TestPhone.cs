@@ -37,6 +37,13 @@ internal sealed class TestPhone : IDisposable
     public bool PairingOpen, SayYes = true, Photos = true;
     public string? Code;
     public volatile bool Mute;
+    /// <summary>Nobody answers, or hangs up at once.</summary>
+    public volatile bool Away, HangUp;
+    public int WelcomeDelay, PutBytesPerSecond;
+    /// <summary>Downloads wait for it.</summary>
+    public volatile TaskCompletionSource? HoldGets;
+    /// <summary>Called while a file comes in.</summary>
+    public Action<string, long>? PutAt;
     public long CutPutAfter = -1, CutGetAfter = -1;
     public int Links, Pipes, Gets;
     public readonly List<long> PutOffsets = [], GetOffsets = [];
@@ -54,11 +61,13 @@ internal sealed class TestPhone : IDisposable
 
     public byte[] Put(string name) => Received[Saved.Single(s => s.Value.Str("name") == name).Key].ToArray();
 
-    public void Offer(string id, string name, byte[] data, string mime = "application/octet-stream", long mtime = 1_700_000_000_000, byte[]? thumb = null)
+    public void Offer(string id, string name, byte[] data, string mime = "application/octet-stream", long mtime = 1_700_000_000_000, byte[]? thumb = null,
+        (string Id, int N, int Of)? batch = null)
     {
         Files[id] = data;
         var offer = new JsonObject { ["t"] = "offer", ["id"] = id, ["name"] = name, ["mime"] = mime, ["size"] = data.Length, ["mtime"] = mtime };
         if (thumb is not null) offer["thumb"] = Convert.ToBase64String(thumb);
+        if (batch is { } b) offer["batch"] = new JsonObject { ["id"] = b.Id, ["n"] = b.N, ["of"] = b.Of };
         Offers[id] = offer;
         _ = SendAsync(offer);
     }
@@ -85,6 +94,19 @@ internal sealed class TestPhone : IDisposable
         finally { _write.Release(); }
     }
 
+    /// <summary>One frame, a part every 50 ms.</summary>
+    public async Task SendSlowAsync(JsonObject message, int parts)
+    {
+        var (link, frame) = (_link!, Wire.Encode(message));
+        await _write.WaitAsync();
+        foreach (var part in frame.Chunk(frame.Length / parts + 1))
+        {
+            await link.WriteAsync(part, _stop.Token);
+            await Task.Delay(50, _stop.Token);
+        }
+        _write.Release();
+    }
+
     public void DropAll()
     {
         foreach (var client in _clients.Keys) client.Dispose();
@@ -97,6 +119,7 @@ internal sealed class TestPhone : IDisposable
             while (true)
             {
                 var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                if (Away) { client.Dispose(); continue; }
                 client.NoDelay = true;
                 _clients[client] = true;
                 _ = ServeAsync(client);
@@ -146,9 +169,11 @@ internal sealed class TestPhone : IDisposable
 
     async Task LinkAsync(SslStream ssl)
     {
+        if (WelcomeDelay > 0) await Task.Delay(WelcomeDelay, _stop.Token);
         await Wire.WriteAsync(ssl, Status("welcome"), _stop.Token);
-        _link = ssl;
         Interlocked.Increment(ref Links);
+        if (HangUp) return;
+        _link = ssl;
         foreach (var offer in Offers.Values) await SendAsync(offer);
         while (true)
         {
@@ -158,7 +183,10 @@ internal sealed class TestPhone : IDisposable
             Messages.Enqueue(m);
             switch (m.Str("t"))
             {
-                case "got" or "failed" or "cancel": Offers.TryRemove(m.Str("id"), out _); break;
+                case "got" or "failed" or "cancel":
+                    foreach (var (id, offer) in Offers)
+                        if (id == m.Str("id") || (offer["batch"] as JsonObject)?.Str("id") == m.Str("id")) Offers.TryRemove(id, out _);
+                    break;
                 case "forget": PairedPin = null; return;
                 case "text" when m.Str("how") == "share": await SendAsync(new JsonObject { ["t"] = "got", ["id"] = m.Str("id") }); break;
                 case "photos":
@@ -188,6 +216,7 @@ internal sealed class TestPhone : IDisposable
                 Interlocked.Increment(ref Gets);
                 var offset = (int)request.Num("offset");
                 lock (GetOffsets) GetOffsets.Add(offset);
+                if (HoldGets is { } hold) await hold.Task.WaitAsync(_stop.Token);
                 if (!Files.TryGetValue(id, out var data)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "no", ["why"] = "gone" }, _stop.Token); continue; }
                 var offer = Offers.GetValueOrDefault(id);
                 await Wire.WriteAsync(ssl, new JsonObject
@@ -204,6 +233,8 @@ internal sealed class TestPhone : IDisposable
             else if (request.Str("t") == "put")
             {
                 var size = request.Num("size");
+                // The real one takes it for a broken frame.
+                if (request.Num("mtime") < 0) return;
                 var into = Received.GetOrAdd(id, _ => new MemoryStream());
                 if (Saved.ContainsKey(id)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved" }, _stop.Token); continue; }
                 into.Capacity = Math.Max(into.Capacity, (int)size);
@@ -217,6 +248,8 @@ internal sealed class TestPhone : IDisposable
                     var read = await ssl.ReadAsync(buffer.AsMemory(0, limit), _stop.Token);
                     if (read == 0) return;
                     into.Write(buffer, 0, read);
+                    if (PutBytesPerSecond > 0) await Task.Delay((int)(read * 1000L / PutBytesPerSecond), _stop.Token);
+                    PutAt?.Invoke(id, into.Length);
                 }
                 Saved[id] = request;
                 await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved", ["where"] = "Download/Trey/x" }, _stop.Token);
@@ -269,11 +302,12 @@ internal sealed class TestPhone : IDisposable
 /// <summary>A minimal adb server with one device, leading to the test phone.</summary>
 internal sealed class FakeAdb : IDisposable
 {
-    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    readonly TcpListener _listener;
     readonly int _phone;
 
-    public FakeAdb(int phonePort)
+    public FakeAdb(int phonePort, int port = 0)
     {
+        _listener = new(IPAddress.Loopback, port);
         _phone = phonePort;
         _listener.Start();
         _ = AcceptAsync();

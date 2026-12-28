@@ -12,9 +12,9 @@ sealed class ItemChip : Button
     readonly TextBlock status = Ui.Text("", 11.5, FontWeights.Normal, "Ink2");
     readonly Icon mark = Ui.Icon("Check", 11);
     readonly Button cancel = new() { Margin = new Thickness(0, 4, 4, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
-    readonly DispatcherTimer copied = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly DispatcherTimer flash = new();
     IReadOnlyList<BarItem> set = [];
-    string? pictured;
+    string? pictured, title;
 
     public ItemChip(Island bar)
     {
@@ -24,6 +24,7 @@ sealed class ItemChip : Button
         Style = Ui.Res<Style>("Chip");
         status.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
         name.MaxWidth = 170;
+        name.HorizontalAlignment = HorizontalAlignment.Left;
         status.MaxWidth = 200;
         mark.Margin = new Thickness(0, 1, 4, 0);
         var line = new StackPanel { Orientation = Orientation.Horizontal };
@@ -36,7 +37,7 @@ sealed class ItemChip : Button
         row.Children.Add(well);
         row.Children.Add(text);
         cancel.Style = Ui.Res<Style>("IconButton");
-        cancel.Width = cancel.Height = 22;
+        cancel.Width = cancel.Height = 24;
         cancel.Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3A));
         cancel.Content = Ui.Icon("X", 12);
         Ui.Name(cancel, Words.Cancel, true);
@@ -50,9 +51,10 @@ sealed class ItemChip : Button
         grid.Children.Add(cancel);
         Content = grid;
         MouseEnter += (_, _) => Cancelable();
-        MouseLeave += (_, _) => cancel.Visibility = Visibility.Collapsed;
+        MouseLeave += (_, _) => Cancelable();
+        IsKeyboardFocusWithinChanged += (_, _) => Cancelable();
         Click += (_, _) => Activate();
-        copied.Tick += (_, _) => { copied.Stop(); Show(set); };
+        flash.Tick += (_, _) => { flash.Stop(); Show(set); };
         Ui.Draggable(this, () =>
         {
             var paths = Paths(set);
@@ -67,19 +69,31 @@ sealed class ItemChip : Button
     public static IReadOnlyList<string> Paths(IEnumerable<BarItem> set) =>
         [.. set.Where(i => i.State != ItemState.Moving).Select(i => i.Path).OfType<string>().Where(p => File.Exists(p) || Directory.Exists(p))];
 
-    void Cancelable() => cancel.Visibility = IsMouseOver && set.Any(Words.Unfinished) ? Visibility.Visible : Visibility.Collapsed;
+    void Cancelable() => cancel.Visibility = (IsMouseOver || IsKeyboardFocusWithin) && set.Any(Words.Unfinished) ? Visibility.Visible : Visibility.Collapsed;
 
     void Activate()
     {
         var first = set[0];
-        if (first.Kind == ItemKind.Text && first.Text is string text)
-        {
-            Os.SetText(text);
-            status.Text = Words.Copied;
-            copied.Start();
-        }
+        if (first.Kind == ItemKind.Text && first.Text is string text) CopyText(text);
         else if (first.Kind == ItemKind.Link && first.Text is string link) Os.Open(link);
         else if (Paths(set) is { Count: > 0 } paths) { if (set.Count > 1) Os.ShowInFolder(paths[0]); else Os.Open(paths[0]); }
+        else if (set.Any(i => i.State != ItemState.Moving && i.Path is not null)) Flash(Words.Gone, 2);
+    }
+
+    void CopyText(string text)
+    {
+        if (Os.SetText(text)) Flash(Words.Copied, 1);
+        else bar.Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
+    }
+
+    /// <summary>Stands in the place of the status for a moment.</summary>
+    void Flash(string text, double seconds)
+    {
+        flash.Stop();
+        flash.Interval = TimeSpan.FromSeconds(seconds);
+        flash.Start();
+        status.Text = text;
+        mark.Visibility = Visibility.Collapsed;
     }
 
     void Fill(ContextMenu menu)
@@ -87,7 +101,7 @@ sealed class ItemChip : Button
         menu.Items.Clear();
         var (now, first, paths) = (set, set[0], Paths(set));
         if (now.Count == 1 && first.Kind != ItemKind.Text && (first.Text is not null || paths.Count > 0)) menu.Items.Add(Ui.Item(Words.Open, Activate));
-        if (first.Text is string text) menu.Items.Add(Ui.Item(Words.Copy, () => Os.SetText(text)));
+        if (first.Text is string text) menu.Items.Add(Ui.Item(Words.Copy, () => CopyText(text)));
         else if (paths.Count > 0)
         {
             menu.Items.Add(Ui.Item(Words.Copy, () => Os.SetFiles(paths)));
@@ -102,18 +116,26 @@ sealed class ItemChip : Button
     {
         set = things;
         var first = things[0];
-        name.Text = Words.Title(things);
-        var line = Words.Status(things, bar.Trey.Phone.State == LinkState.Connected);
-        if (!copied.IsEnabled) status.Text = line;
+        var (whole, line) = (Words.Title(things), Words.Status(things, bar.Trey.Phone.State));
+        if (whole != title)
+        {
+            title = whole;
+            name.Text = first.Kind is ItemKind.Text or ItemKind.Link ? whole : Ui.Middle(whole, name.MaxWidth);
+            ToolTip = name.Text == whole ? null : whole;
+        }
         bool busy = things.Any(Words.Unfinished), failed = !busy && things.Any(i => i.State == ItemState.Failed);
         status.Foreground = mark.Brush = Ui.Brush(failed ? "Fail" : "Ink2");
         mark.Data = Ui.Res<Geometry>(failed ? "Icon.TriangleAlert" : first.Direction == Direction.FromPhone ? "Icon.ArrowDown" : busy ? "Icon.ArrowUp" : "Icon.Check");
-        mark.Visibility = things.All(i => i.State == ItemState.Waiting) ? Visibility.Collapsed : Visibility.Visible;
-        Ui.Name(this, $"{name.Text}, {line}");
+        if (!flash.IsEnabled)
+        {
+            status.Text = line;
+            mark.Visibility = things.All(i => i.State == ItemState.Waiting) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        Ui.Name(this, $"{whole}, {line}");
         Cancelable();
         // The first one stays the picture of its batch while the others follow.
         var face = things[^1];
-        var key = $"{face.Id} {face.Path} {face.Thumb?.Length}";
+        var key = $"{face.Id} {face.Path} {face.Thumb?.Length} {Ui.Scale}";
         if (key == pictured) return;
         pictured = key;
         Picture(well, face);

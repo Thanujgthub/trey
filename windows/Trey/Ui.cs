@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Automation;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -40,6 +41,23 @@ static class Ui
     {
         Text = text, FontSize = size, FontWeight = weight, Foreground = Brush(brush), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
     };
+
+    /// <summary>A file name too long for a title: its first 16 characters, or as many as fit, and the last 10, where the ending is.</summary>
+    public static string Middle(string name, double width)
+    {
+        var face = new Typeface(Res<FontFamily>("Font"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
+        // A unit less, because layout rounds to whole pixels.
+        bool Fits(string s) => new FormattedText(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 12.5, Brushes.White, Scale).Width < width - 1;
+        if (Fits(name)) return name;
+        // An emoji or an Indian syllable is several characters: only whole ones are cut off. .NET parts syllables after a virama (4D in each of their blocks).
+        var at = StringInfo.ParseCombiningCharacters(name).Where(i => i == 0 || name[i - 1] is < '\u0900' or > '\u0D7F' || (name[i - 1] & 0x7F) != 0x4D).ToArray();
+        for (int head = Math.Min(16, at.Length - 11); head > 0; head--)
+        {
+            var cut = name[..at[head]].TrimEnd() + "…" + name[at[^10]..].TrimStart();
+            if (Fits(cut)) return cut;
+        }
+        return name;
+    }
 
     /// <summary>Decoded at exactly the pixels shown: the short side fills a square of that size. Null when it is no picture.</summary>
     public static BitmapSource? Picture(byte[] bytes, double pixels)
@@ -88,9 +106,10 @@ static class Ui
         };
     }
 
-    /// <summary>The wheel scrolls sideways and glides to where it was sent.</summary>
+    /// <summary>The wheel scrolls sideways and glides to where it was sent. A finger does, too.</summary>
     public static void WheelSideways(ScrollViewer view)
     {
+        view.PanningMode = PanningMode.HorizontalOnly;
         double target = 0;
         bool running = false;
         TimeSpan last = default;

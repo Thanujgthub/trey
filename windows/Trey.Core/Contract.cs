@@ -39,7 +39,8 @@ public sealed record BarItem
 
     public string? Text { get; init; }
 
-    /// <summary>JPEG sent by the phone. Null for things that start on the laptop.</summary>
+    /// <summary>JPEG sent by the phone, kept as its own file. Null for things that start on the laptop.</summary>
+    [JsonIgnore]
     public byte[]? Thumb { get; init; }
 
     /// <summary>Same value for things put on the bar in one move.</summary>
@@ -108,9 +109,11 @@ public interface ITrey : IAsyncDisposable
     /// <summary>The owner copied text here. Goes quietly to the phone's clipboard if connected and wanted; never queued.</summary>
     void MirrorClipboard(string text);
 
-    /// <summary>The phone sent text for this laptop's clipboard.</summary>
-    event Action<string>? ClipboardArrived;
+    /// <summary>Text its app marks as private, pasted on purpose: only to the phone's clipboard, never shown or kept. False when the phone is away.</summary>
+    bool SendSecret(string text);
 
+    /// <summary>The phone sent text for this laptop's clipboard. True when it is private.</summary>
+    event Action<string, bool>? ClipboardArrived;
 
     /// <summary>One thing, or with a batch id what is left of it.</summary>
     void Cancel(string id);

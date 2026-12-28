@@ -42,7 +42,7 @@ internal sealed class Rig : IAsyncDisposable
     public TreyEngine Start()
     {
         Engine = new TreyEngine(Options);
-        Engine.ClipboardArrived += t => { lock (Clipboard) Clipboard.Add(t); };
+        Engine.ClipboardArrived += (t, secret) => { lock (Clipboard) Clipboard.Add(secret ? "secret " + t : t); };
         Engine.ItemChanged += i => { lock (Changes) Changes.Add(i); };
         Engine.ItemRemoved += i => { lock (Removed) Removed.Add(i); };
         // xunit's own context posts in any order; without one the engine keeps events in order.

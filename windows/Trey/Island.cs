@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -10,6 +13,12 @@ using Trey.Views;
 namespace Trey;
 
 enum BarState { Hidden, Tucked, Rest, Live, Drop, Open, Find, Compare, Settings }
+
+/// <summary>Something short the bar says for a moment.</summary>
+sealed record Note(string Title, string? Sub, bool Fail)
+{
+    public string Line => Fail && Sub is not null ? $"{Title}. {Sub}" : Title;
+}
 
 /// <summary>The bar itself: decides its state in one place, moves the shape, shows the right view.</summary>
 sealed class Island : Grid
@@ -52,11 +61,16 @@ sealed class Island : Grid
     ContextMenu? menu;
 
     readonly Dictionary<string, ItemState> seen = [];
-    readonly HashSet<string> crossing = [];
-    DateTime holdUntil, clipUntil;
-    string? clip;
+    /// <summary>BarItem.Thing of what Live shows, and of what is told as soon as nothing of it moves.</summary>
+    readonly HashSet<string> crossing = [], due = [];
+    /// <summary>Failed since the bar was last open.</summary>
+    readonly HashSet<string> missed = [];
+    IReadOnlyList<BarItem> crossed = [];
+    bool running, again;
+    DateTime holdUntil, noteUntil;
+    public Note? Note { get; private set; }
 
-    readonly DispatcherTimer openTimer = new() { Interval = TimeSpan.FromMilliseconds(160) };
+    readonly DispatcherTimer openTimer = new();
     readonly DispatcherTimer closeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     readonly DispatcherTimer holdTimer = new();
     readonly DispatcherTimer dragGone = new() { Interval = TimeSpan.FromMilliseconds(80) };
@@ -116,7 +130,7 @@ sealed class Island : Grid
         foreach (var item in trey.Items)
         {
             seen[item.Id] = item.State;
-            if (item.State == ItemState.Moving) crossing.Add(item.Id);
+            if (item.State == ItemState.Moving) crossing.Add(item.Thing);
         }
 
         openTimer.Tick += (_, _) => { openTimer.Stop(); SetOpen(true); };
@@ -129,16 +143,14 @@ sealed class Island : Grid
         trey.PhoneChanged += () => { open.ShowPhone(); settings.Show(); ShowItems(); };
         trey.ShotsChanged += () => { open.ShowShots(); Update(); };
         trey.ItemChanged += OnItem;
-        trey.ItemRemoved += id => { seen.Remove(id); crossing.Remove(id); ShowItems(); };
+        trey.ItemRemoved += id => { seen.Remove(id); missed.Remove(id); ShowItems(); };
         trey.FoundChanged += Update;
-        trey.PairingChanged += Update;
-        trey.SettingsChanged += () => { settings.Show(); open.ShowShots(); Update(); };
-        trey.ClipboardArrived += text =>
+        trey.PairingChanged += () => { again &= trey.Pairing.Step != PairStep.Done; Update(); };
+        trey.SettingsChanged += () => { settings.Show(); open.ShowPhone(); Update(); };
+        trey.ClipboardArrived += (text, secret) =>
         {
-            Os.SetText(text);
-            clip = text;
-            clipUntil = DateTime.UtcNow.AddSeconds(2);
-            Update();
+            if (Os.SetText(text, secret)) Say(Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), seconds: 2);
+            else Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
         };
 
         MouseEnter += (_, _) => Pointer(true);
@@ -146,6 +158,7 @@ sealed class Island : Grid
         MouseLeftButtonDown += Pressed;
         MouseMove += Dragged;
         MouseLeftButtonUp += Released;
+        LostMouseCapture += (_, e) => { if (e.OriginalSource == this) LetGo(); };
         AllowDrop = true;
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
@@ -170,6 +183,7 @@ sealed class Island : Grid
     public void Resize(double screenWidth)
     {
         screen = screenWidth;
+        open.ShowShots();
         Update();
     }
 
@@ -180,47 +194,65 @@ sealed class Island : Grid
         if (dragOver || leaving && State == BarState.Drop) return BarState.Drop;
         if (front == Front.FullScreen) return BarState.Hidden;
         if (Trey.Pairing.Step == PairStep.Compare) return BarState.Compare;
-        if (wantOpen) return wantSettings ? BarState.Settings : Trey.Phone.State == LinkState.Unpaired ? BarState.Find : BarState.Open;
+        if (wantOpen)
+            return wantSettings ? BarState.Settings
+                : again || Trey.Phone is { State: LinkState.Unpaired } or { Trouble: "unpaired" } ? BarState.Find : BarState.Open;
         if (LiveNow()) return BarState.Live;
         return front == Front.Maximized ? BarState.Tucked : BarState.Rest;
     }
 
     bool LiveNow()
     {
-        var now = DateTime.UtcNow;
-        if (now >= clipUntil) clip = null;
-        bool moving = Trey.Items.Any(i => i.State == ItemState.Moving && crossing.Contains(i.Id));
+        crossed = [.. Trey.Items.Where(i => crossing.Contains(i.Thing))];
+        running = Words.Runs(crossed, Trey.Phone.State);
         // The pointer resting on a finished one keeps it, so it can be dragged away.
-        bool held = now < holdUntil || IsMouseOver && State == BarState.Live || dragOut && State == BarState.Live;
-        if (!moving && !held && clip is null) crossing.Clear();
-        return clip is not null || crossing.Count > 0 && (moving || held);
+        bool held = DateTime.UtcNow < holdUntil || IsMouseOver && State == BarState.Live || dragOut && State == BarState.Live;
+        if (!running && !held && Note is null) crossing.Clear();
+        return Note is not null || crossed.Count > 0 && (running || held);
     }
 
     public void Update()
     {
+        var p = Trey.Phone;
+        if (Note is not null && DateTime.UtcNow >= noteUntil)
+        {
+            Note = null;
+            open.ShowPhone();
+        }
+        Settle();
+        // Stays until the bar closes: what was found comes and goes. The cable also shows a phone that is known.
+        again = wantOpen && p.State == LinkState.Searching && (again || Trey.Found.Any(f => f.Id != "cable"));
         var state = Decide();
         bool changed = state != State;
         if (changed)
         {
-            if (state is BarState.Open && State is not BarState.Settings) { open.Rewind(); open.ShowItems(); Trey.Nudge(); }
+            if (state is BarState.Open)
+            {
+                if (State is not BarState.Settings) { open.Rewind(); Trey.Nudge(); }
+                open.ShowItems();
+            }
             if (state != BarState.Find) pair.Typing(false);
+            static bool Closed(BarState s) => s is BarState.Hidden or BarState.Tucked or BarState.Rest or BarState.Live;
+            if (Closed(state)) GiveKeysBack();
+            else if (Closed(State)) pair.Opened();
+            if (state == BarState.Compare) Tell($"{Words.CompareTitle} {Words.Code(Trey.Pairing.Code ?? "")}");
             minute.IsEnabled = state == BarState.Open;
             State = state;
         }
-        bool wantFind = state == BarState.Find;
+        bool wantFind = state == BarState.Find || state == BarState.Open && p.State == LinkState.Searching;
         if (wantFind != finding)
         {
             finding = wantFind;
             if (finding) Trey.StartFinding(); else Trey.StopFinding();
         }
 
-        var p = Trey.Phone;
-        bool on = p.State == LinkState.Connected;
-        tuckedLine.Fill = Ui.Brush(on ? "Live" : "Ink3");
-        restDot.Fill = on ? Ui.Brush("Live") : null;
-        restDot.Stroke = on ? null : Ui.Brush("Ink3");
+        if (state is BarState.Open or BarState.Find) missed.Clear();
+        bool on = p.State == LinkState.Connected, fail = missed.Count > 0;
+        tuckedLine.Fill = Ui.Brush(fail ? "Fail" : on ? "Live" : "Ink3");
+        restDot.Fill = fail || on ? tuckedLine.Fill : null;
+        restDot.Stroke = fail || on ? null : Ui.Brush("Ink3");
         restPhone.Brush = Ui.Brush(on ? "Ink" : "Ink3");
-        restBattery.Text = on && p.Battery is int b ? b.ToString() : "";
+        restBattery.Text = on && p.Battery is int b ? $"{b}%" : "";
         restBattery.Visibility = restBattery.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         FrameworkElement? view = state switch
@@ -234,7 +266,7 @@ sealed class Island : Grid
             BarState.Settings => settings,
             _ => null,
         };
-        if (state == BarState.Live) live.Show([.. Trey.Items.Where(i => crossing.Contains(i.Id))], clip);
+        if (state == BarState.Live) live.Show(crossed, running, Note);
         if (view == pair) pair.Show(state == BarState.Compare);
         if (view != shown)
         {
@@ -264,22 +296,34 @@ sealed class Island : Grid
         s.Target = shoulder;
         Place(width, shoulder);
 
-        System.Windows.Automation.AutomationProperties.SetName(this, Words.BarName(state, p));
-        var until = new[] { holdUntil, clipUntil }.Where(t => t > DateTime.UtcNow).DefaultIfEmpty().Min();
+        if (Host is { } window) AutomationProperties.SetName(window, Words.BarName(state, p, fail));
+        var now = DateTime.UtcNow;
+        var until = new[] { holdUntil, noteUntil, due.Count > 0 ? now.AddSeconds(1) : default }.Where(t => t > now).DefaultIfEmpty().Min();
         holdTimer.Stop();
         if (until != default)
         {
-            holdTimer.Interval = until - DateTime.UtcNow + TimeSpan.FromMilliseconds(15);
+            holdTimer.Interval = until - now + TimeSpan.FromMilliseconds(15);
             holdTimer.Start();
         }
         Animate();
     }
 
+    double Center(double half) => Math.Clamp((moving ?? Trey.Settings.BarPosition) * screen, half, Math.Max(half, screen - half));
+
+    /// <summary>Left and right edge of the resting bar, in pixels.</summary>
+    public (int, int) RestPlace
+    {
+        get
+        {
+            const double half = 104 / 2 + 7;
+            return ((int)((Center(half) - half) * Ui.Scale), (int)Math.Ceiling((Center(half) + half) * Ui.Scale));
+        }
+    }
+
     void Place(double width, double shoulder)
     {
-        double center = (moving ?? Trey.Settings.BarPosition) * screen, half = width / 2 + shoulder;
-        double left = Snapped(Math.Clamp(center - CanvasWidth / 2, 0, Math.Max(0, screen - CanvasWidth)));
-        cx.Target = Math.Clamp(center, half, Math.Max(half, screen - half)) - left;
+        double left = Snapped(Math.Clamp((moving ?? Trey.Settings.BarPosition) * screen - CanvasWidth / 2, 0, Math.Max(0, screen - CanvasWidth)));
+        cx.Target = Center(width / 2 + shoulder) - left;
         if (left == WindowLeft) return;
         // The window jumps, the bar stays where it was on screen and springs from there.
         cx.Value += WindowLeft - left;
@@ -339,10 +383,18 @@ sealed class Island : Grid
         Draw(1);
     }
 
+    (double, double, double, double, double) drawn;
+
     void Draw(double dt)
     {
-        fill.Data = content.Clip = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, true);
-        hair.Data = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, false, 0.4);
+        // A new clip draws the whole bar again, so only when the shape moved.
+        var shape = (cx.Value, w.Value, h.Value, r.Value, s.Value);
+        if (shape != drawn)
+        {
+            drawn = shape;
+            fill.Data = content.Clip = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, true);
+            hair.Data = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, false, 0.4);
+        }
         shownFor += dt;
         live.Lift = lift.Value;
         foreach (var view in alpha.Keys.ToList())
@@ -366,6 +418,13 @@ sealed class Island : Grid
     void Send(Incoming what, BitmapSource? picture)
     {
         if (what.IsEmpty) return;
+        if (what.Secret)
+        {
+            bool sent = Trey.SendSecret(what.Text!);
+            if (sent) Fly(null, "Type");
+            Say(sent ? Words.OnClipboard : Words.CouldNotSend, null, !sent);
+            return;
+        }
         Fly(picture, what.Files.Count > 0 ? "File" : "Type");
         if (what.Files.Count > 0) Trey.SendFiles(what.Files);
         else Trey.SendText(what.Text!);
@@ -405,42 +464,82 @@ sealed class Island : Grid
 
     void OnItem(BarItem item)
     {
-        bool known = seen.TryGetValue(item.Id, out var before);
+        bool same = seen.TryGetValue(item.Id, out var before) && before == item.State;
         seen[item.Id] = item.State;
-        if (item.State == ItemState.Moving) crossing.Add(item.Id);
-        else if ((!known || before != item.State) && item.State is ItemState.Done or ItemState.Failed && !wantOpen)
+        if (item.State == ItemState.Moving) crossing.Add(item.Thing);
+        if (!same)
         {
-            crossing.Add(item.Id);
-            bool came = item.Direction == Direction.FromPhone;
-            var until = DateTime.UtcNow.AddSeconds(came || item.State == ItemState.Failed ? 5 : 2);
-            if (until > holdUntil) holdUntil = until;
-            if (came && item.State == ItemState.Done && !Reduced)
-            {
-                lift.Tune(0.34, 0.86);
-                lift.Value = -56;
-            }
+            due.Add(item.Thing);
+            if (item.State == ItemState.Failed) missed.Add(item.Id); else missed.Remove(item.Id);
         }
         ShowItems();
     }
 
-    bool stale;
+    /// <summary>A thing nothing of which moves any more is told once, and the closed bar shows it for a while.</summary>
+    void Settle()
+    {
+        var link = Trey.Phone.State;
+        foreach (var thing in due.ToList())
+        {
+            if (Words.Runs(Trey.Items.Where(i => i.Thing == thing), link)) continue;
+            due.Remove(thing);
+            var set = Trey.Items.Where(i => i.Thing == thing).ToList();
+            if (set.Count == 0) continue;
+            bool came = set[0].Direction == Direction.FromPhone;
+            // Text from the phone is on the clipboard, which was said already.
+            if (!came || set[0].Text is null) Tell($"{Words.Title(set)}, {Words.Ended(set, link)}");
+            if (wantOpen) continue;
+            crossing.Add(thing);
+            var until = DateTime.UtcNow.AddSeconds(came || set.Any(i => i.State != ItemState.Done) ? 5 : 2);
+            if (until > holdUntil) holdUntil = until;
+            landed |= came && set.Any(i => i.State == ItemState.Done);
+        }
+        // Things sent together come down once, when all of them are here.
+        if (!landed || Trey.Items.Any(i => i.Direction == Direction.FromPhone && Words.Unfinished(i))) return;
+        landed = false;
+        if (Reduced) return;
+        lift.Tune(0.34, 0.86);
+        lift.Value = -56;
+    }
 
-    /// <summary>Once for all changes since the last frame: a folder of thousands of files makes thousands of them.</summary>
-    void ShowItems()
+    /// <summary>In the header while the bar is open, else as a small live bar.</summary>
+    public void Say(string title, string? sub = null, bool fail = false, double seconds = 3)
+    {
+        Note = new Note(title, sub, fail);
+        noteUntil = DateTime.UtcNow.AddSeconds(seconds);
+        Tell(sub is null or Words.Private ? title : $"{title}, {sub}");
+        open.ShowPhone();
+        Update();
+    }
+
+    /// <summary>For a screen reader: the bar never has the keyboard by itself, so nothing else would be read.</summary>
+    void Tell(string text)
+    {
+        if (Host is not { } window || !AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        UIElementAutomationPeer.CreatePeerForElement(window).RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.All, text, "Trey");
+    }
+
+    bool stale, landed;
+    long refreshed;
+
+    /// <summary>At most ten times a second: a folder of thousands of files makes thousands of changes.</summary>
+    async void ShowItems()
     {
         if (stale) return;
         stale = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-        {
-            stale = false;
-            if (State == BarState.Open) open.ShowItems();
-            Update();
-        });
+        if (refreshed + 100 - Environment.TickCount64 is > 0 and var wait) await Task.Delay((int)wait);
+        // After clicks and frames: they come first when there is a lot to go through.
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        stale = false;
+        refreshed = Environment.TickCount64;
+        if (State == BarState.Open) open.ShowItems();
+        Update();
     }
 
     // ---- pointer ----
 
     bool Held => menu is not null || dragOut || modal;
+    Point restAt;
 
     public void Pointer(bool over)
     {
@@ -449,17 +548,26 @@ sealed class Island : Grid
         if (over)
         {
             // A finished transfer must stay as it is under the pointer, or it could not be dragged out.
-            bool finished = State == BarState.Live && !Trey.Items.Any(i => i.State == ItemState.Moving);
-            if (!wantOpen && !finished && down is null) openTimer.Start();
+            bool finished = State == BarState.Live && !running;
+            if (!wantOpen && !finished && down is null) Rests(Mouse.GetPosition(this));
         }
         else closeTimer.Start();
+    }
+
+    /// <summary>Opens unless the pointer goes on. Over a window's tabs it has to rest longer: it is mostly on its way to them.</summary>
+    void Rests(Point at)
+    {
+        restAt = at;
+        openTimer.Stop();
+        openTimer.Interval = TimeSpan.FromMilliseconds(State == BarState.Tucked ? 400 : 160);
+        openTimer.Start();
     }
 
     void CloseIfGone()
     {
         if (Held) return;
         closeTimer.Stop();
-        if (IsMouseOver || pair.IsKeyboardFocusWithin) return;
+        if (IsMouseOver || Active) return;
         if (State == BarState.Live) holdUntil = DateTime.UtcNow.AddSeconds(0.4);
         SetOpen(false);
     }
@@ -485,6 +593,21 @@ sealed class Island : Grid
         Update();
     }
 
+    /// <summary>Trey was started once more: show where it is, for a moment or as long as the keyboard is in it.</summary>
+    public async void Greet()
+    {
+        SetOpen(true);
+        if (shown is not null)
+        {
+            TakeKeys();
+            // Shown for the first time it has no buttons before it was measured.
+            shown.UpdateLayout();
+            shown.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+        await Task.Delay(5000);
+        if (Trey.Phone.State != LinkState.Unpaired) CloseIfGone();
+    }
+
     public void ShowSettings(bool on)
     {
         wantSettings = on;
@@ -496,7 +619,7 @@ sealed class Island : Grid
     public void SetFront(Front value)
     {
         front = value;
-        if (value != Front.Normal && !IsMouseOver) wantOpen = wantSettings = false;
+        if (value != Front.Normal && !IsMouseOver && !Active) wantOpen = wantSettings = false;
         Update();
     }
 
@@ -521,11 +644,14 @@ sealed class Island : Grid
 
     public void Modal(Action dialog)
     {
+        bool had = Active;
         modal = true;
+        RememberKeys();
         try { dialog(); }
         finally
         {
             modal = false;
+            if (!had) GiveKeysBack();
             if (!IsMouseOver) closeTimer.Start();
         }
     }
@@ -542,6 +668,43 @@ sealed class Island : Grid
         }
     }
 
+    // ---- keyboard ----
+
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(nint window, out int process);
+
+    nint keys;
+
+    Window? Host => Window.GetWindow(this);
+    bool Active => Host?.IsActive == true;
+
+    /// <summary>The bar has the keyboard only when it was asked for, and whoever had it goes on typing afterwards.</summary>
+    public void TakeKeys()
+    {
+        RememberKeys();
+        Host?.Activate();
+    }
+
+    void RememberKeys()
+    {
+        var window = GetForegroundWindow();
+        GetWindowThreadProcessId(window, out int process);
+        if (process != Environment.ProcessId) keys = window;
+    }
+
+    void GiveKeysBack()
+    {
+        if (keys != 0 && Active) SetForegroundWindow(keys);
+        keys = 0;
+    }
+
+    /// <summary>The owner went on in another window.</summary>
+    public void KeysGone()
+    {
+        if (wantOpen && !IsMouseOver) closeTimer.Start();
+    }
+
     // ---- click and sideways move ----
 
     double? down, moving;
@@ -549,14 +712,14 @@ sealed class Island : Grid
 
     // WPF's own mouse position is relative to the window, which moves during the drag.
     struct Pixel { public int X, Y; }
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetCursorPos(out Pixel point);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Pixel point);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     static double ScreenX() { GetCursorPos(out var p); return p.X / Ui.Scale; }
 
     void Pressed(object sender, MouseButtonEventArgs e)
     {
-        // The open bar is moved by its header.
-        if (State is not (BarState.Tucked or BarState.Rest) && e.GetPosition(this).Y > 48) return;
+        // What just crossed is dragged out of the live bar. The open bar is moved by its header.
+        if (State == BarState.Live || State is not (BarState.Tucked or BarState.Rest) && e.GetPosition(this).Y > 48) return;
         down = ScreenX();
         downCenter = cx.Value + WindowLeft;
         openTimer.Stop();
@@ -565,6 +728,7 @@ sealed class Island : Grid
 
     void Dragged(object sender, MouseEventArgs e)
     {
+        if (openTimer.IsEnabled && e.GetPosition(this) is var at && (at - restAt).Length > 4) Rests(at);
         if (down is not double from || e.LeftButton != MouseButtonState.Pressed) return;
         double delta = ScreenX() - from;
         if (moving is null && Math.Abs(delta) < 6) return;
@@ -576,15 +740,22 @@ sealed class Island : Grid
 
     void Released(object sender, MouseButtonEventArgs e)
     {
-        bool wasDown = down is not null;
+        bool moved = moving is not null;
+        LetGo();
+        if (!moved && !wantOpen) { openTimer.Stop(); SetOpen(true); }
+    }
+
+    /// <summary>The press is over. Its release can also go to another window.</summary>
+    void LetGo()
+    {
+        if (down is null) return;
         down = null;
-        if (wasDown) ReleaseMouseCapture();
         if (moving is double place)
         {
             Trey.Update(Trey.Settings with { BarPosition = place });
             moving = null;
         }
-        else if (!wantOpen) { openTimer.Stop(); SetOpen(true); }
+        ReleaseMouseCapture();
     }
 
     // ---- drop ----
@@ -599,15 +770,13 @@ sealed class Island : Grid
         Os.Guard(() => peek = Os.Peek(e.Data));
         if (!peek.CanSend) return;
         e.Effects = DragDropEffects.Copy;
-        drop.Show(peek.IsText ? Words.Text : Words.DropInfo(peek.Count, peek.Bytes));
-        if (dragOver) return;
-        dragOver = true;
-        Update();
+        ShowDrop(peek);
     }
 
-    public void ShowDrop(string info)
+    public void ShowDrop(DropPeek peek)
     {
-        drop.Show(info);
+        drop.Show(Words.DropInfo(peek, Trey.Phone.State));
+        if (dragOver) return;
         dragOver = true;
         Update();
     }
@@ -623,7 +792,8 @@ sealed class Island : Grid
         e.Effects = what.IsEmpty ? DragDropEffects.None : DragDropEffects.Copy;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            Os.Guard(() => Send(what));
+            if (what.IsEmpty) Say(Words.CouldNotRead, Words.SaveFirst, true);
+            else Os.Guard(() => Send(what));
             dragOver = false;
             Update();
         });

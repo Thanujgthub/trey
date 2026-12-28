@@ -14,7 +14,7 @@ public sealed class TreyEngine : ITrey
     readonly Lock _gate = new();
     readonly Timer _debounce;
     readonly AdbServer _adb;
-    Task _sending = Task.CompletedTask;
+    Task _sending = Task.CompletedTask, _texts = Task.CompletedTask;
     int _checkingLane;
     long _laneChecked;
     bool _started, _disposed;
@@ -38,7 +38,6 @@ public sealed class TreyEngine : ITrey
         ShotRoll = new Shots(this);
         Pairer = new Pairing(this);
         Phone = new PhoneInfo(Peer is null ? LinkState.Unpaired : LinkState.Searching, Peer?.Name, null, false, Lane.None, false);
-        Store.Clean(ItemList.Unfinished().Select(e => e.Item.Path).OfType<string>());
         _debounce = new Timer(_ =>
         {
             Lanes.Forget();
@@ -73,7 +72,7 @@ public sealed class TreyEngine : ITrey
     public event Action? PhoneChanged;
     public event Action<BarItem>? ItemChanged;
     public event Action<string>? ItemRemoved;
-    public event Action<string>? ClipboardArrived;
+    public event Action<string, bool>? ClipboardArrived;
     public event Action? ShotsChanged;
     public event Action? FoundChanged;
     public event Action? PairingChanged;
@@ -99,6 +98,21 @@ public sealed class TreyEngine : ITrey
         task.ContinueWith(t => _running.TryRemove(t, out _), TaskScheduler.Default);
     }
 
+    /// <summary>For texts, one after the other: the phone's clipboard ends with the newest.</summary>
+    void InOrder(Func<Task> send)
+    {
+        lock (_gate)
+        {
+            var last = _texts;
+            _texts = Task.Run(async () =>
+            {
+                await last;
+                try { await send(); }
+                catch (Exception e) { Store.Log("text", e); }
+            });
+        }
+    }
+
     internal static string NewId(string prefix) => prefix + "-" + Guid.NewGuid().ToString("N");
 
     public void Start()
@@ -112,6 +126,14 @@ public sealed class TreyEngine : ITrey
         NetworkChange.NetworkAddressChanged += OnNetwork;
         NetworkChange.NetworkAvailabilityChanged += OnNetwork;
         Run(() => Link.RunAsync(Stopping));
+        Run(async () =>
+        {
+            // A laptop that only sleeps would never clean up otherwise.
+            using var day = new PeriodicTimer(TimeSpan.FromDays(1));
+            do Store.Clean(Items.Where(i => i.State != ItemState.Done).Select(i => i.Path).OfType<string>(),
+                Transfers.PartialFolder(Settings.ReceivedFolder), id => ItemList.Find(id) is not null);
+            while (await day.WaitForNextTickAsync(Stopping));
+        });
     }
 
     void OnNetwork(object? sender, EventArgs e)
@@ -152,9 +174,12 @@ public sealed class TreyEngine : ITrey
         Lanes.Forget();
         OnStatus(welcome, via, newLink: true);
         SetPhone(p => p with { State = LinkState.Connected, Lane = lane, Trouble = null });
-        foreach (var id in ItemList.TakeOwed()) Run(() => SendCancelAsync(id));
-        foreach (var entry in ItemList.Unfinished())
-            if (entry.Item.Kind is ItemKind.Text or ItemKind.Link) SendShare(entry.Item);
+        InOrder(async () =>
+        {
+            foreach (var id in ItemList.Owed()) await SendCancelAsync(id);
+            foreach (var entry in ItemList.Unfinished())
+                if (entry.Item.Kind is ItemKind.Text or ItemKind.Link) await ShareAsync(entry.Item);
+        });
         Transfers.Pump();
     }
 
@@ -163,6 +188,7 @@ public sealed class TreyEngine : ITrey
         lock (_gate)
         {
             if (Peer is not { } peer) return;
+            var before = (peer.Name, peer.Port, string.Join(' ', peer.Addresses));
             var name = status.Str("name");
             if (name.Length > 0) peer.Name = name;
             if (status.Num("port") is > 0 and < 65536) peer.Port = (int)status.Num("port");
@@ -171,7 +197,7 @@ public sealed class TreyEngine : ITrey
                 .Select(a => $"{a}:{peer.Port}");
             if (via?.Ip is { } connected && !IPAddress.IsLoopback(connected.Address)) addresses = addresses.Prepend(connected.ToString());
             peer.Addresses = [.. addresses.Concat(peer.Addresses).Distinct().Take(8)];
-            Store.Save("peer.json", peer);
+            if (before != (peer.Name, peer.Port, string.Join(' ', peer.Addresses))) Store.Save("peer.json", peer);
         }
         var photos = status.Bool("photos");
         SetPhone(p => p with
@@ -235,7 +261,7 @@ public sealed class TreyEngine : ITrey
                 Transfers.Cancel(id);
                 break;
             case "cancel" when Wire.IsId(id): Stop(id, failedToo: true); break;
-            case "text" when Wire.IsId(id): OnText(m.Str("text"), m.Str("how"), id); break;
+            case "text" when Wire.IsId(id): OnText(m.Str("text"), m.Str("how"), m.Bool("secret"), id); break;
             case "shots": ShotRoll.OnShots(m); break;
             case "shot.new": ShotRoll.OnNew(m); break;
             case "shot.gone": ShotRoll.OnGone(m); break;
@@ -245,6 +271,8 @@ public sealed class TreyEngine : ITrey
 
     void OnOffer(JsonObject m, string id)
     {
+        var batch = m["batch"] as JsonObject;
+        if (ItemList.Cancelled(id, batch?.Str("id"))) { Reply("cancel", id); return; }
         if (Store.IsDone(id)) { Reply("got", id); return; }
         var (size, mtime) = (m.Num("size"), m.Num("mtime"));
         if (size < 0) { Reply("failed", id, "bad"); return; }
@@ -252,19 +280,14 @@ public sealed class TreyEngine : ITrey
         {
             if (known.Item.Direction != Direction.FromPhone) return;
             if (known.Item.State == ItemState.Failed) Reply("failed", id, known.Item.Why);
-            else if (size != known.Item.Size || mtime != known.Mtime)
-            {
-                Transfers.Cancel(id);
-                DeletePartial(known);
-                known.Mtime = mtime;
-                ItemList.Update(id, i => i with { Size = size, Done = 0 });
-            }
+            else if (known.Item.State == ItemState.Done) Reply("got", id);
+            // The next attempt sees that it is another version and starts over.
+            else if (size != known.Item.Size || mtime != known.Mtime) Transfers.Cancel(id);
         }
         else
         {
             var mime = m.Str("mime");
             var thumb = m.Base64("thumb");
-            var batch = m["batch"] as JsonObject;
             ItemList.Add(new Entry
             {
                 Item = new BarItem
@@ -294,7 +317,7 @@ public sealed class TreyEngine : ITrey
         };
     }
 
-    void OnText(string text, string how, string id)
+    void OnText(string text, string how, bool secret, string id)
     {
         if (how == "share")
         {
@@ -305,16 +328,16 @@ public sealed class TreyEngine : ITrey
             Reply("got", id);
         }
         else if (how != "copy") return;
-        Events.Post(() => ClipboardArrived?.Invoke(text));
+        Events.Post(() => ClipboardArrived?.Invoke(text, secret));
     }
 
     static JsonObject TextMessage(string id, string text, string how) => new() { ["t"] = "text", ["id"] = id, ["text"] = text, ["how"] = how };
 
-    void SendShare(BarItem item) => Run(async () =>
+    async Task ShareAsync(BarItem item)
     {
         try { await Link.SendAsync(TextMessage(item.Id, item.Text ?? "", "share")); }
         catch (InvalidDataException) { ItemList.Update(item.Id, i => i with { State = ItemState.Failed, Why = "bad" }); }
-    });
+    }
 
     public void SendText(string text)
     {
@@ -325,14 +348,24 @@ public sealed class TreyEngine : ITrey
         ItemList.Add(new Entry { Item = item });
         Link.Poke();
         Link.Wake();
-        if (item.State == ItemState.Waiting && Link.Connected) SendShare(item);
+        if (item.State == ItemState.Waiting && Link.Connected) InOrder(() => ShareAsync(item));
     }
 
     public void MirrorClipboard(string text)
     {
         if (!Settings.MirrorClipboard || !Link.Connected || string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > ClipboardMax) return;
         Link.Poke();
-        Run(() => Link.SendAsync(TextMessage(NewId("c"), text, "copy")));
+        InOrder(() => Link.SendAsync(TextMessage(NewId("c"), text, "copy")));
+    }
+
+    public bool SendSecret(string text)
+    {
+        if (!Link.Connected || string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > ClipboardMax) return false;
+        var message = TextMessage(NewId("c"), text, "copy");
+        message["secret"] = true;
+        Link.Poke();
+        InOrder(() => Link.SendAsync(message));
+        return true;
     }
 
     public void SendFiles(IReadOnlyList<string> paths)
@@ -347,11 +380,22 @@ public sealed class TreyEngine : ITrey
         Link.Wake();
     }
 
+    IEnumerable<Source> Files(string path)
+    {
+        try { return [.. Sources.Expand(path)]; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Shows up on the bar as one thing that failed, instead of nothing at all.
+            Store.Log("list", e);
+            return [new Source(path, "")];
+        }
+    }
+
     void Queue(string[] paths)
     {
         try
         {
-            var files = paths.SelectMany(Sources.Expand).ToArray();
+            var files = paths.SelectMany(Files).ToArray();
             var batch = NewId("b");
             for (var n = 0; n < files.Length; n++)
             {
@@ -376,55 +420,52 @@ public sealed class TreyEngine : ITrey
                     },
                     Mime = mime, Dir = dir, Mtime = mtime, BatchN = n + 1,
                 });
+                if (ItemList.Cancelled(batch)) return;
+                if (n % 100 == 0) Transfers.Pump();
             }
             Transfers.Pump();
         }
         catch (Exception e) { Store.Log("send files", e); }
     }
 
-    void DeletePartial(Entry entry)
+    /// <summary>Stops one thing, or what is left of a batch, for good: off the bar, partial data gone.</summary>
+    void Stop(string id, bool failedToo = false)
     {
-        if (entry.Item.Direction == Direction.FromPhone && entry.PartFolder is { } folder)
-            Store.TryDelete(Path.Combine(Transfers.PartialFolder(folder), entry.Item.Id));
-    }
-
-    /// <summary>Stops a thing for good: off the bar, partial data gone.</summary>
-    void Discard(string id)
-    {
-        if (ItemList.Remove(id) is not { } entry) return;
-        Transfers.Cancel(id);
-        if (entry.Item.Direction == Direction.FromPhone) Store.MarkDone(id);
-        // The running download may hold the file for a moment; it is opened with delete sharing.
-        DeletePartial(entry);
-    }
-
-    /// <summary>One thing, or what is left of a batch.</summary>
-    bool Stop(string id, bool failedToo = false)
-    {
-        var these = ItemList.Items.Where(i => (i.Id == id || i.Batch == id)
-            && (i.State is ItemState.Waiting or ItemState.Moving || failedToo && i.Id == id && i.State == ItemState.Failed)).ToList();
-        foreach (var item in these) Discard(item.Id);
-        return these.Count > 0;
+        foreach (var item in ItemList.Items.Where(i => (i.Id == id || i.Batch == id)
+            && (i.State is ItemState.Waiting or ItemState.Moving || failedToo && i.Id == id && i.State == ItemState.Failed)))
+        {
+            ItemList.Remove(item.Id);
+            Transfers.Cancel(item.Id);
+        }
     }
 
     public void Cancel(string id)
     {
-        if (Stop(id)) Run(() => SendCancelAsync(id));
+        var these = ItemList.Items.Where(i => i.Id == id || i.Batch == id).ToList();
+        // Of a batch more may still come: from the folder being read, from the phone.
+        var coming = these.Count > 0 && these[0].Batch == id && these.Count < these[0].BatchOf;
+        if (!coming && !these.Any(i => i.State is ItemState.Waiting or ItemState.Moving)) return;
+        // Remembered first, so nothing of it comes back.
+        ItemList.Owe(id);
+        Stop(id);
+        Run(() => SendCancelAsync(id));
     }
 
-    /// <summary>Later, if the phone is away now.</summary>
-    internal async Task SendCancelAsync(string id)
-    {
-        if (!await Link.SendAsync(new JsonObject { ["t"] = "cancel", ["id"] = id })) ItemList.Owe(id);
-    }
+    internal Task SendCancelAsync(string id) => Link.SendAsync(new JsonObject { ["t"] = "cancel", ["id"] = id });
 
     public void Retry(string itemId)
     {
-        if (ItemList.Find(itemId) is not { Item.State: ItemState.Failed }) return;
+        if (ItemList.Find(itemId) is not { Item.State: ItemState.Failed } entry) return;
+        if (entry.PartFolder != Settings.ReceivedFolder)
+        {
+            // The owner chose another folder since: perhaps because the old one was the trouble.
+            entry.DeletePartial(Store);
+            entry.PartFolder = null;
+        }
         ItemList.Update(itemId, i => i with { State = ItemState.Waiting, Why = null, Done = 0 });
         Link.Poke();
         Link.Wake();
-        if (ItemList.Find(itemId)?.Item is { Kind: ItemKind.Text or ItemKind.Link } text) SendShare(text);
+        if (entry.Item is { Kind: ItemKind.Text or ItemKind.Link } text) InOrder(() => ShareAsync(text));
         Transfers.Pump();
     }
 
@@ -474,7 +515,7 @@ public sealed class TreyEngine : ITrey
             Peer = null;
             Store.Delete("peer.json");
         }
-        ItemList.TakeOwed();
+        ItemList.DropOwed();
         ShotRoll.Forget();
         Lanes.Forget();
         SetPhone(_ => new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false));

@@ -78,15 +78,15 @@ Messages on the link, any time, either direction unless marked:
 | `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` | the phone put a file on the bar, fetch it |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
-| `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Made while the link is down, it is sent after the next `welcome` |
-| `text` | both | `id text how` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item) |
+| `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
+| `text` | both | `id text how` `secret?` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item). `secret:true` comes with `copy` only: its app marked it as private, so the receiver marks it too, never shows it and keeps it nowhere else |
 | `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
 | `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
 | `shot.new` | P→L | `items` | new photos or videos just appeared |
 | `shot.gone` | P→L | `ids` | these no longer exist |
 | `forget` | both | | unpair: both sides delete the other's pin and close |
 
-**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only.
+**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, not even a part of a frame, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only. It does the same whenever its network changes.
 
 **A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. Newest first.
 
@@ -122,7 +122,8 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 - Instead of `go` the phone may answer `saved` (it already has this id complete) or `no` with a `why`.
 - `offset` is how much of this id the phone already holds. The laptop continues from there.
 - `dir` is a relative folder with `/`, for dropped folders. `batch` as above, optional.
-- Sizes are exact. Zero is a valid size.
+- Sizes are exact. Zero is a valid size. `mtime` is never negative.
+- Before the last part the laptop looks whether the file changed meanwhile. If so it closes the pipe, cancels this id and sends the file again under a new one.
 
 **When something breaks**
 
@@ -156,7 +157,7 @@ L  {"t":"pair","nonce":"<base64 nonceL>"}        phone checks it against commit,
 - Nonces are 32 random bytes.
 - `code` = first 4 bytes, big-endian, of `SHA-256("trey pair v1" ‖ 0x00 ‖ pinL ‖ pinP ‖ nonceL ‖ nonceP)`, modulo 1 000 000, six digits with leading zeros, shown as `482 913`. Pins as 32 raw bytes, taken from the certificates **of this connection**.
 - A side that has both sent and received `yes` stores the other's pin and name. Then the laptop closes this connection and opens a link.
-- Nothing after 120 s: close. One pairing at a time. After three `no` or broken attempts the phone closes its pairing screen.
+- Nothing after 120 s: close. One pairing at a time. After three `no` or broken attempts the phone answers `closed` until its owner opens pairing again.
 - The commitment stops a machine in the middle from searching for a matching code.
 
 Test vector: `pinL = SHA-256("laptop")`, `pinP = SHA-256("phone")`, `nonceL = 00 01 … 1f`, `nonceP = 20 21 … 3f` gives `commit = Yw3NKWbEM2aRElRIu7JbT/QSpJxzLbLIq8G4WBvXEN0=` and `code = 814171`.
@@ -190,4 +191,6 @@ The link stays where it was made. Every new pipe takes the best lane that works 
 2. **Local**: an address of the phone in the same subnet as one of the laptop's interfaces. Wired first.
 3. **Remote**: any other address (Tailscale).
 
-TLS and pins are the same on every lane. When a better lane appears, running transfers with more than 16 MiB left close their pipe and continue on it.
+TLS and pins are the same on every lane. When a better lane appears, running transfers with more than 16 MiB left close their pipe and continue on it; the others finish the file they carry, and the next one takes the better lane.
+
+At most three pipes carry something with more than 16 MiB left. The fourth is for small things, so a photo does not wait behind films.

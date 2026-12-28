@@ -141,6 +141,11 @@ internal sealed class Shots(TreyEngine engine)
         cancel.ThrowIfCancellationRequested();
         if (!Wire.IsId(shot.Id)) throw new ArgumentException("bad shot id");
         var path = Path.Combine(engine.Store.Cache, shot.Id, Names.Clean(shot.Name));
+        if (Already(shot) is { } kept)
+        {
+            progress?.Report(1);
+            return kept;
+        }
         Fetch fetch;
         lock (_fetches)
         {
@@ -152,6 +157,8 @@ internal sealed class Shots(TreyEngine engine)
                     progress?.Report(1);
                     return path;
                 }
+                // Nobody remembers which version an old part was made from.
+                if (File.Exists(path + ".part")) engine.Store.TryDelete(path + ".part");
                 _fetches.Add(running = new Fetch(shot, path, engine.Stopping));
                 _ = running.Result.Task.Observe();
             }
@@ -169,24 +176,29 @@ internal sealed class Shots(TreyEngine engine)
         }
         finally
         {
+            bool stop;
             lock (_fetches)
-                if (--fetch.Waiting == 0 || fetch.Result.Task.IsCompleted)
-                {
-                    if (!fetch.Result.Task.IsCompleted) fetch.Cancel.Cancel();
-                    _fetches.Remove(fetch);
-                }
+            {
+                stop = --fetch.Waiting == 0 && !fetch.Result.Task.IsCompleted;
+                if (stop || fetch.Result.Task.IsCompleted) _fetches.Remove(fetch);
+            }
+            // Outside the lock: this may run the download's own code.
+            if (stop) fetch.Cancel.Cancel();
         }
     }
 
+    /// <summary>The file it was kept as. Not if that is another version: a cropped photo keeps its id, a new phone counts from 1 again.</summary>
+    string? Already(Shot shot) =>
+        engine.ItemList.Kept(shot.Id) is { } path && new FileInfo(path) is { Exists: true } file && file.Length == shot.Size ? path : null;
+
     public async Task<string> KeepAsync(Shot shot, CancellationToken cancel)
     {
-        string? Already() => engine.ItemList.Kept(shot.Id) is { } p && File.Exists(p) ? p : null;
-        if (Already() is { } first) return first;
+        if (Already(shot) is { } first) return first;
         var cached = await FetchAsync(shot, null, cancel);
         await _keeping.WaitAsync(cancel);
         try
         {
-            if (Already() is { } other) return other;
+            if (Already(shot) is { } other) return other;
             var target = Names.MoveInto(cached, engine.Settings.ReceivedFolder, shot.Name);
             engine.ItemList.Keep(shot.Id, target);
             engine.ItemList.Add(new Entry
