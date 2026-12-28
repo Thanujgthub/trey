@@ -17,13 +17,15 @@ if [ "$only" != phone ]; then
   cp "$ANDROID_HOME"/platform-tools/{adb.exe,AdbWinApi.dll,AdbWinUsbApi.dll,NOTICE.txt} "$out/adb/"
   # Everything but the data folder is replaced. Trey may be stopped at any time without losing anything.
   powershell -NoProfile -Command '
-    $running = @(Get-Process Trey -ErrorAction SilentlyContinue | Where-Object Path -eq "Trey\App\Trey.exe")
+    $ErrorActionPreference = "Stop"
+    # adb.exe goes on alone when Trey ends, and a file in use cannot be replaced.
+    $running = @(Get-Process Trey, adb -ErrorAction SilentlyContinue | Where-Object Path -like "Trey\App\*")
     $running | Stop-Process -Force
     $running | ForEach-Object { $_.WaitForExit(5000) | Out-Null }
     robocopy .scratch\publish Trey\App /MIR /XD data /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copy failed" }
     # Not as a child of this shell: closing the program that runs this script would close Trey, too.
-    Invoke-CimMethod Win32_Process Create @{ CommandLine = "Trey\App\Trey.exe --background" } | Out-Null
+    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "Trey\App\Trey.exe --background" } | Out-Null
     exit 0'
   echo "Laptop: Trey\\App\\Trey.exe"
 fi
