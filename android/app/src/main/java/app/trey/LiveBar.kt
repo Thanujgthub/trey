@@ -57,6 +57,7 @@ import java.net.NetworkInterface
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 // The newest thing is always kept, however many files it is.
 private const val THINGS_KEPT = 60
@@ -580,16 +581,14 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         val rec = find(id)
         val item = rec?.item
         if (rec == null || item == null || item.direction != Direction.ToLaptop || item.uri == null) return Opened.No("gone")
-        var uri = rec.copy?.let(Uri::fromFile) ?: item.uri
-        if (uri.authority == MediaStore.AUTHORITY &&
-            context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-        ) {
-            // Only camera roll uris have an unredacted original.
-            uri = runCatching { MediaStore.setRequireOriginal(uri).also { context.contentResolver.openFileDescriptor(it, "r")!!.close() } }
-                .getOrDefault(uri)
-        }
+        val uri = rec.copy?.let(Uri::fromFile) ?: item.uri
+        fun source(from: Uri) =
+            fileSource(context, from, offset, item.name, item.mime ?: "application/octet-stream", rec.mtime) { paused(id) }
         return try {
-            val source = fileSource(context, uri, offset, item.name, item.mime ?: "application/octet-stream", rec.mtime) { paused(id) }
+            val located = uri.authority == MediaStore.AUTHORITY &&
+                context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+            // Only camera roll uris have an unredacted original.
+            val source = (if (located) runCatching { source(MediaStore.setRequireOriginal(uri)) }.getOrNull() else null) ?: source(uri)
             edit { rec.item = rec.item.copy(state = ItemState.Moving, why = null, done = offset) }
             Opened.Ready(source)
         } catch (e: Exception) {
@@ -752,12 +751,19 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     // The phone's own state
 
-    /** Holds the CPU and Wi-Fi awake until 3 s after the last byte. */
-    private fun touch() = synchronized(wake) {
-        wake.acquire(10 * 60_000L)
-        fast.acquire()
-        main.removeCallbacks(rest)
-        main.postDelayed(rest, 3000)
+    private val touched = AtomicLong()
+
+    /** Holds the CPU and Wi-Fi awake until about 3 s after the last byte. Asking the system takes time, so only once a second. */
+    private fun touch() {
+        val now = SystemClock.elapsedRealtime()
+        val last = touched.get()
+        if (now - last < 1000 || !touched.compareAndSet(last, now)) return
+        synchronized(wake) {
+            wake.acquire(10 * 60_000L)
+            fast.acquire()
+            main.removeCallbacks(rest)
+            main.postDelayed(rest, 4000)
+        }
     }
 
     private val rest = Runnable {
