@@ -1,0 +1,684 @@
+package app.trey.side
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.ContentInfo
+import android.view.Choreographer
+import android.view.DragEvent
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.ViewCompat
+import app.trey.R
+import app.trey.SideSize
+import app.trey.ui.Black
+import app.trey.ui.Fail
+import app.trey.ui.Fill1
+import app.trey.ui.Fill2
+import app.trey.ui.Ink
+import app.trey.ui.Ink2
+import app.trey.ui.Ink3
+import app.trey.ui.Live
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** What the bar says when it comes out by itself. */
+data class Note(
+    val title: String,
+    val status: String,
+    val icon: Int,
+    val failed: Boolean = false,
+    val picture: Bitmap? = null,
+    /** A button at the end. */
+    val button: String? = null,
+)
+
+enum class Light { Live, Off, Fail }
+
+/** Everything the handle shows, decided by [SideBar]. */
+data class Face(
+    val note: Note? = null,
+    val light: Light = Light.Off,
+    /** 0 to 1 while something moves. */
+    val progress: Float? = null,
+)
+
+/** The window that is always there: rest, moving along, live, drop. A plain Canvas, so it costs nothing while nothing happens. */
+@SuppressLint("ViewConstructor")
+class Handle(context: Context, private val host: Host) : View(context) {
+    interface Host {
+        /** The window has to be at least this large, in pixels, with its middle at [centre] of the screen's height. */
+        fun window(width: Int, height: Int, centre: Float)
+
+        /** Where the middle of something [half] as long goes: its resting place, kept inside the safe area. */
+        fun centre(half: Float): Float
+        val right: Boolean
+        val reduced: Boolean
+        val away: Boolean
+
+        /** A finger is down: the panel gets ready. */
+        fun prepare()
+        fun forget()
+        fun pull(p: Float)
+        fun letGo(open: Boolean)
+        fun open()
+        fun held(y: Float, x: Float)
+        fun placed()
+        fun tapNote(): Boolean
+        fun pressButton()
+        fun dragNote(view: View): Boolean
+        fun move(up: Boolean)
+        fun otherSide()
+        fun dragStarted(event: DragEvent): Boolean
+        fun dragEnded()
+        fun drop(clip: ClipData, keep: Any?)
+    }
+
+    var size = SideSize.Medium
+        set(value) {
+            if (field == value) return
+            field = value
+            settle()
+        }
+
+    var face = Face()
+        set(value) {
+            if (field == value) return
+            val before = field.note
+            field = value
+            if (before != value.note) {
+                if (value.note != null) {
+                    shown = value.note
+                    fade = 0f
+                    fadeFrom = now() + 50
+                    contentDescription = "${value.note.title}, ${value.note.status}"
+                    accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+                } else {
+                    contentDescription = "Trey"
+                    accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_NONE
+                }
+                settle()
+            } else {
+                shown = value.note
+                invalidate()
+            }
+        }
+
+    /** The panel stands in for it. */
+    var hidden = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private enum class State { Rest, Held, Note, Drop, Over }
+
+    private var state = State.Rest
+    private var shown: Note? = null
+
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+    private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    private val depth = Spring(rest(size).depth)
+    private val length = Spring(rest(size).length)
+    private val radius = Spring(rest(size).r)
+    private val shoulder = Spring(rest(size).s)
+    private val springs = arrayOf(depth, length, radius, shoulder)
+
+    private var fade = 0f
+    private var fadeFrom = 0L
+    private var leaveFrom = 0L
+    private var lightFrom = 0L
+    private var last = 0L
+    private var posted = false
+    private var started = false
+
+    private fun now() = android.os.SystemClock.uptimeMillis()
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
+    private val title = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val status = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val box = RectF()
+    private val button = RectF()
+    private val at = IntArray(2)
+    private val icons = HashMap<Int, Drawable>()
+
+    init {
+        contentDescription = "Trey"
+        isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        title.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        ViewCompat.addAccessibilityAction(this, "Move up") { _, _ -> host.move(true); true }
+        ViewCompat.addAccessibilityAction(this, "Move down") { _, _ -> host.move(false); true }
+        ViewCompat.addAccessibilityAction(this, "Other edge") { _, _ -> host.otherSide(); true }
+        setOnClickListener { if (face.note == null || !host.tapNote()) host.open() }
+        if (Build.VERSION.SDK_INT >= 31) {
+            setOnReceiveContentListener(arrayOf("image/*", "video/*", "audio/*", "text/*", "application/*")) { _, payload ->
+                received = payload
+                null
+            }
+        }
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (face.note?.button != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_DISMISS, face.note?.button))
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        if (action == AccessibilityNodeInfo.ACTION_DISMISS && face.note?.button != null) {
+            host.pressButton()
+            return true
+        }
+        return super.performAccessibilityAction(action, arguments)
+    }
+
+    // What shape, how large the window
+
+    private fun target(state: State): Shape {
+        val rest = rest(size)
+        return when (state) {
+            State.Rest -> rest
+            State.Held -> Shape(rest.depth + 3, rest.length + 12, rest.r + 2, rest.s + 1)
+            State.Note -> noteShape()
+            State.Drop -> Shape(104f, dropLength(), 28f, 12f)
+            State.Over -> Shape(120f, dropLength() + 16, 28f, 12f)
+        }
+    }
+
+    private fun current() = Shape(depth.value, length.value, radius.value, shoulder.value)
+
+    /** What is on the screen now, for the panel to grow from. */
+    val shape get() = current()
+
+    /** The window for a shape, in pixels: what is drawn and what feels the finger. */
+    private fun window(state: State, shape: Shape): Pair<Float, Float> = when (state) {
+        State.Rest, State.Held -> dp(shape.depth + 14) to dp(shape.length + 24)
+        State.Note -> dp(shape.depth + 2) to dp(shape.length + 2 * shape.s + 4)
+        // Already as large as it gets with the finger over it: no resize in the middle of a drag.
+        State.Drop, State.Over -> dp(122f) to dp(dropLength() + 16 + 24 + 4)
+    }
+
+    private val wanted get() = if (dragging) if (over) State.Over else State.Drop
+        else if (holding) State.Held else if (face.note != null) State.Note else State.Rest
+
+    /** Grows the window first, then lets the springs bring the shape there; it gets small once they rest. */
+    fun settle() {
+        if (!isAttachedToWindow) return
+        val next = wanted
+        val to = target(next)
+        val opening = to.depth * to.length >= depth.value * length.value
+        state = next
+        depth.to(to.depth, opening)
+        length.to(to.length, opening)
+        radius.to(to.r, opening)
+        shoulder.to(to.s, opening)
+        if (host.reduced || !started) springs.forEach { it.jump() }
+        started = true
+        val goal = window(next, to)
+        val from = window(next, current())
+        place(maxOf(goal.first, if (moving) width.toFloat() else from.first), maxOf(goal.second, if (moving) height.toFloat() else from.second))
+        frame()
+    }
+
+    private val moving get() = springs.any { !it.atRest } || leaveFrom != 0L
+
+    private fun place(w: Float, h: Float) = host.window(w.roundToInt(), h.roundToInt(), host.centre(h / 2))
+
+    private fun frame() {
+        invalidate()
+        if (posted) return
+        posted = true
+        last = 0
+        Choreographer.getInstance().postFrameCallback(tick)
+    }
+
+    private val tick: Choreographer.FrameCallback = Choreographer.FrameCallback { time ->
+        posted = false
+        val dt = if (last == 0L) 0.016f else ((time - last) / 1e9f).coerceAtMost(0.05f)
+        last = time
+        springs.forEach { it.step(dt) }
+        val t = now()
+        var more = springs.any { !it.atRest }
+        val goal = if (face.note != null && !dragging && !holding) 1f else 0f
+        if (fade != goal && (goal == 0f || t >= fadeFrom)) {
+            fade = if (goal > fade) minOf(1f, fade + dt / 0.14f) else maxOf(0f, fade - dt / 0.08f)
+        }
+        if (fade != goal) more = true
+        if (leaveFrom != 0L) {
+            if (t - leaveFrom >= 260) {
+                leaveFrom = 0
+                dragging = false
+                over = false
+                settle()
+                // The edge takes it in: a small bump.
+                depth.push(4f)
+            }
+            more = true
+        }
+        if (lightFrom != 0L) {
+            if (t - lightFrom >= 400) lightFrom = 0 else more = true
+        }
+        invalidate()
+        if (more) {
+            posted = true
+            Choreographer.getInstance().postFrameCallback(tick)
+        } else {
+            last = 0
+            place(window(state, target(state)).first, window(state, target(state)).second)
+        }
+    }
+
+    /** Something copied here went to the laptop. */
+    fun flash() {
+        if (host.reduced) return
+        lightFrom = now()
+        frame()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        settle()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        Choreographer.getInstance().removeFrameCallback(tick)
+        posted = false
+        started = false
+        holding = false
+        dragging = false
+        over = false
+        leaveFrom = 0
+        removeCallbacks(hold)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t))
+    }
+
+    // Drawing
+
+    override fun onDraw(canvas: Canvas) {
+        if (hidden || host.away) return
+        getLocationOnScreen(at)
+        val shape = current()
+        // In screen terms, so that a window that just changed its size draws in the same place.
+        val cy = host.centre(dp(shape.length / 2 + shape.s)) - at[1]
+        val right = host.right
+
+        canvas.save()
+        if (right) canvas.scale(-1f, 1f, width / 2f, 0f)
+        path.notch(cy, dp(shape.depth), dp(shape.length), dp(shape.r), dp(shape.s), true)
+        fill.color = Black.toArgb()
+        canvas.drawPath(path, fill)
+        val inside = Path(path)
+        path.notch(cy, dp(shape.depth) - 0.5f, dp(shape.length) - 1f, dp(shape.r), dp(shape.s), false)
+        stroke.color = if (state == State.Over) Ink3.toArgb() else 0x21FFFFFF
+        canvas.drawPath(path, stroke)
+        if (state == State.Rest || state == State.Held) drawLine(canvas, cy, shape)
+        canvas.restore()
+
+        // Content is drawn the right way round, in the box the black takes.
+        val w = dp(shape.depth)
+        box.set(if (right) width - w else 0f, cy - dp(shape.length) / 2, if (right) width.toFloat() else w, cy + dp(shape.length) / 2)
+        canvas.save()
+        if (right) {
+            val mirrored = Matrix().apply { setScale(-1f, 1f, width / 2f, 0f) }
+            inside.transform(mirrored)
+        }
+        canvas.clipPath(inside)
+        if (state == State.Drop || state == State.Over) drawDrop(canvas, right)
+        else shown?.takeIf { fade > 0f }?.let { drawNote(canvas, it) }
+        canvas.restore()
+    }
+
+    private fun drawLine(canvas: Canvas, cy: Float, shape: Shape) {
+        val (w, h) = line(size)
+        val x = dp(shape.depth) / 2
+        val half = dp(h) / 2
+        fun part(from: Float, to: Float, color: Int) {
+            fill.color = color
+            canvas.drawRoundRect(x - dp(w) / 2, from, x + dp(w) / 2, to, dp(w) / 2, dp(w) / 2, fill)
+        }
+        val progress = face.progress
+        if (progress != null) {
+            part(cy - half, cy + half, Ink3.toArgb())
+            if (progress > 0f) part(cy - half, cy - half + 2 * half * progress.coerceAtMost(1f), Ink.toArgb())
+        } else {
+            part(cy - half, cy + half, when (face.light) { Light.Live -> Live; Light.Fail -> Fail; Light.Off -> Ink3 }.toArgb())
+        }
+        if (lightFrom != 0L) {
+            val t = (now() - lightFrom) / 400f
+            val from = cy - half - half + t * 3 * half
+            canvas.save()
+            canvas.clipRect(x - dp(w), cy - half, x + dp(w), cy + half)
+            part(from, from + half, Ink.toArgb())
+            canvas.restore()
+        }
+    }
+
+    private fun icon(res: Int, color: Int, cx: Float, cy: Float, side: Float, canvas: Canvas, alpha: Float) {
+        val icon = icons.getOrPut(res) { context.getDrawable(res)!!.mutate() }
+        icon.setTint(color)
+        icon.alpha = (alpha * 255).roundToInt()
+        icon.setBounds((cx - side / 2).roundToInt(), (cy - side / 2).roundToInt(), (cx + side / 2).roundToInt(), (cy + side / 2).roundToInt())
+        icon.draw(canvas)
+    }
+
+    private class Words(val blocks: List<StaticLayout>, val width: Float, val height: Float)
+
+    private fun words(alpha: Float = 1f): Words {
+        title.textSize = sp(14f)
+        status.textSize = sp(12f)
+        title.color = fade(Ink.toArgb(), alpha)
+        status.color = fade(Ink2.toArgb(), alpha)
+        val width = dp(120f - 16)
+        val blocks = listOfNotNull(
+            text("To laptop", title, width, 2, Layout.Alignment.ALIGN_CENTER),
+            if (awayNow) text("Goes when the laptop is back", status, width, 4, Layout.Alignment.ALIGN_CENTER) else null,
+        )
+        // The laptop above them takes 38.
+        return Words(blocks, width, dp(34f) + blocks.sumOf { it.height + dp(4f).toDouble() }.toFloat())
+    }
+
+    // Longer than usual only when large letters need it.
+    private fun dropLength() = maxOf(160f, words().height / resources.displayMetrics.density + 32)
+
+    private fun drawDrop(canvas: Canvas, right: Boolean) {
+        var alpha = 1f
+        var shift = 0f
+        var scale = 1f
+        if (leaveFrom != 0L) {
+            // Out through the edge: 260 ms, ease-in, down to 72%.
+            val t = ((now() - leaveFrom) / 260f).coerceIn(0f, 1f)
+            val eased = t * t
+            if (host.reduced) alpha = 1 - t else {
+                shift = (if (right) 1 else -1) * eased * box.width()
+                scale = 1 - 0.28f * eased
+            }
+        }
+        val words = words(alpha)
+        canvas.save()
+        canvas.translate(shift, 0f)
+        canvas.scale(scale, scale, box.centerX(), box.centerY())
+        var y = box.centerY() - words.height / 2
+        icon(R.drawable.ic_laptop, Ink.toArgb(), box.centerX(), y + dp(14f), dp(28f), canvas, alpha)
+        y += dp(38f)
+        for (block in words.blocks) {
+            canvas.save()
+            canvas.translate(box.centerX() - words.width / 2, y)
+            block.draw(canvas)
+            canvas.restore()
+            y += block.height + dp(4f)
+        }
+        canvas.restore()
+    }
+
+    var awayNow = false
+
+    private fun fade(color: Int, alpha: Float) = (color and 0xFFFFFF) or ((android.graphics.Color.alpha(color) * alpha).roundToInt() shl 24)
+
+    private fun text(text: String, paint: TextPaint, width: Float, lines: Int, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL) =
+        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.roundToInt().coerceAtLeast(1))
+            .setMaxLines(lines)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setAlignment(align)
+            .setIncludePad(false)
+            .build()
+
+    private class Laid(val title: StaticLayout, val status: StaticLayout, val textWidth: Float, val button: Float, val shape: Shape)
+
+    private fun lay(note: Note): Laid {
+        title.textSize = sp(14f)
+        status.textSize = sp(12f)
+        val pressed = note.button?.let { title.measureText(it) + dp(28f) } ?: 0f
+        // 248 wide at most: what is left of it after the lead, the end and the button is for words.
+        val room = dp(248f - 14) - lead(note) - (if (pressed > 0) pressed + dp(8f) else 0f)
+        val lines = if (note.button != null) 6 else if (title.measureText(note.title) > room && note.status.isEmpty()) 3 else 1
+        val natural = maxOf(
+            title.measureText(note.title),
+            status.measureText(note.status) + if (note.failed) dp(16f) else 0f,
+        )
+        val width = minOf(room, natural + 2)
+        val name = text(if (lines == 1) TextUtils.ellipsize(note.title, title, width, TextUtils.TruncateAt.MIDDLE).toString() else note.title, title, width, lines)
+        val under = text(note.status, status, width - if (note.failed) dp(16f) else 0f, 2)
+        val textHeight = name.height + if (note.status.isEmpty()) 0f else under.height + dp(2f)
+        val long = maxOf(56f, textHeight / resources.displayMetrics.density + 16)
+        val deep = (lead(note) + dp(14f) + width + if (pressed > 0) pressed + dp(8f) else 0f) / resources.displayMetrics.density
+        return Laid(name, under, width, pressed, Shape(minOf(248f, deep), long, 22f, 8f))
+    }
+
+    // A button takes the place of the picture, so that the words stay on two lines.
+    private fun lead(note: Note) = dp(if (note.button == null) 8f + 40 + 10 else 16f)
+
+    private fun noteShape() = face.note?.let { lay(it).shape } ?: rest(size)
+
+    private fun drawNote(canvas: Canvas, note: Note) {
+        val laid = lay(note)
+        // Where it ends up, so nothing in it moves while the black grows.
+        val w = dp(laid.shape.depth)
+        val left = if (host.right) width - w else 0f
+        val rise = if (host.reduced) 0f else dp(6f) * (1 - fade)
+        val cy = box.centerY() + rise
+        val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (fade * 255).roundToInt())
+        if (note.button == null) {
+            val x = left + dp(8f)
+            val picture = note.picture
+            val well = RectF(x, cy - dp(20f), x + dp(40f), cy + dp(20f))
+            fill.color = Fill1.toArgb()
+            if (picture != null) {
+                val scale = maxOf(well.width() / picture.width, well.height() / picture.height)
+                fill.shader = BitmapShader(picture, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+                    setLocalMatrix(Matrix().apply {
+                        setScale(scale, scale)
+                        postTranslate(well.centerX() - picture.width * scale / 2, well.centerY() - picture.height * scale / 2)
+                    })
+                }
+                fill.color = Black.toArgb()
+            }
+            canvas.drawRoundRect(well, dp(9f), dp(9f), fill)
+            fill.shader = null
+            if (picture == null) icon(note.icon, Ink.toArgb(), well.centerX(), well.centerY(), dp(20f), canvas, 1f)
+        }
+        val tx = left + lead(note)
+        val total = laid.title.height + if (note.status.isEmpty()) 0f else laid.status.height + dp(2f)
+        var y = cy - total / 2
+        title.color = Ink.toArgb()
+        canvas.save()
+        canvas.translate(tx, y)
+        laid.title.draw(canvas)
+        canvas.restore()
+        if (note.status.isNotEmpty()) {
+            y += laid.title.height + dp(2f)
+            var sx = tx
+            status.color = (if (note.failed) Fail else Ink2).toArgb()
+            if (note.failed) {
+                icon(R.drawable.ic_triangle_alert, Fail.toArgb(), sx + dp(6f), y + laid.status.getLineBottom(0) / 2f, dp(12f), canvas, 1f)
+                sx += dp(16f)
+            }
+            canvas.save()
+            canvas.translate(sx, y)
+            laid.status.draw(canvas)
+            canvas.restore()
+        }
+        button.setEmpty()
+        note.button?.let {
+            val bx = tx + laid.textWidth + dp(8f)
+            button.set(bx, cy - dp(18f), bx + laid.button, cy + dp(18f))
+            fill.color = Fill2.toArgb()
+            canvas.drawRoundRect(button, dp(18f), dp(18f), fill)
+            title.color = Ink.toArgb()
+            canvas.drawText(it, button.centerX() - title.measureText(it) / 2, button.centerY() - (title.ascent() + title.descent()) / 2, title)
+        }
+        canvas.restoreToCount(layer)
+    }
+
+    // The finger
+
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastAt = 0L
+    private var speed = 0f
+    private var pulling = false
+    private var holding = false
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private val hold = Runnable {
+        val note = face.note
+        if (note != null && host.dragNote(this)) {
+            host.forget()
+            return@Runnable
+        }
+        holding = true
+        host.forget()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        settle()
+    }
+
+    private fun inward(x: Float) = if (host.right) downX - x else x - downX
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val x = event.rawX
+        val y = event.rawY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = x
+                downY = y
+                lastX = x
+                lastAt = event.eventTime
+                speed = 0f
+                pulling = false
+                holding = false
+                host.prepare()
+                postDelayed(hold, 400)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.eventTime > lastAt) {
+                    speed = (if (host.right) lastX - x else x - lastX) / (event.eventTime - lastAt)
+                    lastX = x
+                    lastAt = event.eventTime
+                }
+                if (holding) {
+                    host.held(y, x)
+                } else if (!pulling && (abs(x - downX) > slop || abs(y - downY) > slop)) {
+                    removeCallbacks(hold)
+                    if (inward(x) > abs(y - downY)) pulling = true else host.forget()
+                }
+                if (pulling) host.pull((inward(x) / dp(300f)).coerceIn(0f, 1f))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(hold)
+                val up = event.actionMasked == MotionEvent.ACTION_UP
+                when {
+                    holding -> {
+                        holding = false
+                        settle()
+                        host.placed()
+                    }
+                    pulling -> host.letGo(up && (speed > 0.3f || speed > -0.3f && inward(x) > dp(70f)))
+                    up && abs(x - downX) <= slop && abs(y - downY) <= slop -> {
+                        if (face.note?.button != null && button.contains(event.x, event.y)) {
+                            host.forget()
+                            host.pressButton()
+                        } else {
+                            performClick()
+                        }
+                    }
+                    else -> host.forget()
+                }
+                pulling = false
+            }
+        }
+        return true
+    }
+
+    // Drop
+
+    private var dragging = false
+    private var over = false
+    private var received: Any? = null
+
+    override fun onDragEvent(event: DragEvent): Boolean {
+        when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> {
+                // One of Trey's own drags is followed to its end, without growing.
+                if (!host.dragStarted(event)) return true
+                removeCallbacks(hold)
+                holding = false
+                dragging = true
+                over = false
+                leaveFrom = 0
+                settle()
+            }
+            DragEvent.ACTION_DRAG_ENTERED -> if (dragging) {
+                over = true
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                settle()
+            }
+            DragEvent.ACTION_DRAG_EXITED -> if (dragging) {
+                over = false
+                settle()
+            }
+            DragEvent.ACTION_DROP -> {
+                if (!dragging) return false
+                var clip = event.clipData
+                var keep: Any? = null
+                var taken = true
+                if (Build.VERSION.SDK_INT >= 31) {
+                    // Hands the content to the listener above, with the permission to read it.
+                    taken = super.onDragEvent(event)
+                    (received as ContentInfo?)?.let {
+                        clip = it.clip
+                        keep = it
+                    }
+                    received = null
+                }
+                clip?.let { host.drop(it, keep) }
+                leave()
+                return taken
+            }
+            DragEvent.ACTION_DRAG_ENDED -> {
+                if (dragging && leaveFrom == 0L) {
+                    dragging = false
+                    over = false
+                    settle()
+                }
+                host.dragEnded()
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 31) super.onDragEvent(event)
+        return true
+    }
+
+    private fun leave() {
+        leaveFrom = now()
+        frame()
+    }
+}

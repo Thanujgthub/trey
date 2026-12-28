@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -68,6 +69,52 @@ class DemoBar(private val context: Context) : TreyBar {
         ended = false
         refresh()
         if (name == "moving") items.value.filter { it.state == ItemState.Moving }.forEach { move(it.id) }
+    }
+
+    /** Something happens while the bar at the edge is up. */
+    fun act(what: String) {
+        fun arrive(name: String, kind: Kind, uri: Uri? = null, mime: String? = null, text: String? = null) =
+            items.update {
+                listOf(
+                    new(name, kind, 24_000_000, uri, mime, text).copy(direction = Direction.FromLaptop, state = ItemState.Done),
+                ) + it
+            }
+        val shot = shots.value.firstOrNull()
+        when (what) {
+            "arrive" -> arrive("Design notes.pdf", Kind.File)
+            "photo" -> arrive(shot?.name ?: "photo.jpg", Kind.Photo, shot?.uri, shot?.mime)
+            "text" -> arrive("Room 214, second floor", Kind.Text, text = "Room 214, second floor")
+            "longname" -> arrive("తెలుగు पत्र Final final really very final version of the report (27).pdf", Kind.File)
+            "fail" -> items.update {
+                listOf(new("Holiday video.mp4", Kind.Video).copy(state = ItemState.Failed, why = "full")) + it
+            }
+            "moving" -> {
+                scene = "moving"
+                add(new("VID_20261228.mp4", Kind.Video, 24_000_000))
+            }
+            "ask", "cable" -> health.value = health.value.copy(copying = if (what == "ask") Copying.Ask else Copying.Cable)
+            "nodraw" -> health.value = health.value.copy(mayDraw = false)
+            "ring" -> ringing.value = true
+            "quiet" -> ringing.value = false
+            "copied" -> copied.tryEmit(Unit)
+            "away" -> link.value = LinkState.Searching
+            "back" -> {
+                link.value = LinkState.Connected
+                items.value.filter { it.state == ItemState.Waiting }.forEach { move(it.id) }
+            }
+            "right", "left" -> update(prefs.value.copy(side = if (what == "right") Side.Right else Side.Left))
+            "small", "medium", "large" -> update(prefs.value.copy(sideSize = SideSize.valueOf(what.replaceFirstChar(Char::uppercase))))
+            "hide", "show" -> hideSide(what == "hide")
+            "nophotos" -> {
+                scene = "nophotos"
+                refresh()
+            }
+            // empty, long, home: the samples of the screens.
+            else -> {
+                scene(what)
+                link.value = LinkState.Connected
+            }
+        }
     }
 
     private fun sample(name: String): List<BarItem> {
@@ -133,7 +180,10 @@ class DemoBar(private val context: Context) : TreyBar {
             else -> PhotoAccess.None
         }
         val power = context.getSystemService(PowerManager::class.java)
-        health.value = Health(power.isIgnoringBatteryOptimizations(context.packageName), notificationsAllowed = true)
+        health.value = health.value.copy(
+            mayRunInBackground = power.isIgnoringBatteryOptimizations(context.packageName),
+            mayDraw = Settings.canDrawOverlays(context),
+        )
         if (photoAccess.value == PhotoAccess.None) {
             shots.value = emptyList()
         } else {
