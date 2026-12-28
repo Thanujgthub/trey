@@ -1,0 +1,384 @@
+package app.trey.side
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import app.trey.TreyBar
+import app.trey.ui.Black
+import app.trey.ui.TreyTheme
+import app.trey.ui.closeSpring
+import app.trey.ui.openSpring
+import app.trey.ui.reducedMotion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private const val WIDE = 304f
+
+/** The open bar: its own window, made at the first touch and kept between openings, so the second one costs nothing. */
+class Panel(private val context: Context, private val bar: TreyBar, private val host: Host) :
+    LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
+    interface Host {
+        val right: Boolean
+
+        /** The handle's shape right now: what the panel grows out of. */
+        val shape: Shape
+        val screenHeight: Int
+        val safe: Pair<Int, Int>
+        fun centre(half: Float): Float
+        fun layout(width: Int, height: Int): LayoutParams
+
+        /** The panel is on the screen instead of the handle. */
+        fun covering(covering: Boolean)
+        fun opened()
+        fun startedDrag()
+
+        /** Something is about to be sent from here. */
+        fun claim()
+    }
+
+    override val lifecycle = LifecycleRegistry(this)
+    private val saved = SavedStateRegistryController.create(this)
+    override val savedStateRegistry get() = saved.savedStateRegistry
+    override val viewModelStore = ViewModelStore()
+
+    private val scope = CoroutineScope(AndroidUiDispatcher.CurrentThread)
+    // Its own, not the window's: that one ends when the window goes.
+    private val recomposer = Recomposer(scope.coroutineContext)
+    private val wm get() = context.getSystemService(WindowManager::class.java)
+    private val density get() = context.resources.displayMetrics.density
+
+    private val open = Animatable(0f)
+    private val fade = Animatable(0f)
+    private val bump = Animatable(0f)
+    private var from by mutableStateOf(Shape(0f, 0f, 0f, 0f))
+    private var centre by mutableStateOf(0f)
+    private var top by mutableIntStateOf(0)
+    private var height = 0
+    private var right by mutableStateOf(false)
+    private var drawn by mutableStateOf(false)
+    private var opening by mutableIntStateOf(0)
+
+    private var view: ComposeView? = null
+    private var params: LayoutParams? = null
+    private var added = false
+
+    /** Open or on the way there. */
+    var isOpen = false
+        private set
+    private var moving: Job? = null
+    private var leaving: Job? = null
+    private var draggedOut = false
+
+    init {
+        saved.performRestore(null)
+        lifecycle.currentState = Lifecycle.State.CREATED
+        scope.launch { recomposer.runRecomposeAndApplyChanges() }
+    }
+
+    private fun create() = ComposeView(context).also { view ->
+        view.setViewTreeLifecycleOwner(this)
+        view.setViewTreeSavedStateRegistryOwner(this)
+        view.setViewTreeViewModelStoreOwner(this)
+        view.setParentCompositionContext(recomposer)
+        view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this))
+        @SuppressLint("ClickableViewAccessibility")
+        view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) close()
+            false
+        }
+        view.setContent { TreyTheme { Content() } }
+    }
+
+    /** A finger came down on the handle: the window is added, unseen and untouchable, to be ready. */
+    fun prepare() {
+        leaving?.cancel()
+        if (added) return
+        val view = view ?: create().also { view = it }
+        right = host.right
+        from = host.shape
+        drawn = false
+        val params = host.layout(((WIDE + 4) * density).roundToInt(), LayoutParams.WRAP_CONTENT)
+        params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_TOUCHABLE
+        params.title = "Trey open"
+        centre = host.centre(from.length / 2 * density)
+        place(params)
+        this.params = params
+        if (runCatching { wm.addView(view, params) }.isFailure) return
+        added = true
+        lifecycle.currentState = Lifecycle.State.RESUMED
+        opening++
+    }
+
+    /** The finger left without pulling it open. */
+    fun forget() {
+        if (!isOpen && open.value == 0f) gone()
+    }
+
+    private fun place(params: LayoutParams) {
+        val (above, below) = host.safe
+        top = (centre - height / 2f).toInt().coerceIn(above, maxOf(above, host.screenHeight - below - height))
+        params.y = top
+    }
+
+    private fun measured(size: Int) {
+        if (size == height) return
+        height = size
+        val view = view ?: return
+        val params = params ?: return
+        place(params)
+        if (added) view.post { if (added) runCatching { wm.updateViewLayout(view, params) } }
+    }
+
+    private fun touchable(on: Boolean) {
+        val view = view ?: return
+        val params = params ?: return
+        params.flags = if (on) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
+        params.alpha = if (on || !draggedOut) 1f else 0f
+        if (added) runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    /** Two frames later the panel stands there and the handle can go. */
+    private fun cover() {
+        if (drawn) return
+        drawn = true
+        view?.postOnAnimation { view?.postOnAnimation { if (drawn) host.covering(true) } }
+    }
+
+    fun pull(p: Float) {
+        if (!added) return
+        moving?.cancel()
+        if (!drawn) touchable(true)
+        cover()
+        moving = scope.launch {
+            open.snapTo(p)
+            fade.snapTo(((p - 0.35f) / 0.5f).coerceIn(0f, 1f))
+        }
+    }
+
+    fun open() {
+        if (!added) return
+        isOpen = true
+        leaving?.cancel()
+        moving?.cancel()
+        cover()
+        touchable(true)
+        host.opened()
+        val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+        moving = scope.launch {
+            if (reduced) {
+                open.snapTo(1f)
+                crossFade(1f)
+            } else {
+                launch { delay(50); fade.animateTo(1f, tween(140)) }
+                open.animateTo(1f, openSpring(0.001f))
+            }
+        }
+    }
+
+    // The animator does not move while animations are off: stepped by hand.
+    private suspend fun crossFade(to: Float) {
+        val start = fade.value
+        repeat(10) {
+            fade.snapTo(start + (to - start) * (it + 1) / 10f)
+            delay(16)
+        }
+    }
+
+    fun close() {
+        if (!added) return
+        isOpen = false
+        moving?.cancel()
+        val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+        moving = scope.launch {
+            if (reduced) {
+                crossFade(0f)
+                open.snapTo(0f)
+            } else {
+                // Shrinks back into whatever the handle shows at rest.
+                launch { fade.animateTo(0f, tween(80)) }
+                open.animateTo(0f, closeSpring(0.001f))
+            }
+            gone()
+        }
+    }
+
+    /** At once: something is dragged, or the bar has to go. */
+    fun closeNow() {
+        if (!added || draggedOut) return
+        isOpen = false
+        moving?.cancel()
+        leaving?.cancel()
+        scope.launch {
+            open.snapTo(0f)
+            fade.snapTo(0f)
+        }
+        gone()
+    }
+
+    private fun gone() {
+        if (!added) return
+        host.covering(false)
+        val remove = Runnable {
+            if (isOpen || !added) return@Runnable
+            added = false
+            drawn = false
+            lifecycle.currentState = Lifecycle.State.CREATED
+            runCatching { wm.removeViewImmediate(view) }
+        }
+        // The handle is back first, so there is no frame without a bar.
+        view?.postOnAnimation { view?.postOnAnimation(remove) } ?: remove.run()
+    }
+
+    /** Out of the way, but the window has to live until the drag ends. */
+    private fun dragOut() {
+        host.startedDrag()
+        draggedOut = true
+        isOpen = false
+        moving?.cancel()
+        touchable(false)
+        host.covering(false)
+    }
+
+    fun dragEnded() {
+        if (!draggedOut) return
+        draggedOut = false
+        scope.launch {
+            open.snapTo(0f)
+            fade.snapTo(0f)
+        }
+        gone()
+    }
+
+    fun destroy() {
+        if (added) runCatching { wm.removeViewImmediate(view) }
+        added = false
+        lifecycle.currentState = Lifecycle.State.DESTROYED
+        viewModelStore.clear()
+        recomposer.cancel()
+        scope.cancel()
+    }
+
+    private fun sent() {
+        leaving?.cancel()
+        leaving = scope.launch {
+            delay(600)
+            close()
+        }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun Content() {
+        val reduced = reducedMotion()
+        val path = remember { android.graphics.Path() }
+        val most = (host.screenHeight * 0.62f / density).dp
+        Box(
+            Modifier
+                .width((WIDE + 4).dp)
+                .onSizeChanged { measured(it.height) }
+                .semantics { paneTitle = "Trey" }
+                .drawWithContent {
+                    if (!drawn) return@drawWithContent
+                    val p = open.value
+                    val tall = size.height / density
+                    val shape = from.towards(Shape(WIDE, tall - 24, 28f, 12f), p)
+                    // From where the handle is to the middle of this window.
+                    val cy = (centre - top) + (size.height / 2 - (centre - top)) * p.coerceIn(0f, 1f)
+                    fun outline(closed: Boolean, inset: Float) = path.notch(
+                        cy, (shape.depth + bump.value) * density - inset, shape.length * density - 2 * inset,
+                        shape.r * density, shape.s * density, closed,
+                    ).asComposePath()
+                    scale(if (right) -1f else 1f, 1f) {
+                        drawPath(outline(true, 0f), Black, alpha = if (reduced) fade.value else 1f)
+                        drawPath(
+                            outline(false, 0.5f), androidx.compose.ui.graphics.Color.White, alpha = 0.13f * if (reduced) fade.value else 1f,
+                            style = Stroke(1f),
+                        )
+                    }
+                    val inside = android.graphics.Path(path.notch(cy, shape.depth * density, shape.length * density, shape.r * density, shape.s * density, true))
+                    if (right) inside.transform(android.graphics.Matrix().apply { setScale(-1f, 1f, size.width / 2, 0f) })
+                    clipPath(inside.asComposePath()) { this@drawWithContent.drawContent() }
+                }
+                .pointerInput(Unit) {
+                    var pulled = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { pulled = 0f },
+                        onDragEnd = { if (pulled > 60 * density) close() else open() },
+                        onDragCancel = { open() },
+                    ) { _, by ->
+                        pulled = (pulled + if (right) by else -by).coerceAtLeast(0f)
+                        pull((1 - pulled / (WIDE * density)).coerceIn(0f, 1f))
+                    }
+                },
+        ) {
+            // A window that was taken away has lost what was drawn in it: the content is laid out afresh.
+            androidx.compose.runtime.key(opening) {
+                Box(
+                    Modifier
+                        .align(if (right) androidx.compose.ui.AbsoluteAlignment.TopRight else androidx.compose.ui.AbsoluteAlignment.TopLeft)
+                        .width(WIDE.dp)
+                        .heightIn(max = most)
+                        .graphicsLayer {
+                            alpha = fade.value
+                            translationY = if (reduced) 0f else 6.dp.toPx() * (1 - fade.value)
+                        }
+                        .padding(vertical = 12.dp),
+                ) {
+                    PanelContent(
+                        bar, right,
+                        close = ::close,
+                        claim = host::claim,
+                        sent = ::sent,
+                        takeBump = { scope.launch { bump.animateTo(4f, tween(90, easing = FastOutLinearInEasing)); bump.animateTo(0f, closeSpring()) } },
+                        dragOut = ::dragOut,
+                    )
+                }
+            }
+        }
+    }
+}

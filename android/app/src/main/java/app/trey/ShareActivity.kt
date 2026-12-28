@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,12 +31,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.ui.EdgeBar
 import app.trey.ui.Thumbs
 import app.trey.ui.TreyTheme
+import app.trey.ui.allowed
 import app.trey.ui.count
 import app.trey.ui.icon
 import app.trey.ui.isPrivate
 import app.trey.ui.secretLine
 import app.trey.ui.status
 import kotlinx.coroutines.delay
+import java.lang.ref.WeakReference
 
 private const val SHORTCUT = "laptop"
 
@@ -60,6 +63,18 @@ class ShareActivity : ComponentActivity() {
     companion object {
         /** A second name for this screen that only Trey itself can start: others must not send the clipboard. */
         const val CLIPBOARD = "app.trey.Clipboard"
+        const val FILES = "app.trey.Files"
+
+        // The one whose file picker may still be lying around in a hidden task.
+        private var picking: WeakReference<ShareActivity>? = null
+    }
+
+    private var waitingForFiles by mutableStateOf(false)
+    private val files = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        waitingForFiles = false
+        if (uris.isEmpty()) return@registerForActivityResult finish()
+        runCatching { takeUris(uris.filter { allowed(it) }.ifEmpty { throw SecurityException() }, null) }
+            .onFailure { end = "Could not read this" }
     }
 
     private val live get() = (application as TreyApp).live
@@ -79,14 +94,34 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        // Recreated: what was shared is already on the bar.
-        if (savedInstanceState != null) return finish()
+        val picker = componentName.className == FILES
+        // Recreated: what was shared is already on the bar. A picker's answer is still to come.
+        if (savedInstanceState != null) {
+            if (!picker) return finish()
+            waitingForFiles = true
+        }
         setContent { TreyTheme { Content() } }
         when {
+            savedInstanceState != null -> Unit
             live.peer() == null -> end = "Open Trey to connect your laptop first"
+            picker -> {
+                picking?.get()?.finishAndRemoveTask()
+                picking = WeakReference(this)
+                waitingForFiles = true
+                runCatching { files.launch(arrayOf("*/*")) }.onFailure {
+                    waitingForFiles = false
+                    end = "No app opens this"
+                }
+            }
             componentName.className == CLIPBOARD -> waitingForFocus = true
             else -> runCatching { take(intent) }.onFailure { end = "Could not read this" }
         }
+    }
+
+    // Left is gone, except while the file picker is in front.
+    override fun onStop() {
+        super.onStop()
+        if (!waitingForFiles && !isChangingConfigurations) finish()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -96,7 +131,7 @@ class ShareActivity : ComponentActivity() {
         runCatching {
             val clip = getSystemService(ClipboardManager::class.java).primaryClip
             val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-            val uri = item?.uri?.takeIf(::allowed)
+            val uri = item?.uri?.takeIf { allowed(it) }
             val text = item?.text?.toString()
             when {
                 uri != null -> takeUris(listOf(uri), null)
@@ -111,10 +146,6 @@ class ShareActivity : ComponentActivity() {
         }.onFailure { end = "Could not read this" }
     }
 
-    /** Only other apps' content: never files of our own, never paths. */
-    private fun allowed(uri: Uri) =
-        uri.scheme == "content" && uri.authority?.substringAfter('@')?.startsWith(packageName) == false
-
     private fun take(intent: Intent) {
         if (intent.action == Intent.ACTION_PROCESS_TEXT) {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
@@ -126,7 +157,7 @@ class ShareActivity : ComponentActivity() {
             listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         }
         @Suppress("USELESS_CAST")
-        val usable = uris.mapNotNull { (it as Uri?)?.takeIf(::allowed) }
+        val usable = uris.mapNotNull { (it as Uri?)?.takeIf { allowed(it) } }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         when {
             usable.isNotEmpty() -> {
@@ -158,6 +189,8 @@ class ShareActivity : ComponentActivity() {
 
     @androidx.compose.runtime.Composable
     private fun Content() {
+        // Nothing to say while the files are picked.
+        if (waitingForFiles) return
         val items by live.items.collectAsStateWithLifecycle()
         val link by live.link.collectAsStateWithLifecycle()
         val wanted = remember(ids) { ids.orEmpty().toSet() }

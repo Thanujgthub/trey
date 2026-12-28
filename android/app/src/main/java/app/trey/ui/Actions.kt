@@ -1,5 +1,6 @@
 package app.trey.ui
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -57,8 +58,15 @@ fun share(context: Context, set: List<BarItem>): String? {
     return start(context, Intent.createChooser(send, null))
 }
 
-fun start(context: Context, intent: Intent): String? =
-    if (runCatching { context.startActivity(intent) }.isSuccess) null else "No app opens this"
+fun start(context: Context, intent: Intent): String? {
+    // The bar at the edge is no screen of its own.
+    if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return if (runCatching { context.startActivity(intent) }.isSuccess) null else "No app opens this"
+}
+
+/** Only other apps' content: never files of our own, never paths. */
+fun Context.allowed(uri: Uri) =
+    uri.scheme == "content" && uri.authority?.substringAfter('@')?.startsWith(packageName) == false
 
 /** Reads the clipboard now, while the app has focus. */
 fun sendClipboard(context: Context, bar: TreyBar): String? {

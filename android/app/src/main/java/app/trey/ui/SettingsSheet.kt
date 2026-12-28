@@ -16,6 +16,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -30,7 +33,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.trey.Copying
 import app.trey.LinkState
+import app.trey.PhotoAccess
+import app.trey.SideSize
 import app.trey.TreyBar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +46,7 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
     val health by bar.health.collectAsStateWithLifecycle()
     val laptop by bar.laptop.collectAsStateWithLifecycle()
     val link by bar.link.collectAsStateWithLifecycle()
+    val access by bar.photoAccess.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     var sure by remember { mutableStateOf(false) }
@@ -50,8 +57,36 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Toggle("Clipboard from laptop", prefs.clipboardFromLaptop) { bar.update(prefs.copy(clipboardFromLaptop = it)) }
-            Toggle("My photos on the laptop", prefs.shotsOnLaptop) { bar.update(prefs.copy(shotsOnLaptop = it)) }
+            val cable = "Needs the cable once: press Set up in Trey on the laptop."
+            val copying = when (health.copying) {
+                Copying.On -> null
+                Copying.Late -> "Arrives when you leave the app you copied in."
+                Copying.Ask -> "Copying is off"
+                Copying.Cable -> cable
+            }
+            Toggle("Copy here, paste on the laptop", prefs.clipboardToLaptop, copying) { bar.update(prefs.copy(clipboardToLaptop = it)) }
+            Toggle("Copy on the laptop, paste here", prefs.clipboardFromLaptop) { bar.update(prefs.copy(clipboardFromLaptop = it)) }
+            Toggle(
+                "My photos on the laptop", prefs.shotsOnLaptop,
+                "Allow photos to see them here".takeIf { access == PhotoAccess.None },
+            ) { bar.update(prefs.copy(shotsOnLaptop = it)) }
+            Toggle("Codes on the laptop", prefs.codesOnLaptop, cable.takeIf { !health.codes }) { bar.update(prefs.copy(codesOnLaptop = it)) }
+            Toggle("Bar at the edge", prefs.sideBar, "Needs Display over other apps".takeIf { !health.mayDraw }) {
+                bar.update(prefs.copy(sideBar = it))
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
+                SideSize.entries.forEach { size ->
+                    SegmentedButton(
+                        prefs.sideSize == size,
+                        { bar.update(prefs.copy(sideSize = size)) },
+                        SegmentedButtonDefaults.itemShape(size.ordinal, SideSize.entries.size),
+                        Modifier.heightIn(min = 48.dp),
+                        enabled = prefs.sideBar,
+                        // Without the tick all three words fit at large text.
+                        icon = {},
+                    ) { Text(size.name, maxLines = 1) }
+                }
+            }
             Setting(
                 "Run in the background",
                 if (health.mayRunInBackground) "Allowed" else "Not allowed",
@@ -60,6 +95,11 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
             if (hasAutoLaunch) {
                 Setting("Auto launch", "Lets Trey start by itself", Modifier.clickable { openAutoLaunch(context) })
             }
+            Setting(
+                "Display over other apps",
+                if (health.mayDraw) "Allowed" else "Not allowed",
+                if (health.mayDraw) Modifier else Modifier.clickable { allowDrawing(context) },
+            )
             // Asking takes its own line for the buttons, or large text breaks the laptop's name apart.
             Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
@@ -102,7 +142,7 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, change: (Boolean) -> Unit) = Row(
+private fun Toggle(label: String, on: Boolean, why: String? = null, change: (Boolean) -> Unit) = Row(
     Modifier
         .fillMaxWidth()
         .toggleable(on, role = Role.Switch, onValueChange = change)
@@ -110,7 +150,11 @@ private fun Toggle(label: String, on: Boolean, change: (Boolean) -> Unit) = Row(
         .padding(horizontal = 24.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(label, Modifier.weight(1f).padding(end = 16.dp), style = MaterialTheme.typography.bodyLarge)
+    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        // Only what is switched on can be missing something.
+        if (why != null && on) Text(why, style = MaterialTheme.typography.bodyMedium, color = Ink2)
+    }
     Switch(on, null)
 }
 

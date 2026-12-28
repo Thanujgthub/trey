@@ -13,14 +13,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
@@ -85,9 +85,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.trey.Copying
 import app.trey.Direction
 import app.trey.LinkState
 import app.trey.PhotoAccess
@@ -96,6 +98,9 @@ import app.trey.Shot
 import app.trey.TreyBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** The cards under the bar, one at a time. */
+private enum class Asks { Ringing, Stay, Bar, Tap, Cable }
 
 private class Flight(val image: ImageBitmap?, val from: Offset, val side: Int)
 
@@ -107,6 +112,8 @@ fun HomeScreen(bar: TreyBar) {
     val shots by bar.shots.collectAsStateWithLifecycle()
     val access by bar.photoAccess.collectAsStateWithLifecycle()
     val health by bar.health.collectAsStateWithLifecycle()
+    val prefs by bar.prefs.collectAsStateWithLifecycle()
+    val ringing by bar.ringing.collectAsStateWithLifecycle()
     LifecycleResumeEffect(bar) {
         bar.refresh()
         onPauseOrDispose {}
@@ -164,15 +171,42 @@ fun HomeScreen(bar: TreyBar) {
                     scaleY = 1f + bump.value * 4.dp.toPx() / size.height.coerceAtLeast(1f)
                 },
             )
-            AnimatedVisibility(
-                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-                visible = !cardClosed && !(health.mayRunInBackground && health.notificationsAllowed),
-                enter = if (reduced) fadeIn() else expandVertically(openSpring()) + fadeIn(tween(140, 50)),
-                exit = if (reduced) fadeOut() else shrinkVertically(closeSpring()) + fadeOut(tween(80)),
-            ) {
-                KeepAliveCard(health) {
-                    cardClosed = true
-                    store.edit().putBoolean(KEEP_ALIVE_CLOSED, true).apply()
+            val asks = when {
+                ringing -> Asks.Ringing
+                !cardClosed && !(health.mayRunInBackground && health.notificationsAllowed) -> Asks.Stay
+                prefs.sideBar && !health.mayDraw -> Asks.Bar
+                prefs.clipboardToLaptop && health.copying == Copying.Ask -> Asks.Tap
+                prefs.clipboardToLaptop && health.copying == Copying.Cable -> Asks.Cable
+                else -> null
+            }
+            AnimatedContent(
+                asks,
+                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                transitionSpec = {
+                    fadeIn(tween(140, 50)) togetherWith fadeOut(tween(80)) using
+                        SizeTransform { _, _ -> if (reduced) snap() else openSpring(IntSize.VisibilityThreshold) }
+                },
+                label = "card",
+            ) { card ->
+                val noCopying = { bar.update(prefs.copy(clipboardToLaptop = false)) }
+                when (card) {
+                    Asks.Ringing -> Card("Your laptop is looking for this phone", null, null) {
+                        Button(bar::stopRinging, Modifier.heightIn(min = 48.dp)) { Text("Stop") }
+                    }
+                    Asks.Stay -> KeepAliveCard(health) {
+                        cardClosed = true
+                        store.edit().putBoolean(KEEP_ALIVE_CLOSED, true).apply()
+                    }
+                    Asks.Bar -> Card("Bar at the edge", "Drag things onto it from any app.", { bar.update(prefs.copy(sideBar = false)) }) {
+                        Button({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+                    }
+                    Asks.Tap -> Card("Copying is off", "Android asks this again after every restart.", noCopying) {
+                        Button(bar::askCopying, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+                    }
+                    Asks.Cable -> Card(
+                        "Copy here, paste on the laptop", "Needs the cable once: press Set up in Trey on the laptop.", noCopying,
+                    )
+                    null -> Spacer(Modifier.fillMaxWidth())
                 }
             }
             Photos(

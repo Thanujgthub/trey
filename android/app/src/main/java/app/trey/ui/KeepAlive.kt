@@ -46,7 +46,6 @@ import app.trey.R
 /** These phones keep their own list of the apps that may start by themselves. */
 val hasAutoLaunch = Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KeepAliveCard(health: Health, close: () -> Unit) {
     val context = LocalContext.current
@@ -58,45 +57,58 @@ fun KeepAliveCard(health: Health, close: () -> Unit) {
             (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) != true
         if (!health.mayRunInBackground) allowBackground(context) else if (blocked) allowNotifications(context)
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 5.dp)
-            .background(Fill1, RoundedCornerShape(18.dp))
-            .padding(start = 16.dp, end = 4.dp, bottom = 12.dp),
+    Card(
+        if (health.mayRunInBackground) "See what lands" else "Keep it connected",
+        if (health.mayRunInBackground) "Let Trey tell you what comes from your laptop while it is closed."
+        else "Let Trey run in the background, so the two find each other with the screen off.",
+        close,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (health.mayRunInBackground) "See what lands" else "Keep it connected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            IconButton(close) { Icon(painterResource(R.drawable.ic_x), "Close", Modifier.size(20.dp)) }
-        }
-        Text(
-            if (health.mayRunInBackground) "Let Trey tell you what comes from your laptop while it is closed."
-            else "Let Trey run in the background, so the two find each other with the screen off.",
-            Modifier.padding(end = 12.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Ink2,
-        )
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                {
-                    if (Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        asked = SystemClock.elapsedRealtime()
-                        notify.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else if (!health.mayRunInBackground) {
-                        allowBackground(context)
-                    } else {
-                        allowNotifications(context)
-                    }
-                },
-                Modifier.heightIn(min = 48.dp),
-            ) { Text("Allow") }
-            if (hasAutoLaunch) {
-                FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text("Auto launch") }
-            }
+        Button(
+            {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    asked = SystemClock.elapsedRealtime()
+                    notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else if (!health.mayRunInBackground) {
+                    allowBackground(context)
+                } else {
+                    allowNotifications(context)
+                }
+            },
+            Modifier.heightIn(min = 48.dp),
+        ) { Text("Allow") }
+        if (hasAutoLaunch) {
+            FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text("Auto launch") }
         }
     }
+}
+
+/** One thing that asks for something, under the bar. Without [close] it stays until it is done with. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Card(title: String, text: String?, close: (() -> Unit)?, buttons: (@Composable () -> Unit)? = null) = Column(
+    Modifier
+        .fillMaxWidth()
+        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 5.dp)
+        .background(Fill1, RoundedCornerShape(18.dp))
+        .padding(start = 16.dp, end = 4.dp, bottom = 12.dp),
+) {
+    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).padding(end = 8.dp, top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium)
+        if (close != null) IconButton(close) { Icon(painterResource(R.drawable.ic_x), "Close", Modifier.size(20.dp)) }
+    }
+    if (text != null) {
+        Text(text, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = Ink2)
+    }
+    if (buttons != null) {
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+    }
+}
+
+fun allowDrawing(context: Context) {
+    val page = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri(context))
+    if (start(context, page) != null) start(context, details(context))
 }
 
 private fun packageUri(context: Context) = Uri.fromParts("package", context.packageName, null)

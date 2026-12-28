@@ -165,7 +165,7 @@ private fun BoxScope.SelectMark(picked: Boolean) = Box(
 }
 
 @Composable
-private fun BoxScope.Badge(item: BarItem) {
+internal fun BoxScope.Badge(item: BarItem) {
     val done = item.state == ItemState.Done
     Box(
         Modifier

@@ -113,7 +113,7 @@ fun Chip(
 }
 
 @Composable
-private fun Status(set: List<BarItem>, connected: Boolean, now: Long) {
+internal fun Status(set: List<BarItem>, connected: Boolean, now: Long) {
     val busy = set.any { it.state == ItemState.Moving || it.state == ItemState.Waiting }
     val failed = !busy && set.any { it.state == ItemState.Failed }
     val color = if (failed) Fail else Ink2
