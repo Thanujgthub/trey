@@ -24,4 +24,5 @@
   <StreamGeometry x:Key="Icon.Type">M12 4v16 M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2 M9 20h6</StreamGeometry>
   <StreamGeometry x:Key="Icon.Video">M0 0m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5 M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2Z</StreamGeometry>
   <StreamGeometry x:Key="Icon.X">M18 6 6 18 M0 0m6 6 12 12</StreamGeometry>
+  <DrawingImage x:Key="Logo"><DrawingImage.Drawing><DrawingGroup><GeometryDrawing Brush="#FFFFFF" Geometry="M32 49H30.5A16.5 16.5 0 0 1 30.5 16H65.5A16.5 16.5 0 0 1 65.5 49H46.5V40.5H65.5A8 8 0 0 0 65.5 24.5H30.5A8 8 0 0 0 30.5 40.5H32Z"/><GeometryDrawing Brush="#5FE3A1" Geometry="M60.65 37.5A13 13 0 0 0 35 40.5V70A13 13 0 0 0 61 70V52H52.5V70A4.5 4.5 0 0 1 43.5 70V40.5A4.5 4.5 0 0 1 51.35 37.5Z"/></DrawingGroup></DrawingImage.Drawing></DrawingImage>
 </ResourceDictionary>
