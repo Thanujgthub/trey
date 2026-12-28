@@ -27,11 +27,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -149,7 +151,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_TOUCHABLE
         params.title = "Trey open"
         centre = host.centre(from.length / 2 * density)
-        place(params)
+        place(params, true)
         this.params = params
         if (runCatching { wm.addView(view, params) }.isFailure) return
         added = true
@@ -162,18 +164,21 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         if (!isOpen && open.value == 0f) gone()
     }
 
-    private fun place(params: LayoutParams) {
+    private fun place(params: LayoutParams, centred: Boolean) {
         val (above, below) = host.safe
-        top = (centre - height / 2f).toInt().coerceIn(above, maxOf(above, host.screenHeight - below - height))
+        val wanted = if (centred) (centre - height / 2f).toInt() else top
+        top = wanted.coerceIn(above, maxOf(above, host.screenHeight - below - height))
         params.y = top
     }
 
     private fun measured(size: Int) {
         if (size == height) return
+        // Once it is seen it only grows downwards: nothing slides away under the finger.
+        val centred = !drawn || height == 0
         height = size
         val view = view ?: return
         val params = params ?: return
-        place(params)
+        place(params, centred)
         if (added) view.post { if (added) runCatching { wm.updateViewLayout(view, params) } }
     }
 
@@ -311,7 +316,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private fun sent() {
         leaving?.cancel()
         leaving = scope.launch {
-            delay(600)
+            delay(1500)
             close()
         }
     }
@@ -325,7 +330,19 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
             Modifier
                 .width((WIDE + 4).dp)
                 .onSizeChanged { measured(it.height) }
-                .semantics { paneTitle = "Trey" }
+                .semantics {
+                    paneTitle = "Trey"
+                    dismiss("Close") { close(); true }
+                }
+                // Who sends several keeps it open.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            if (leaving?.isActive == true) sent()
+                        }
+                    }
+                }
                 .drawWithContent {
                     if (!drawn) return@drawWithContent
                     val p = open.value

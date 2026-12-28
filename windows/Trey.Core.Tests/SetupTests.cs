@@ -16,6 +16,8 @@ internal sealed class FakeShell : IDisposable
     public string? Installed;
     public string Refusal = "", Guarded = "no such thing", PullAt = "no such thing";
     public bool Nonsense;
+    /// <summary>This often a setting is still the old one.</summary>
+    public int Behind;
     public readonly List<string> Commands = [];
     readonly HashSet<string> _set = [];
 
@@ -100,7 +102,8 @@ internal sealed class FakeShell : IDisposable
             }
             if (command.StartsWith("dumpsys")) return "  runtime permissions:\n" + (_set.Contains("android.permission.READ_LOGS") ? "    android.permission.READ_LOGS: granted=true\n" : "");
             if (command.Contains("appops get")) return _set.FirstOrDefault(s => s.StartsWith(words[^1] + ":")) ?? "No operations.";
-            if (command.StartsWith("settings get secure")) return "other/.Listener" + (_set.Contains("app.trey/app.trey.NoteListener") ? ":app.trey/app.trey.NoteListener\n" : "\n");
+            if (command.StartsWith("settings get secure"))
+                return "other/.Listener" + (_set.Contains("app.trey/app.trey.NoteListener") && Behind-- <= 0 ? ":app.trey/app.trey.NoteListener\n" : "\n");
             if (command == "cmd deviceidle whitelist") return _set.Contains("+app.trey") ? "system-excidle,com.a,1000\nuser,app.trey,10234\n" : "";
             return "";
         }
@@ -215,6 +218,14 @@ public class SetupTests
     }
 
     [Fact]
+    public async Task APhoneThatWritesItDownLater()
+    {
+        await using var cable = new Cable();
+        cable.Shell.Behind = 3;
+        Assert.Equal(SetupStep.Done, (await cable.Run()).Step);
+    }
+
+    [Fact]
     public async Task AnOldPhoneIsLeftAlone()
     {
         await using var cable = new Cable();
@@ -287,6 +298,12 @@ public class SetupTests
         await cable.Run();
         await Task.Delay(300);
         Assert.Equal(SetupStep.Done, cable.State.Step);
+
+        // Its page opened again offers it again.
+        engine.Setup.Watch(false);
+        engine.Setup.Watch(true);
+        await Until(() => cable.State.Step == SetupStep.Ready && cable.State.PhoneName == "realme GT 6T");
+        await cable.Run();
         cable.Shell.Status = "";
         await Until(() => cable.State.Step == SetupStep.NoPhone);
         Assert.Empty(cable.State.Items);

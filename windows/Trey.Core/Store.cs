@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 
 namespace Trey.Core;
@@ -25,7 +27,27 @@ internal sealed class Store
     {
         Root = Path.GetFullPath(root);
         foreach (var folder in (string[])[Root, Thumbs, Cache, Temp]) Directory.CreateDirectory(folder);
+        OnlyOwner();
         _done = Load<List<string>>("done.json") ?? [];
+    }
+
+    /// <summary>Pictures from the phone lie here, and outside the user's profile a folder is open to every account of the laptop.</summary>
+    void OnlyOwner()
+    {
+        try
+        {
+            var folder = new DirectoryInfo(Root);
+            if (folder.GetAccessControl().AreAccessRulesProtected) return;
+            using var me = WindowsIdentity.GetCurrent();
+            var rights = new DirectorySecurity();
+            rights.SetAccessRuleProtection(true, false);
+            foreach (var who in (SecurityIdentifier[])[me.User!, new(WellKnownSidType.LocalSystemSid, null), new(WellKnownSidType.BuiltinAdministratorsSid, null)])
+                rights.AddAccessRule(new(who, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            folder.SetAccessControl(rights);
+        }
+        // A stick or a share knows no such rights.
+        catch (Exception e) { Log("rights", e); }
     }
 
     public string Root { get; }
@@ -132,6 +154,16 @@ internal sealed class Store
             }
         }
         catch (Exception e) { Log("clean", e); }
+    }
+
+    /// <summary>The phone is no longer this laptop's: nothing of it stays but what was received.</summary>
+    public void Empty()
+    {
+        try
+        {
+            foreach (var file in new DirectoryInfo(Cache).GetFiles("*", SearchOption.AllDirectories)) TryDelete(file.FullName);
+        }
+        catch (Exception e) { Log("empty", e); }
     }
 
     public void TryDelete(string path)

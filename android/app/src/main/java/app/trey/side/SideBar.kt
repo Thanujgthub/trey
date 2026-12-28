@@ -140,8 +140,10 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private val configuration = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
             panel?.closeNow()
-            // Text size, density or the way the phone is held: made again.
+            // Text size, density or the way the phone is held: both are made again.
             remove()
+            panel?.destroy()
+            panel = null
             evaluate()
         }
 
@@ -182,6 +184,9 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     }
 
     private fun remove() {
+        // Without the handle nobody hears how a drag ends.
+        ownDrag = false
+        panel?.dragEnded()
         panel?.closeNow()
         handle?.let { runCatching { wm.removeViewImmediate(it) } }
         handle = null
@@ -502,7 +507,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private fun drop(clip: ClipData, keep: Any?) {
         val uris = ArrayList<Uri>()
-        var text: String? = null
+        val texts = ArrayList<String>()
         var lost = false
         for (i in 0 until clip.itemCount) {
             val item = clip.getItemAt(i)
@@ -512,19 +517,20 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
                     if (context.allowed(uri) && (keep != null || readable(uri))) uris += uri else lost = true
                 }
                 // A dragged link.
-                uri?.scheme == "http" || uri?.scheme == "https" -> text = uri.toString()
-                item.text != null -> text = item.text.toString()
+                uri?.scheme == "http" || uri?.scheme == "https" -> texts += uri.toString()
+                item.text != null -> texts += item.text.toString()
                 else -> lost = true
             }
         }
         val type = clip.description.takeIf { it.mimeTypeCount == 1 }?.getMimeType(0)?.takeIf { '*' !in it }
+        val text = texts.joinToString("\n")
         claim()
         when {
             uris.isNotEmpty() -> {
                 // The permission to read lives as long as something holds [keep].
                 bar.send(uris, type) { Reference.reachabilityFence(keep) }
             }
-            !text.isNullOrEmpty() -> if (clip.isPrivate()) say(secretLine(bar.sendSecret(text))) else bar.sendText(text)
+            text.isNotEmpty() -> if (clip.isPrivate()) say(secretLine(bar.sendSecret(text))) else bar.sendText(text)
             else -> lost = true
         }
         if (lost) say(Note("Could not read this", "Save it as a file first", R.drawable.ic_triangle_alert), 3000)

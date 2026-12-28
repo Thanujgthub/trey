@@ -2,16 +2,19 @@
 
 # Trey
 
-One bar that lives on two screens. What you put on it on the laptop is on the phone, what you tap on the phone is on the laptop. No account, no cloud, no cable needed. Only your two devices can read what crosses, and the originals cross: nothing is shrunk.
+One bar that lives on two screens. What you put on it on one of them is on the other, and what you copy on one you paste on the other. No account, no cloud, no cable needed. Only your two devices can read what crosses, and the originals cross: nothing is shrunk.
 
 ## Set it up
 
 1. **Laptop:** start `Trey\App\Trey.exe`, later on simply "Trey" in the Start menu. Its window opens, and a small black bar appears at the top of the screen. The bar starts with Windows from then on (you can switch that off in the settings).
-2. **Phone:** install `Trey\Trey.apk`. Copy it to the phone and tap it, or with the cable and USB debugging on: `.tools\android-sdk\platform-tools\adb.exe install Trey\Trey.apk`.
-3. Open Trey on both. They find each other on the same Wi-Fi, or over the cable. Compare the number on both screens, press **Yes, connect** on both.
-4. On the phone, allow photos and press **Allow** on the card "Keep it connected". On a realme phone also press **Auto launch** there and switch Trey on: without it the phone's system stops apps in the background. It is also in Trey's settings on the phone.
+2. **Phone, with the cable:** press **Set up** in Trey's window (or Settings, **Set up the phone**) and do the three things it lists. It puts Trey on the phone, or a newer one over the old one, and allows what copying, the bar at the edge and the codes need. That takes a few seconds.
+3. The two find each other over the cable or on the same Wi-Fi. Compare the number on both screens, press **Yes, connect** on both.
+4. The phone asks whether Trey may read the device logs: **Allow one-time access**. That is how it notices what you copy in other apps. Android asks this again after every restart of the phone; the bar at the edge then says **Copying is off**, tap it.
+5. On a realme phone, press **Auto launch** in Trey's settings on the phone and switch Trey on: without it the phone's system stops apps in the background.
 
-This happens once. After that the two connect by themselves: after a restart, in the morning, when you come home.
+Steps 1 to 3 and 5 happen once. After that the two connect by themselves: after a restart, in the morning, when you come home. USB debugging can be switched off again.
+
+Without a cable: copy `Trey\Trey.apk` to the phone and tap it. Then what you copy on the phone needs a tap on **Clipboard**, and there are no codes.
 
 ## Use it
 
@@ -30,15 +33,22 @@ The logo is the light on both devices: the white part is your laptop, the green 
 - Drag files, folders, pictures, text or links onto it: they are on the phone.
 - The buttons at the top right: open the window, send what you copied, add files, open the received folder, settings.
 - In Explorer: right click, Send to, Trey.
-- Text you copy on the laptop can be pasted on the phone (settings: "Copy here, paste on phone").
+- Text and pictures you copy on the phone are on this clipboard: press Ctrl+V. A new screenshot of the phone, too.
+- Text and pictures you copy on the laptop can be pasted on the phone.
+- A one-time code that arrives on the phone comes down from the bar. A click copies it.
+- Lost the phone in the room? Right click on the bar, **Ring the phone**.
+- Each of these has its switch in the settings.
 - The bar can be dragged left and right. It makes itself tiny in front of a maximized window and hides in full screen. Right click on it: open the window, settings, quit.
 
 **On the phone**
 
-- Tap a photo: it is on the laptop. Hold one to pick several.
-- **Clipboard** sends what you copied, **Files** any file.
+- Copy something in any app, press Ctrl+V on the laptop.
+- **The bar at the left edge** is there over every app. Drag a photo, a file or text onto it: it is on the laptop. Pull it open, or tap it: your newest photos (a tap sends one), what came from the laptop (hold it to drag it into the app), **Clipboard** and **Files**.
+- Hold the bar to move it, also to the other edge. Its size is in Trey's settings.
+- It goes away over payment and bank apps, full screen and landscape. Trey reads no copies there either. Which app is in front Trey knows only while copying is allowed: as long as it says "Copying is off", press **Hide the bar** in the notification before you pay. If it ever stays over one of your bank apps, that app is not on Trey's list yet.
+- In Trey itself: tap a photo and it is on the laptop. Hold one to pick several.
 - In any other app: Share, then Trey.
-- The notification has two buttons: send the clipboard, send the last photo.
+- The notification has three buttons: send the clipboard, send the last photo, hide the bar.
 
 Things from the phone land in `Trey\Received`. Things from the laptop land in the gallery (album "Trey") or in `Download/Trey`.
 
@@ -51,7 +61,12 @@ Wi-Fi gone, laptop asleep, cable pulled, phone restarted: whatever was on its wa
 | "Looking for it" for longer than a minute | Same Wi-Fi on both? Guest networks often keep devices apart: use the phone's hotspot or the cable. On Android 17 "Nearby devices" must be allowed for Trey in the phone's settings. |
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number as in step 3. |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same build. |
-| It connects only while Trey is open on the phone | Do step 4 again. |
+| It connects only while Trey is open on the phone | Do step 5 again. |
+| "Copying is off" | Tap it, then **Allow one-time access**. Refused by mistake? Android asks again after a minute. |
+| "Needs the set-up by cable" | Press **Set up** in Trey's window. |
+| The set-up says: switch on "Disable permission monitoring" | It is in the phone's developer options on realme, OnePlus and OPPO. Then **Try again**. |
+| The phone says "Trey pasted from your clipboard" at every copy | That is Android telling you that it works. It can be switched off in the phone's settings: search for "clipboard access". |
+| The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: **Show the bar** in the notification. |
 | It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |
 
 With [Tailscale](https://tailscale.com) on both devices it also works when they are not in the same place.
@@ -62,7 +77,8 @@ With [Tailscale](https://tailscale.com) on both devices it also works when they 
 |---|---|---|
 | `Trey\App` | the laptop app; `data` in it holds its settings and its half of the connection | |
 | `Trey\Received` | what came from the phone | can be changed in the settings |
-| `Trey\Trey.apk` | the phone app | |
+| `Trey\App\phone\Trey.apk` | the phone app that the set-up by cable installs | |
+| `Trey\Trey.apk` | the phone app for installing by hand: without the codes, because Android warns of apps that read notifications | |
 | `Keys` | the key that signs the phone app | **keep it**: without it a new version cannot replace the installed one |
 | `Trey\Code` | this source | |
 | `.tools` | Android build tools and caches | can be deleted, building needs them again |

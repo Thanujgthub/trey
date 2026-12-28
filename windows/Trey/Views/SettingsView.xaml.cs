@@ -132,7 +132,7 @@ public partial class SettingsView : UserControl
         codesSub.Text = p.Lacks.HasFlag(Lacks.Codes) ? Words.NeedsCable : Words.CodesSub;
         ring.Content = p.Rings ? Words.Stop : Words.Ring;
         Ui.Name(ring, p.Rings ? Words.StopRinging : Words.RingPhone);
-        ring.Visibility = p.State == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
+        ring.Visibility = p.CanRing ? Visibility.Visible : Visibility.Collapsed;
         shotsSub.Text = p.State == LinkState.Connected && s.ShowShots && !p.HasShots ? Words.ShotsOff : Words.ShotsSub;
         autostart.IsChecked = s.StartWithWindows;
         folder.Text = s.ReceivedFolder;

@@ -107,8 +107,13 @@ sealed class DemoTrey : ITrey, IPhoneSetup
                 island.CopyCode();
                 break;
             case "screenshotasks":
-                island.OwnerCopied();
+                Os.OwnerCopied = Environment.TickCount64;
                 Picture(true);
+                break;
+            case "pictureasks":
+                // Copied here while the picture was on its way.
+                Os.OwnerCopied = Environment.TickCount64 + 1000;
+                Picture(false);
                 break;
             case "drop" or "dropaway": island.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
             case "fetching":
@@ -175,7 +180,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     void Code(string code, string from, string app) => CodeArrived?.Invoke(new PhoneCode(code, from, app, DateTimeOffset.Now));
 
     void Picture(bool screenshot) =>
-        PictureArrived?.Invoke(new PhonePicture(files.Length > 0 ? files[0] : "", thumbs.Count > 0 ? thumbs[0] : [], screenshot));
+        PictureArrived?.Invoke(new PhonePicture(files.Length > 0 ? files[0] : "", thumbs.Count > 0 ? thumbs[0] : [], screenshot, Environment.TickCount64));
 
     // ---- the set-up by cable, one scene per step and failure: "setup", "setup-allow", "setup-signer" ----
 
@@ -253,6 +258,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     public bool SendSecret(string text) => Phone.State == LinkState.Connected;
     public void MirrorClipboard(string text) { }
     public void MirrorPicture(byte[] image) { }
+    public int PictureRoom => 0;
     public void Locked(bool locked) { }
     public void Ring(bool on)
     {

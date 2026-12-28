@@ -29,9 +29,9 @@ fun openItem(context: Context, item: BarItem): String? = when (item.kind) {
         if (link.scheme == "http" || link.scheme == "https") start(context, Intent(Intent.ACTION_VIEW, link))
         else copyItem(context, item)
     }
-    else -> item.uri?.let {
-        start(context, Intent(Intent.ACTION_VIEW).setDataAndType(it, item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    } ?: "Could not read this file"
+    else -> if (item.uri == null) "Could not read this file" else {
+        start(context, Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
 }
 
 fun copyItem(context: Context, item: BarItem): String? {

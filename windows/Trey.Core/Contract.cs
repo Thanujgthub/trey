@@ -28,6 +28,9 @@ public sealed record PhoneInfo(LinkState State, string? Name, int? Battery, bool
 
     /// <summary>It makes a noise because this laptop is looking for it.</summary>
     public bool Rings { get; init; }
+
+    /// <summary>An older Trey on the phone does not know how.</summary>
+    public bool CanRing => State == LinkState.Connected && Version.TryParse(App, out var has) && has >= new Version(1, 2);
 }
 
 /// <summary>One thing that crossed the bar or is about to. Immutable; a change arrives as a new record with the same Id.</summary>
@@ -75,8 +78,9 @@ public sealed record Shot(string Id, string Name, string Mime, long Size, DateTi
 /// <summary>A one-time code out of a message that just arrived on the phone. Digits only. Never written anywhere.</summary>
 public sealed record PhoneCode(string Code, string From, string App, DateTimeOffset At);
 
-/// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, or a screenshot just taken there.</summary>
-public sealed record PhonePicture(string Path, byte[] Thumb, bool Screenshot);
+/// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, or a screenshot just taken there.
+/// Offered is Environment.TickCount64 of when the phone told of it: fetching it takes a while.</summary>
+public sealed record PhonePicture(string Path, byte[] Thumb, bool Screenshot, long Offered);
 
 public sealed record FoundPhone(string Id, string Name, string Address, int Port);
 
@@ -142,6 +146,9 @@ public interface ITrey : IAsyncDisposable
 
     /// <summary>The owner copied a picture here, PNG or JPEG. Goes quietly to the phone's clipboard, like text.</summary>
     void MirrorPicture(byte[] image);
+
+    /// <summary>The most bytes such a picture may have now: 0 when none is wanted, fewer over a slow way.</summary>
+    int PictureRoom { get; }
 
     event Action<PhonePicture>? PictureArrived;
     event Action<PhoneCode>? CodeArrived;

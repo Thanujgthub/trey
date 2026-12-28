@@ -19,9 +19,14 @@ static class Os
     public static Incoming Read(IDataObject data, string temp) => Demo ? Incoming.Nothing : DataReader.Read(data, temp);
     public static Incoming ReadClipboard(string temp) => Demo ? Incoming.Nothing : DataReader.ReadClipboard(temp);
     public static void ShowInFolder(string path) { if (!Demo) Guard(() => Files.ShowInFolder(path)); }
-    /// <summary>False when they are not on the clipboard.</summary>
-    public static async Task<bool> SetFiles(IReadOnlyList<string> paths)
+
+    /// <summary>Environment.TickCount64 when the owner last copied something here, in Trey or in any other app.</summary>
+    public static long OwnerCopied = long.MinValue / 2;
+
+    /// <summary>False when they are not on the clipboard, null when something copied since then stays there.</summary>
+    public static async Task<bool?> SetFiles(IReadOnlyList<string> paths, bool fromPhone = false)
     {
+        if (!fromPhone) OwnerCopied = Environment.TickCount64;
         if (Demo) return true;
         try { return await ClipboardWatcher.SetFiles(paths); }
         catch (Exception e) { App.Log(e); return false; }
@@ -37,8 +42,9 @@ static class Os
     }
 
     /// <summary>False when it is not on the clipboard.</summary>
-    public static bool SetText(string text, bool secret = false)
+    public static bool SetText(string text, bool secret = false, bool fromPhone = false)
     {
+        if (!fromPhone) OwnerCopied = Environment.TickCount64;
         bool set = Demo;
         if (!Demo) Guard(() => set = Clipboard?.SetText(text, secret) == true);
         return set;

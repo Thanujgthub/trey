@@ -26,6 +26,11 @@ class FindsTest {
             "Meeting code: abc-defg-hij" to null,
             "Flat 50% off! Use code SAVE50" to null,
             "2026-12-28 15:45 backup finished" to null,
+            "Your password was changed on December 28, 2026" to null,
+            "Your password was changed on 28 December 2026" to null,
+            "Password changed: Dec 28, 2026" to null,
+            "Your password was changed. © 2026 Google LLC" to null,
+            "Your code, valid until 28 December 2026: 482913" to "482913",
             "OTP sent for your payment of Rs 4999" to null,
             "Verify your number +1 202 555 0102" to null,
             "" to null,
@@ -35,7 +40,10 @@ class FindsTest {
 
     @Test
     fun paymentApps() {
-        for (name in listOf("com.phonepe.app", "com.bankofbaroda.mconnect", "in.org.npci.upiapp", "com.x.upi", "com.x.bhimupi")) {
+        for (name in listOf(
+            "com.phonepe.app", "com.bankofbaroda.mconnect", "in.org.npci.upiapp", "com.x.upi", "com.x.bhimupi",
+            "com.IndianBank.IndOASIS", "com.Version1",
+        )) {
             assertEquals(name, true, paymentApp(name))
         }
         for (name in listOf("in.amazon.mShop.android.shopping", "com.whatsapp", "app.trey", "com.coupious")) {

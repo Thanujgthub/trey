@@ -69,9 +69,9 @@ Behaviour:
 - A failure waits to be seen: dot and tucked line stay in fail until the bar is opened.
 - Whatever it cannot do, it says for 3 s: in the header while it is open, else in **live** with a warning triangle.
 - One thing at a time in the closed bar, the first of these that there is: a drop, the number to compare, a code, a note, what crosses. The others wait or go on unseen.
-- **Code.** A one-time code that arrives on the phone comes down as `482 913`, 22 semibold (Display), tabular, under it who sent it, a key in the well, a copy icon on the right. A click anywhere on it copies it as private, and the bar says `Copied` / `Paste it with Ctrl+V` for 2 s. It stays 40 s or until it is clicked, and opens nothing under the pointer. It waits for a full-screen app to end, for 2 min at most. Never while the laptop is locked. While it shows, the bar is left out of screenshots, recordings and shared screens.
-- **Copied on the phone.** Text and pictures copied there go on this clipboard by themselves, and live says `Copied from phone` for 2 s.
-- **A new screenshot on the phone** goes on this clipboard, too: `Screenshot` / `Ready to paste` with its picture for 5 s, and it can be dragged from there. Not when the owner has copied something on the laptop in the last 2 min: then it says `Screenshot from your phone` with a button `Copy`.
+- **Code.** A one-time code that arrives on the phone comes down as `482 913`, 22 semibold (Display), tabular, under it who sent it, a key in the well, a copy icon on the right. A click anywhere on it copies it as private, and the bar says `Copied` / `Paste it with Ctrl+V` for 2 s. It stays 40 s or until it is clicked, and opens nothing under the pointer. It waits for a full-screen app to end or the open bar to close, for 2 min at most. Never while the laptop is locked. While it shows, the bar is left out of screenshots, recordings and shared screens, and so it is while something copied on the phone shows.
+- **Copied on the phone.** Text and pictures copied there go on this clipboard by themselves, and live says `Copied from phone` for 2 s. When the owner copied something on the laptop while such a picture was on its way, that stays, and live says `Picture from your phone` with a button `Copy`.
+- **A new screenshot on the phone** goes on this clipboard, too: `Screenshot` / `Ready to paste` with its picture for 5 s, and it can be dragged from there. Not when the owner has copied something on the laptop in the last 2 min: then it says `Screenshot from your phone` with a button `Copy`, and after that `Copied` / `Paste it with Ctrl+V`.
 - **While the phone rings**, live says `Ringing` with a button `Stop`.
 
 Open bar, top to bottom:
@@ -94,7 +94,7 @@ Settings, rows 46 high, two columns of the same width with 32 between them. A ro
 
 ## The window on Windows
 
-A normal window with Windows' own title bar, black, with the small logo and `Trey`. 1040 x 700 at first (never larger than the screen has room), at least 720 x 480, in the middle of the screen. Page background under it all, the bar on top of the page.
+A normal window with Windows' own title bar, black, with the small logo and `Trey`. 1040 x 700 at first (never larger than the screen has room), at least 720 x 480 (more with larger text), in the middle of the screen. Page background under it all, the bar on top of the page.
 
 - Opens when Trey is started by hand, also while it already runs, and from the bar (menu, button). Not when it starts with Windows, and not when a start only hands over files. There is one: opening it again brings it to the front.
 - Closing it leaves the bar. Nothing of the window stays in memory.
@@ -130,7 +130,7 @@ A page like the settings, 652 wide, two columns. Opens from `Set up` in the head
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
 - While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.2.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
-- At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`.
+- At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
 ## The bar at the phone's edge
 
@@ -150,13 +150,13 @@ The laptop's bar, turned by a quarter: it hangs from the left edge over every ap
 Behaviour:
 
 - Default place: left edge, its centre at 40% of the height. The part that feels the finger is 14 wider and 24 higher than what is seen; there the system's back swipe does not start.
-- **Tap or swipe inwards** opens it; while swiping it follows the finger, and letting go early lets it fall back. Closes on a touch anywhere else, on a swipe back to the edge, after something was sent from it 600 ms later, and when the screen turns off. It never takes the keyboard or the back gesture from the app under it.
+- **Tap or swipe inwards** opens it; while swiping it follows the finger, and letting go early lets it fall back. Closes on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off. It never takes the keyboard or the back gesture from the app under it.
 - **Hold it** for 400 ms: a tick under the finger, it gets thicker and follows along the edge, and to the other edge once the finger crosses the middle. Its place is remembered as part of the height.
-- **Drop.** The moment something is dragged in any app it grows into its drop state, and more when the finger is over it, with a tick. What is let go there shrinks and leaves through the edge. While the laptop is away it says `Goes when the laptop is back`.
+- **Drop.** The moment something is dragged in any app it grows into its drop state, and more when the finger is over it, with a tick. What is let go there shrinks and leaves through the edge. With larger text the shape grows. While the laptop is away it says `Goes when the laptop is back`.
 - **Live** comes out of the edge for 4 s when something arrived from the laptop, for 2 s when something dropped on it reached the laptop, and for 4 s when something failed. Tap opens what arrived, holding drags it into the app under it.
 - While something moves, the line fills with ink from top to bottom, on ink3.
 - What is copied on the phone and went to the laptop runs once along the line as a short light, 400 ms.
-- **Stays away** while a full-screen app or a game is in front, in landscape, over payment and bank apps, on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.
+- **Stays away** while a full-screen app or a game is in front, in landscape, over payment and bank apps (which one is in front Trey knows only while copying is allowed), on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.
 - When copying waits for the owner, live says `Copying is off` / `Tap to allow it` for 8 s after the phone was unlocked, three times at most.
 
 Open, top to bottom, side padding 16:
@@ -164,8 +164,10 @@ Open, top to bottom, side padding 16:
 1. Header, 60 high: logo 24 as the connection light, laptop name (title medium), status in ink2. Tap opens Trey.
 2. Only when something the owner wants is off: one line and `Allow`, height 48.
 3. The phone's newest photos, videos and screenshots, also those that came with WhatsApp: tiles 84, radius 12, gap 8, so a fourth peeks in; scrolls sideways. One tap sends: the tile lifts, shrinks and leaves through the edge with a tick under the finger, and gets the tick badge.
-4. What crossed, newest first, rows 56 high: well 40, name, status line as on the chips. Tap opens or copies it, holding it takes it out into any app that takes drops; the bar then makes itself small at once. Nothing yet: `Drag anything here. It lands on your laptop.`
-5. `Clipboard` and `Files`, 48 high, next to each other, fill2.
+4. What crossed, newest first, rows 56 high: well 40, name, status line as on the chips. Tap opens or copies it and closes the bar, holding it takes it out into any app that takes drops; the bar then makes itself small at once. Nothing yet: `Drag anything here. It lands on your laptop.`
+5. `Clipboard` and `Files`, 48 high, next to each other, fill2; under each other when the text is larger than 1.3 times.
+
+It grows downwards while it is open, so that nothing slides away under the finger.
 
 ## The phone app
 
@@ -174,7 +176,7 @@ Open, top to bottom, side padding 16:
 - Under it: grid of the phone's photos and videos, 3 columns, 3 dp gaps, newest first. **One tap sends.** The tile lifts and flies up into the bar, then shows a tick badge. Long press selects several; the pill at the bottom turns into `Send 4` with a close button.
 - Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
-- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar`. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
+- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar`, short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
 - Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
@@ -233,6 +235,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | the phone rings | `Ringing` / button `Stop` | `Your laptop is looking for this phone` / button `Stop` |
 | copying needs the cable | | `Copy here, paste on the laptop` / `Needs the cable once: press Set up in Trey on the laptop.` |
 | copying waits for a tap | | `Copying is off` / `Tap to allow it` / `Android asks this again after every restart.` |
+| it was refused a moment ago | | `Android asks again in a minute` |
 | copying comes later | | `Arrives when you leave the app you copied in.` |
 | the bar is not allowed | | `Bar at the edge` / `Drag things onto it from any app.` / button `Allow` |
 | drop on the phone | | `To laptop` / `Goes when the laptop is back` |

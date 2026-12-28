@@ -139,7 +139,7 @@ fun PanelContent(
         Photos(bar, items, right, say, openApp = { openApp(context); close() }, claim, sent, takeBump) { shot, picture ->
             if (drag(view, clipOf(shot.name, listOf(shot.mime), listOf(shot.uri)), picture, shot.name)) dragOut()
         }
-        Things(items, connected, say, Modifier.weight(1f, fill = false)) { set, picture ->
+        Things(items, connected, open = { openItem(context, it)?.let(say) ?: close() }, Modifier.weight(1f, fill = false)) { set, picture ->
             val clip = clipOf(set)
             if (clip != null && drag(view, clip, picture, set.title())) dragOut()
         }
@@ -266,10 +266,14 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
                 onClick = {
                     view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
                     scope.launch {
-                        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                            leave.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
+                        try {
+                            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                                leave.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
+                            }
+                        } finally {
+                            // Also when the row was moved on and the tile is gone.
+                            send()
                         }
-                        send()
                         back.snapTo(0f)
                         leave.snapTo(0f)
                         back.animateTo(1f, tween(140))
@@ -305,11 +309,10 @@ private const val WIDTH = 304
 private fun Things(
     items: List<BarItem>,
     connected: Boolean,
-    say: (String) -> Unit,
+    open: (BarItem) -> Unit,
     modifier: Modifier,
     drag: (List<BarItem>, android.graphics.Bitmap?) -> Unit,
 ) {
-    val context = LocalContext.current
     val sets = remember(items) { things(items) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(items) {
@@ -350,7 +353,7 @@ private fun Things(
                         onLongClick = {
                             if (whole.isNotEmpty()) drag(whole, picture?.let { Thumbs.cached(Thumbs.key(it, px)) }?.asAndroidBitmap())
                         },
-                        onClick = { if (whole.isNotEmpty()) openItem(context, whole.last())?.let(say) },
+                        onClick = { if (whole.isNotEmpty()) open(whole.last()) },
                     )
                     .heightIn(min = 56.dp)
                     .padding(horizontal = 16.dp, vertical = 6.dp),

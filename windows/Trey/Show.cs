@@ -30,6 +30,9 @@ sealed record Note(string Title, string? Sub, bool Fail)
     public string? Path { get; init; }
     public Action? Copy { get; init; }
 
+    /// <summary>It shows what was copied on the phone: that stays out of a shared screen.</summary>
+    public bool Hidden { get; init; }
+
     /// <summary>For a screen reader, all of it, but never a password.</summary>
     public string Aloud => Sub is null or Words.Private ? Title : $"{Title}, {Sub}";
 }

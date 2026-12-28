@@ -129,7 +129,9 @@ public class PhoneTests
         await using var rig = new Rig();
         var engine = rig.Start();
         engine.MirrorPicture(Png(100));
+        Assert.Equal(0, engine.PictureRoom);
         await Until(() => engine.Phone.State == LinkState.Connected && rig.Phone.Linked);
+        Assert.Equal(3_000_000, engine.PictureRoom);
         engine.MirrorPicture(Bytes(100));
         engine.MirrorPicture(Png(3_000_001));
         engine.MirrorPicture([]);

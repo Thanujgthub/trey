@@ -34,13 +34,16 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
                 _watching = null;
                 return;
             }
+            // Opened again it begins anew: what was done last time may be missing by now.
+            if (State.Step == SetupStep.Done) Set(new(SetupStep.NoPhone, null, []));
             var token = (_watching = CancellationTokenSource.CreateLinkedTokenSource(engine.Stopping)).Token;
             engine.Run(async () =>
             {
                 while (true)
                 {
                     try { await LookAsync(token); }
-                    catch (Exception e) when (e is not OperationCanceledException) { engine.Store.Log("set-up look", e); }
+                    // A time-out also ends as "canceled".
+                    catch (Exception e) when (!token.IsCancellationRequested) { engine.Store.Log("set-up look", e); }
                     await Task.Delay(engine.Options.SetupEvery, token);
                 }
             });
@@ -102,8 +105,8 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
         {
             var said = (await engine.Net.AdbExecAsync(serial, command, null, Short, cancel)).Trim();
             var name = new string([.. said.Where(c => !char.IsControl(c)).Take(64)]).Trim();
-            // An error is several lines, a setting that is not there is "null".
-            if (name.Length > 0 && name != "null" && !said.Contains('\n') && !said.Contains("Exception")) return name;
+            // An error is several lines, or "cmd: ..." while the phone still starts; a setting that is not there is "null".
+            if (name.Length > 0 && name != "null" && !said.Contains('\n') && !said.Contains("Exception") && !said.StartsWith("cmd: ")) return name;
         }
         return null;
     }
@@ -136,9 +139,14 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
             if ((await Ask(command)).Contains("SecurityException")) throw new Refused("guard");
         }
 
+        // Android 17 writes some of it down only a moment later.
         async Task Check(string command, string expected)
         {
-            if (!Regex.IsMatch(await Ask(command), expected, RegexOptions.Multiline)) throw new Refused("other");
+            for (var tries = 0; !Regex.IsMatch(await Ask(command), expected, RegexOptions.Multiline); tries++)
+            {
+                if (tries == 10) throw new Refused("other");
+                await Task.Delay(engine.Options.SetupEvery / 5, cancel);
+            }
         }
 
         async Task Op(string op, string mode)

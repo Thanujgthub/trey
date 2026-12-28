@@ -81,7 +81,7 @@ Messages on the link, any time, either direction unless marked:
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
 | `text` | both | `id text how` `secret?` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item). `secret:true` comes with `copy` only: its app marked it as private, so the receiver marks it too, never shows it and keeps it nowhere else |
-| `picture` | L→P | `id mime data` | a picture copied on the laptop, for the phone's clipboard. `data` is base64 of a PNG or JPEG of at most 3 000 000 bytes |
+| `picture` | L→P | `id mime data` | a picture copied on the laptop, for the phone's clipboard. `data` is base64 of a PNG or JPEG of at most 3 000 000 bytes, 500 000 when the link was made over a remote lane |
 | `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
 | `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
 | `shot.new` | P→L | `items` | new photos or videos just appeared |
@@ -89,11 +89,11 @@ Messages on the link, any time, either direction unless marked:
 | `want` | L→P | `codes` | whether the laptop shows one-time codes now: wanted by its owner and the laptop not locked. Sent after every `welcome` and when it changes. Until then: no |
 | `code` | P→L | `id code from app` | a message with a one-time code just arrived on the phone. `code` is digits only, `from` who sent it, `app` what shows it |
 | `ring` | both | `on` | L→P: ring until found, for 60 s at most, or stop. P→L: `on:false` when it stopped, whoever stopped it |
-| `forget` | both | | unpair: both sides delete the other's pin and close |
+| `forget` | both | | unpair: both sides delete the other's pin and close, and the laptop the pictures it kept from that phone |
 
 **Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, not even a part of a frame, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only. It does the same whenever its network changes.
 
-**A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. `screen:true` marks a screenshot. Newest first.
+**A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. `screen:true` marks a screenshot less than two minutes old: the laptop puts it on its clipboard, and an older one that only now came into sight is no news. Newest first.
 
 **Thumb** in `offer`: same format, only for images and videos.
 
@@ -101,7 +101,7 @@ Messages on the link, any time, either direction unless marked:
 
 **Offers and texts survive.** The sender keeps an `offer` or a `how:"share"` text until it gets `got`, `failed` or `cancel`, across restarts, and sends all waiting ones again after every `welcome`. The receiver remembers the last 500 finished ids and answers a repeat with `got` straight away. `how:"copy"` texts are never repeated.
 
-**Copied there, pasted here.** Whatever its owner copies goes to the other device's clipboard at once, or not at all: nothing copied is queued, repeated after a `welcome` or shown as an item. That is `text` with `how:"copy"` in both directions, `picture` from the laptop and `offer` with `how:"copy"` from the phone. The laptop fetches such an offer at once like a shot (section 7), only the newest one, and answers `got`; the phone keeps it readable until `got`, `failed` or the next copy, at most 10 minutes. What a device wrote on its clipboard for the other one it never sends back.
+**Copied there, pasted here.** Whatever its owner copies goes to the other device's clipboard at once, or not at all: nothing copied is queued, repeated after a `welcome` or shown as an item. That is `text` with `how:"copy"` in both directions, `picture` from the laptop and `offer` with `how:"copy"` from the phone. The laptop fetches such an offer at once like a shot (section 7), only the newest one, and answers `got`; the phone keeps it readable until `got`, `failed` or the next copy, at most 10 minutes. What a device wrote on its clipboard for the other one it never sends back. A picture its app marked as private stays where it is.
 
 **Codes** are never repeated, never written to a disk or a log on either side. The phone sends only the digits and who they are from, never the message.
 

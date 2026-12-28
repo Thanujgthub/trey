@@ -94,7 +94,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     private fun permitted() = context.checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
 
-    private fun wanted() = permitted() && Settings.canDrawOverlays(context) && live.prefs.value.clipboardToLaptop && live.peer() != null
+    private fun wanted() = permitted() && Settings.canDrawOverlays(context) && live.prefs.value.clipboardToLaptop
 
     fun copying(): Copying = when {
         !permitted() -> Copying.Cable
@@ -118,7 +118,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     fun listen() {
         if (reader != null || !wanted()) return
         val process = runCatching {
-            ProcessBuilder("logcat", "-b", "system,events", "-T", "1", "-v", "raw", "ClipboardService:E", "wm_set_resumed_activity:I", "*:S")
+            ProcessBuilder("logcat", "-b", "system,events", "-T", "1", "-v", "raw", "ClipboardService:E", "wm_set_resumed_activity:I", "am_set_resumed_activity:I", "*:S")
                 .redirectErrorStream(true).start()
         }.getOrNull() ?: return
         reader = process
@@ -182,6 +182,8 @@ class Ear(private val context: Application, private val live: LiveBar) {
         val app = RESUMED.find(line)?.groupValues?.get(1)
         if (app != null) {
             val other = app != front
+            // What was copied in a payment app stays there, also when Android tells of it only now.
+            if (other && front?.let(::paymentApp) == true) since = System.currentTimeMillis()
             front = app
             live.away()
             if (!allowed) {
@@ -279,12 +281,13 @@ class Ear(private val context: Application, private val live: LiveBar) {
             gaveUp()
             return
         }
+        // Usually it has the focus at once. A busy phone takes its time, and until then the window is in nobody's way.
         main.postDelayed({
             if (window === view) {
                 gaveUp()
                 close(view)
             }
-        }, 800)
+        }, 2500)
     }
 
     private fun close(view: View) {
@@ -336,49 +339,56 @@ class Ear(private val context: Application, private val live: LiveBar) {
         handled = stamp
         val number = ++copies
         val item = clip.getItemAt(0)
-        val uri = item.uri
-        if (uri != null && clip.itemCount == 1) {
-            val mime = context.contentResolver.getType(uri)
-            if (mime?.startsWith("image/") == true) return picture(uri, mime, number)
+        val secret = clip.isPrivate()
+        val uri = item.uri ?: return text(wordsOf(item), secret)
+        // The app that has it answers when it likes, so not on this thread.
+        worker.execute {
+            val mime = if (clip.itemCount == 1) runCatching { context.contentResolver.getType(uri) }.getOrNull() else null
+            if (mime?.startsWith("image/") == true) {
+                if (!secret) picture(uri, mime, number)
+            } else {
+                val words = wordsOf(item)
+                main.post { if (number == copies) text(words, secret) }
+            }
         }
-        val text = item.text?.toString()
-            ?: if (item.htmlText != null || item.intent != null) item.coerceToText(context)?.toString() else null
-        if (text.isNullOrEmpty() || text.length > MAX_TEXT) return
-        live.copy(text, clip.isPrivate())
+    }
+
+    private fun wordsOf(item: ClipData.Item): String? = item.text?.toString()
+        ?: if (item.htmlText != null || item.intent != null) runCatching { item.coerceToText(context)?.toString() }.getOrNull() else null
+
+    private fun text(text: String?, secret: Boolean) {
+        if (!text.isNullOrEmpty() && text.length <= MAX_TEXT) live.copy(text, secret)
     }
 
     private fun picture(uri: Uri, mime: String, number: Int) {
         // Only other apps' content: never files of our own, never paths.
         if (uri.scheme != "content" || uri.authority?.substringAfter('@')?.startsWith(context.packageName) != false) return
-        // Now, while the right to read it is surely there.
         val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() ?: return
-        worker.execute {
-            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
-            val file = File(folder, "${UUID.randomUUID()}.$extension")
-            val whole = runCatching {
-                folder.mkdirs()
-                input.use { from ->
-                    file.outputStream().use { to ->
-                        val buffer = ByteArray(1 shl 18)
-                        var total = 0L
-                        while (true) {
-                            val count = from.read(buffer)
-                            if (count < 0) break
-                            total += count
-                            if (total > MAX_PICTURE_FILE) throw IOException("too big")
-                            to.write(buffer, 0, count)
-                        }
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
+        val file = File(folder, "${UUID.randomUUID()}.$extension")
+        val whole = runCatching {
+            folder.mkdirs()
+            input.use { from ->
+                file.outputStream().use { to ->
+                    val buffer = ByteArray(1 shl 18)
+                    var total = 0L
+                    while (true) {
+                        val count = from.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_PICTURE_FILE) throw IOException("too big")
+                        to.write(buffer, 0, count)
                     }
                 }
-            }.isSuccess
-            if (!whole) {
-                file.delete()
-                return@execute
             }
-            val thumb = runCatching { live.thumbOfFile(file, mime) }.getOrNull()
-            // Something newer was copied while this one was read.
-            main.post { if (number == copies) live.copyPicture(file, "picture.$extension", mime, thumb) else file.delete() }
+        }.isSuccess
+        if (!whole) {
+            file.delete()
+            return
         }
+        val thumb = runCatching { live.thumbOfFile(file, mime) }.getOrNull()
+        // Something newer was copied while this one was read.
+        main.post { if (number == copies) live.copyPicture(file, "picture.$extension", mime, thumb) else file.delete() }
     }
 }
 
@@ -394,6 +404,7 @@ class AskActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val live get() = (application as TreyApp).live
     private var started = false
+    private var left = false
     private val noQuestion = Runnable {
         // Refused a moment ago: Android then keeps quiet for a minute.
         if (live.ear.copying() == Copying.Ask) tell("Android asks again in a minute")
@@ -403,6 +414,20 @@ class AskActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        left = true
+    }
+
+    /** Left with Home in front of the question, which Android takes for a no: the next tap finds this one again. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!left) return
+        left = false
+        started = false
+        live.ear.stop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -418,7 +443,7 @@ class AskActivity : Activity() {
                 finish()
             } else {
                 live.ear.listen()
-                main.postDelayed(noQuestion, 1500)
+                main.postDelayed(noQuestion, 2500)
             }
         }
     }

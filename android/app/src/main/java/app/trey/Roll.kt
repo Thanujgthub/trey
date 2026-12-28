@@ -169,7 +169,9 @@ class Roll(
                 val s = row.shot
                 ShotInfo(
                     "m-${s.id}", s.name, s.mime, s.size, s.taken, row.w, row.h, s.lengthMs,
-                    thumbOf(context, s.uri) ?: ByteArray(0), row.screen,
+                    thumbOf(context, s.uri) ?: ByteArray(0),
+                    // Only one just made goes on the laptop's clipboard, not an old one that only now came into sight.
+                    row.screen && System.currentTimeMillis() / 1000 - row.added < 120,
                 )
             }
         },

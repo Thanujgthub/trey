@@ -686,7 +686,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         removeShortcut(context)
         main.post {
             ringer.stop()
-            ear.sync()
+            ear.stop()
             checkHealth()
         }
         // Later, so a `forget` frame still gets out; not at all if the owner is pairing again.

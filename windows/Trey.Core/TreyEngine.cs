@@ -16,6 +16,7 @@ public sealed class TreyEngine : ITrey
     readonly AdbServer _adb;
     Task _sending = Task.CompletedTask, _texts = Task.CompletedTask;
     int _checkingLane, _ring;
+    volatile bool _slow;
     long _laneChecked, _copies;
     bool _started, _disposed;
     volatile bool _locked;
@@ -178,6 +179,8 @@ public sealed class TreyEngine : ITrey
     internal void OnWelcome(JsonObject welcome, Target via)
     {
         var lane = Net.LaneOf(via, Net.Nics());
+        // The link stays where it was made, whatever lane is shown later.
+        _slow = lane == Lane.Remote;
         _laneChecked = 0;
         Lanes.Forget();
         OnStatus(welcome, via, newLink: true);
@@ -392,6 +395,7 @@ public sealed class TreyEngine : ITrey
     {
         var mine = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
         var token = mine.Token;
+        var offered = Environment.TickCount64;
         StopIncoming(mine, shot.Id);
         Run(async () =>
         {
@@ -413,7 +417,7 @@ public sealed class TreyEngine : ITrey
             Events.Post(() =>
             {
                 if (_incoming == mine && (screenshot ? Settings.TakeScreenshots : Settings.TakeClipboard))
-                    PictureArrived?.Invoke(new PhonePicture(path, shot.Thumb, screenshot));
+                    PictureArrived?.Invoke(new PhonePicture(path, shot.Thumb, screenshot, offered));
             });
         });
     }
@@ -470,14 +474,15 @@ public sealed class TreyEngine : ITrey
         InOrder(() => Link.SendAsync(TextMessage(NewId("c"), text, "copy")));
     }
 
+    // Over a slow way a big frame holds the pings back and the link would be taken for dead.
+    public int PictureRoom => !Settings.MirrorClipboard || !Link.Connected ? 0 : _slow ? RemotePictureMax : PictureMax;
+
     public void MirrorPicture(byte[] image)
     {
         ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], jpeg = [0xFF, 0xD8, 0xFF];
-        if (!Settings.MirrorClipboard || !Link.Connected || image.Length > PictureMax) return;
+        if (image.Length > PictureRoom) return;
         var mime = image.AsSpan().StartsWith(png) ? "image/png" : image.AsSpan().StartsWith(jpeg) ? "image/jpeg" : null;
         if (mime is null) return;
-        // Over a slow way a big frame holds the pings back and the link would be taken for dead.
-        if (image.Length > RemotePictureMax && Link.Target is { } target && Net.LaneOf(target, Net.Nics()) == Lane.Remote) return;
         var message = new JsonObject { ["t"] = "picture", ["id"] = NewId("c"), ["mime"] = mime, ["data"] = Convert.ToBase64String(image) };
         var copy = Interlocked.Increment(ref _copies);
         Link.Poke();
@@ -682,6 +687,8 @@ public sealed class TreyEngine : ITrey
         SetPhone(_ => new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false));
         Link.Drop();
         Link.Wake();
+        StopIncoming();
+        Store.Empty();
     }
 
     public void Forget()

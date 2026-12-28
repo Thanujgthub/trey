@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
 using Xunit.Abstractions;
@@ -428,9 +430,29 @@ public class EngineTests(ITestOutputHelper output)
     {
         await using var rig = new Rig();
         var engine = await rig.Connected();
+        await rig.Phone.CopyAsync("c-1", Bytes(5000));
+        await Until(() => { lock (rig.Pictures) return rig.Pictures.Count == 1; });
         await rig.Phone.SendAsync(new JsonObject { ["t"] = "forget" });
         await Until(() => engine.Phone.State == LinkState.Unpaired);
         Assert.False(File.Exists(Path.Combine(rig.Data, "peer.json")));
+        // Nor its pictures.
+        await Until(() => !File.Exists(rig.Pictures[0].Path));
+    }
+
+    [Fact]
+    public async Task OtherAccountsOfTheLaptopDoNotGetIntoTheData()
+    {
+        await using var rig = new Rig();
+        // As a folder on another drive starts out, with something in it already.
+        var before = Path.Combine(rig.Data, "old.txt");
+        File.WriteAllText(before, "");
+        rig.Start();
+        foreach (FileSystemInfo there in (FileSystemInfo[])[new DirectoryInfo(rig.Data), new FileInfo(before), new DirectoryInfo(Path.Combine(rig.Data, "cache"))])
+        {
+            var rules = (there is DirectoryInfo d ? (FileSystemSecurity)d.GetAccessControl() : ((FileInfo)there).GetAccessControl())
+                .GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Select(r => r.IdentityReference.Value).Distinct().Order();
+            Assert.Equal(new[] { WindowsIdentity.GetCurrent().User!.Value, "S-1-5-18", "S-1-5-32-544" }.Order(), rules);
+        }
     }
 
     [Fact]

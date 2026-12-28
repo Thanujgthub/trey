@@ -67,7 +67,7 @@ sealed class Island : Grid, IShow
     PhoneCode? code;
     DateTime codeUntil;
     bool codeShown, codeCopied, codeFailed, excluded;
-    long ownerCopied = long.MinValue / 2;
+    int arrivals;
     /// <summary>"Open Trey" was asked for, with true on its set-up page.</summary>
     public event Action<bool>? OpenAsked;
     /// <summary>True while a code can be seen: the bar stays out of screenshots then.</summary>
@@ -193,7 +193,7 @@ sealed class Island : Grid, IShow
         ContextMenuOpening += (_, _) =>
         {
             ring.Header = trey.Phone.Rings ? Words.StopRinging : Words.RingPhone;
-            ring.Visibility = trey.Phone.State == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
+            ring.Visibility = trey.Phone.CanRing ? Visibility.Visible : Visibility.Collapsed;
             bool small = State is BarState.Tucked or BarState.Rest;
             ContextMenuService.SetPlacement(this, small ? PlacementMode.Relative : PlacementMode.MousePoint);
             ContextMenuService.SetHorizontalOffset(this, small ? cx.Value - 80 : 0);
@@ -435,8 +435,8 @@ sealed class Island : Grid, IShow
             fill.Data = content.Clip = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, true);
             hair.Data = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, false, 0.4);
         }
-        // Before the first frame that has the digits, and until the last one that has them has faded.
-        bool secret = live.Digits && (shown == live || alpha[live] > 0);
+        // Before the first frame that has it, and until the last one that has it has faded.
+        bool secret = live.Hidden && (shown == live || alpha[live] > 0);
         if (secret != excluded) Secret?.Invoke(excluded = secret);
         shownFor += dt;
         live.Lift = lift.Value;
@@ -551,31 +551,37 @@ sealed class Island : Grid, IShow
     {
         late = Os.Wake?.Locked == true ? () => Copy(text, secret, 5) : null;
         if (late is not null) return;
-        var (title, sub, fail) = Os.SetText(text, secret)
+        arrivals++;
+        var (title, sub, fail) = Os.SetText(text, secret, fromPhone: true)
             ? (Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), false)
             : (Words.CouldNotCopy, Words.ClipboardBusy, true);
-        Say(title, sub, fail, fail ? 3 : seconds);
-        Heard?.Invoke(title, sub, fail, fail ? 3 : seconds);
+        Show(new Note(title, sub, fail) { Hidden = true }, fail ? 3 : seconds);
     }
 
-    /// <summary>A picture copied there, or a screenshot. That one leaves alone what the owner copied here a moment ago.</summary>
+    /// <summary>A picture copied there, or a screenshot. It leaves alone what the owner copied here since, a screenshot also what was copied just before.</summary>
     void Arrived(PhonePicture picture, double seconds)
     {
         late = Os.Wake?.Locked == true ? () => Arrived(picture, 5) : null;
         if (late is not null) return;
-        var (title, sub) = picture.Screenshot ? (Words.Screenshot, Words.ReadyToPaste) : (Words.CopiedFromPhone, (string?)null);
-        if (picture.Screenshot && Environment.TickCount64 - ownerCopied < 120_000)
-        {
-            var asks = new Note(Words.ScreenshotFromPhone, null, false) { Thumb = picture.Thumb, Path = picture.Path };
-            Show(asks with { Copy = () => Put(picture, Words.Copied, Words.PasteIt, 2) }, 8);
-        }
-        else Put(picture, title, sub, seconds);
+        if (Os.OwnerCopied > picture.Offered || picture.Screenshot && Environment.TickCount64 - Os.OwnerCopied < 120_000) Ask(picture);
+        else if (picture.Screenshot) Put(picture, Words.Screenshot, Words.ReadyToPaste, seconds, true);
+        else Put(picture, Words.CopiedFromPhone, null, seconds, true);
     }
 
-    async void Put(PhonePicture picture, string title, string? sub, double seconds)
+    void Ask(PhonePicture picture) =>
+        Show(new Note(picture.Screenshot ? Words.ScreenshotFromPhone : Words.PictureFromPhone, null, false)
+        {
+            Thumb = picture.Thumb, Path = picture.Path, Hidden = true, Copy = () => Put(picture, Words.Copied, Words.PasteIt, 2, false),
+        }, 8);
+
+    async void Put(PhonePicture picture, string title, string? sub, double seconds, bool byItself)
     {
-        if (await Os.SetFiles([picture.Path])) Show(new Note(title, sub, false) { Thumb = picture.Thumb, Path = picture.Path }, seconds);
-        else Show(new Note(Words.CouldNotCopy, Words.ClipboardBusy, true), 3);
+        int mine = ++arrivals;
+        var done = await Os.SetFiles([picture.Path], byItself);
+        if (done is true) Show(new Note(title, sub, false) { Thumb = picture.Thumb, Path = picture.Path, Hidden = true }, seconds);
+        else if (done is false) Show(new Note(Words.CouldNotCopy, Words.ClipboardBusy, true), 3);
+        // Something else was copied meanwhile and stays. Newer things from the phone speak for themselves.
+        else if (mine == arrivals) Ask(picture);
     }
 
     /// <summary>Said here, and in the window.</summary>
@@ -584,8 +590,6 @@ sealed class Island : Grid, IShow
         Say(note, seconds);
         Heard?.Invoke(note.Title, note.Sub, note.Fail, seconds);
     }
-
-    public void OwnerCopied() => ownerCopied = Environment.TickCount64;
 
     // ---- codes ----
 

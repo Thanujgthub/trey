@@ -105,7 +105,8 @@ class Handle(context: Context, private val host: Host) : View(context) {
             if (field == value) return
             val before = field.note
             field = value
-            if (before != value.note) {
+            // Its picture comes a moment later: no reason to begin again.
+            if (before?.copy(picture = null) != value.note?.copy(picture = null)) {
                 if (value.note != null) {
                     shown = value.note
                     fade = 0f
@@ -172,7 +173,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         ViewCompat.addAccessibilityAction(this, "Move up") { _, _ -> host.move(true); true }
         ViewCompat.addAccessibilityAction(this, "Move down") { _, _ -> host.move(false); true }
         ViewCompat.addAccessibilityAction(this, "Other edge") { _, _ -> host.otherSide(); true }
-        setOnClickListener { if (face.note == null || !host.tapNote()) host.open() }
+        setOnClickListener { if (face.note != null && host.tapNote()) host.forget() else host.open() }
         if (Build.VERSION.SDK_INT >= 31) {
             setOnReceiveContentListener(arrayOf("image/*", "video/*", "audio/*", "text/*", "application/*")) { _, payload ->
                 received = payload
@@ -189,7 +190,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
     }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
-        if (action == AccessibilityNodeInfo.ACTION_DISMISS && face.note?.button != null) {
+        if ((action == AccessibilityNodeInfo.ACTION_DISMISS || action == AccessibilityNodeInfo.ACTION_CLICK) && face.note?.button != null) {
             host.pressButton()
             return true
         }
@@ -651,7 +652,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
                 var clip = event.clipData
                 var keep: Any? = null
                 var taken = true
-                if (Build.VERSION.SDK_INT >= 31) {
+                if (Build.VERSION.SDK_INT >= 31 && clip != null) {
                     // Hands the content to the listener above, with the permission to read it.
                     taken = super.onDragEvent(event)
                     (received as ContentInfo?)?.let {

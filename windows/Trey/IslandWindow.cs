@@ -62,8 +62,8 @@ sealed class IslandWindow : Window
                 Os.Clipboard = new ClipboardWatcher();
                 Os.Clipboard.TextCopied += trey.MirrorClipboard;
                 Os.Clipboard.PictureCopied += trey.MirrorPicture;
-                Os.Clipboard.PicturesWanted = () => trey.Settings.MirrorClipboard && trey.Phone.State == LinkState.Connected;
-                Os.Clipboard.Copied += Island.OwnerCopied;
+                Os.Clipboard.PictureRoom = () => trey.PictureRoom;
+                Os.Clipboard.Copied += () => Os.OwnerCopied = Environment.TickCount64;
             });
             Os.Guard(() =>
             {

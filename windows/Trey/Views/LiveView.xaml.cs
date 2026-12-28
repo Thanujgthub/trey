@@ -13,8 +13,10 @@ public partial class LiveView : UserControl
     /// <summary>The file behind the picture of a note.</summary>
     string? picture;
 
-    /// <summary>True while the digits of a code are what it holds.</summary>
-    internal bool Digits { get; private set; }
+    bool isCode, hidden;
+
+    /// <summary>It holds a code or something copied on the phone: nothing for a shared screen.</summary>
+    internal bool Hidden => isCode || hidden;
 
     internal LiveView(Island bar)
     {
@@ -41,6 +43,7 @@ public partial class LiveView : UserControl
         set = note is null && !rings ? things : [];
         item = null;
         picture = note?.Path;
+        hidden = note?.Hidden == true;
         bool actions = false, again = false, many = false, whole = true;
         string name, sub = "", right = "";
         (string Text, Action Act)? button = null;
@@ -140,8 +143,8 @@ public partial class LiveView : UserControl
     /// <summary>The title is large and in the face for codes while it is one.</summary>
     void Code(bool on)
     {
-        if (on == Digits) return;
-        Digits = on;
+        if (on == isCode) return;
+        isCode = on;
         if (on)
         {
             Title.FontSize = 22;

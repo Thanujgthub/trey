@@ -22,7 +22,7 @@ static class Words
     public const string Screenshots = "Phone screenshots", ScreenshotsSub = "A new one is ready to paste here";
     public const string Codes = "Codes from messages", CodesSub = "Shown here when one arrives. Click copies it";
     public const string NeedsCable = "Needs the set-up by cable", SetUpPhone = "Set up the phone", SetUpSub = "By cable, only once", SetUp = "Set up";
-    public const string Screenshot = "Screenshot", ReadyToPaste = "Ready to paste", ScreenshotFromPhone = "Screenshot from your phone", PasteIt = "Paste it with Ctrl+V";
+    public const string Screenshot = "Screenshot", ReadyToPaste = "Ready to paste", ScreenshotFromPhone = "Screenshot from your phone", PictureFromPhone = "Picture from your phone", PasteIt = "Paste it with Ctrl+V";
     public const string Ringing = "Ringing", Stop = "Stop", Ring = "Ring", RingPhone = "Ring the phone", StopRinging = "Stop ringing";
     public const string Shots = "Show phone photos", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
     public const string Autostart = "Start with Windows", AutostartSub = "Connects by itself after a restart";

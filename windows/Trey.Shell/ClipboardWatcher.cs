@@ -16,13 +16,14 @@ public sealed partial class ClipboardWatcher : IDisposable
     private const nuint Largest = 2_100_000;
     // A 50-megapixel photo would take 200 MB as a picture. Whoever wants every pixel pastes the file that goes along.
     private const int LongestSide = 4096;
-    // What the phone takes of a picture, its longest side when it has to shrink for that, and the most that is read of one.
-    private const int MostPicture = 3_000_000, ShrunkSide = 2560;
+    // The longest side of a picture that has to shrink for the phone, and the most that is read of one.
+    private const int ShrunkSide = 2560;
     private const nuint MostRead = 256 << 20;
     private const uint DibV5 = 17;
 
     private readonly HwndSource _window;
     private readonly uint _own = Format(Own), _png = Format("PNG"), _virtual = Format("FileGroupDescriptorW"),
+        _csv = Format("Csv"), _sheet = Format("XML Spreadsheet"),
         _exclude = Format(DataReader.Unwatched), _ignore = Format(DataReader.Ignore),
         _history = Format(DataReader.History), _cloud = Format(DataReader.Cloud);
     private uint _ownSequence, _seen;
@@ -37,8 +38,8 @@ public sealed partial class ClipboardWatcher : IDisposable
     /// <summary>Anything the owner copied, also what is not passed on.</summary>
     public event Action? Copied;
 
-    /// <summary>Asked before a picture is read: coding one that goes nowhere costs memory.</summary>
-    public Func<bool>? PicturesWanted;
+    /// <summary>The most bytes a picture may have, asked before one is read: coding one that goes nowhere costs memory.</summary>
+    public Func<int>? PictureRoom;
 
     public ClipboardWatcher()
     {
@@ -56,15 +57,21 @@ public sealed partial class ClipboardWatcher : IDisposable
         return true;
     }
 
-    /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.</summary>
-    public static Task<bool> SetFiles(IReadOnlyList<string> paths)
+    /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.
+    /// Null when something else was copied in that time: then that stays.</summary>
+    public static Task<bool?> SetFiles(IReadOnlyList<string> paths)
     {
         var existing = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(Path.GetFullPath).ToArray();
-        if (existing.Length == 0) return Task.FromResult(false);
-        var done = new TaskCompletionSource<bool>();
+        if (existing.Length == 0) return Task.FromResult<bool?>(false);
+        var done = new TaskCompletionSource<bool?>();
+        var before = GetClipboardSequenceNumber();
         var thread = new Thread(() =>
         {
-            try { done.SetResult(Put(Data(existing))); }
+            try
+            {
+                var data = Data(existing);
+                done.SetResult(GetClipboardSequenceNumber() == before ? Put(data) : null);
+            }
             catch (Exception e) { done.SetException(e); }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -153,19 +160,20 @@ public sealed partial class ClipboardWatcher : IDisposable
             {
                 string? text;
                 (byte[] Bytes, bool Png)? picture = null;
+                var room = 0;
                 bool copied;
                 try
                 {
                     copied = !Has(_own) && CountClipboardFormats() > 0;
                     text = PlainText();
-                    if (copied && text is null && PictureCopied is not null && PicturesWanted?.Invoke() != false) picture = PictureOnIt();
+                    if (copied && text is null && (room = PictureRoom?.Invoke() ?? 0) > 0) picture = PictureOnIt();
                 }
                 finally { CloseClipboard(); }
                 _seen = sequence;
                 if (copied) Copied?.Invoke();
                 if (text is not null) TextCopied?.Invoke(text);
                 if (picture is not var (raw, png)) return;
-                var coded = await Task.Run(() => ForPhone(raw, png));
+                var coded = await Task.Run(() => ForPhone(raw, png, room));
                 // Only the newest counts: whatever was copied meanwhile is what the phone should have.
                 if (coded is not null && !_disposed && GetClipboardSequenceNumber() == sequence) PictureCopied?.Invoke(coded);
                 return;
@@ -186,7 +194,7 @@ public sealed partial class ClipboardWatcher : IDisposable
         var text = end < 0 ? chars : chars[..end];
         if (text.Length == 0) return null;
         // spreadsheets offer a picture of the cells beside their text; a copied picture offers at most its address
-        if ((Has(Bitmap) || Has(Dib) || Has(_png)) && Uri.IsWellFormedUriString(text.Trim(), UriKind.Absolute)) return null;
+        if ((Has(Bitmap) || Has(Dib) || Has(_png)) && !Has(_csv) && !Has(_sheet) && Uri.IsWellFormedUriString(text.Trim(), UriKind.Absolute)) return null;
         return text;
     }
 
@@ -207,23 +215,23 @@ public sealed partial class ClipboardWatcher : IDisposable
     }
 
     /// <summary>PNG as it is or made from the bitmap; too large for the phone, a JPEG; still too large, a smaller one. Null when it is no picture.</summary>
-    internal static byte[]? ForPhone(byte[] raw, bool png)
+    internal static byte[]? ForPhone(byte[] raw, bool png, int room)
     {
         try
         {
-            if (png && raw.Length <= MostPicture) return raw is [0x89, (byte)'P', (byte)'N', (byte)'G', ..] ? raw : null;
+            if (png && raw.Length <= room) return raw is [0x89, (byte)'P', (byte)'N', (byte)'G', ..] ? raw : null;
             var image = png ? BitmapFrame.Create(new MemoryStream(raw), BitmapCreateOptions.None, BitmapCacheOption.OnLoad) : DataReader.FromDib(raw);
             if (image is null) return null;
             // A photo this large never fits as PNG, and finding that out takes seconds.
-            if (!png && (long)image.PixelWidth * image.PixelHeight <= 12_000_000 && Encoded(new PngBitmapEncoder(), image) is { Length: <= MostPicture } made) return made;
+            if (!png && (long)image.PixelWidth * image.PixelHeight <= 12_000_000 && Encoded(new PngBitmapEncoder(), image) is { } made && made.Length <= room) return made;
             // shortcut: what was transparent in a picture too large for PNG gets whatever colour lies under it
             var jpeg = Encoded(new JpegBitmapEncoder { QualityLevel = 90 }, image);
-            for (var side = ShrunkSide; jpeg.Length > MostPicture && side >= 320; side = side * 3 / 4)
+            for (var side = ShrunkSide; jpeg.Length > room && side >= 320; side = side * 3 / 4)
             {
                 var scale = Math.Min(1.0, (double)side / Math.Max(image.PixelWidth, image.PixelHeight));
                 jpeg = Encoded(new JpegBitmapEncoder { QualityLevel = 90 }, new TransformedBitmap(image, new ScaleTransform(scale, scale)));
             }
-            return jpeg.Length <= MostPicture ? jpeg : null;
+            return jpeg.Length <= room ? jpeg : null;
         }
         catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException or ExternalException or OverflowException or ArgumentException or OutOfMemoryException or InvalidOperationException)
         {
