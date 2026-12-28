@@ -27,6 +27,7 @@ import app.trey.ui.title
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -36,9 +37,21 @@ private const val CHANNEL = "connection"
 private const val ID = 1
 private const val JOB = 1
 private const val LAST_PHOTO = "app.trey.LAST_PHOTO"
+private const val HIDE = "app.trey.HIDE"
+private const val SHOW = "app.trey.SHOW"
 
 /** What the permanent notification shows. percent is null while nothing moves. */
-private data class Face(val title: String, val text: String?, val percent: Int?, val photos: Boolean, val allowed: Boolean)
+private data class Face(
+    val title: String,
+    val text: String?,
+    val percent: Int?,
+    val photos: Boolean,
+    val allowed: Boolean,
+    val mayDraw: Boolean,
+    /** Whether the bar is hidden; null without a bar. */
+    val hidden: Boolean?,
+    val ask: Boolean,
+)
 
 /** Keeps the process, and with it the server, alive while paired. */
 class LinkService : Service() {
@@ -56,9 +69,11 @@ class LinkService : Service() {
             NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
         side.start()
+        live.ear.start()
         scope.launch {
             val bar = live
-            combine(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health) { _, _, _, _, _ -> face() }
+            val all: List<Flow<Any?>> = listOf(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health, bar.prefs, bar.sideHidden)
+            combine(all) { face() }
                 .distinctUntilChanged()
                 .conflate()
                 .collect {
@@ -81,22 +96,35 @@ class LinkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == LAST_PHOTO) live.sendLastPhoto()
+        when (intent?.action) {
+            LAST_PHOTO -> live.sendLastPhoto()
+            HIDE -> live.hideSide(true)
+            SHOW -> live.hideSide(false)
+            STOP_RINGING -> live.stopRinging()
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
         side.stop()
+        live.ear.stop()
+        live.stopRinging()
         scope.cancel()
         super.onDestroy()
     }
 
     private fun face(): Face {
         val bar = live
-        fun face(title: String, text: String? = null, percent: Int? = null) =
+        val health = bar.health.value
+        val wanted = bar.prefs.value
+        val ask = health.copying == Copying.Ask && health.mayDraw && wanted.clipboardToLaptop && bar.peer() != null
+        fun face(title: String, text: String? = null, percent: Int? = null) = Face(
+            title, if (ask) "Copying is off. Tap to allow it." else text, percent, bar.photoAccess.value != PhotoAccess.None,
             // Allowed only now: shown again, the system dropped the first one.
-            Face(title, text, percent, bar.photoAccess.value != PhotoAccess.None, bar.health.value.notificationsAllowed)
+            health.notificationsAllowed, health.mayDraw,
+            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, ask,
+        )
         val sets = things(bar.items.value)
         val moving = sets.firstOrNull { set -> set.any { it.state == ItemState.Moving } }
         if (moving != null) return face(moving.title(), moving.status(true, 0), (moving.fraction() * 100).toInt())
@@ -111,13 +139,16 @@ class LinkService : Service() {
 
     private fun notification(face: Face): Notification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val app = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
-        val clipboard = PendingIntent.getActivity(
-            this, 1,
+        val quiet = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        val open = if (face.ask) Intent(this, AskActivity::class.java).addFlags(quiet) else Intent(this, MainActivity::class.java)
+        val app = PendingIntent.getActivity(this, 0, open, flags)
+        val send = if (face.mayDraw) {
+            Intent(this, AskActivity::class.java).setAction(AskActivity.SEND).addFlags(quiet or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        } else {
             Intent().setClassName(this, ShareActivity.CLIPBOARD)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
-            flags,
-        )
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+        val clipboard = PendingIntent.getActivity(this, 1, send, flags)
         val note = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mark)
             .setContentTitle(face.title)
@@ -132,6 +163,10 @@ class LinkService : Service() {
             val last = PendingIntent.getForegroundService(this, 2, Intent(this, LinkService::class.java).setAction(LAST_PHOTO), flags)
             note.addAction(0, "Send last photo", last)
         }
+        face.hidden?.let { hidden ->
+            val act = Intent(this, LinkService::class.java).setAction(if (hidden) SHOW else HIDE)
+            note.addAction(0, if (hidden) "Show the bar" else "Hide the bar", PendingIntent.getForegroundService(this, 4, act, flags))
+        }
         if (face.percent != null) {
             if (Build.VERSION.SDK_INT >= 36) {
                 note.setStyle(NotificationCompat.ProgressStyle().setProgress(face.percent)).setRequestPromotedOngoing(true)
@@ -143,6 +178,8 @@ class LinkService : Service() {
     }
 
     companion object {
+        const val STOP_RINGING = "app.trey.STOP_RINGING"
+
         private var running = false
 
         fun start(context: Context) {

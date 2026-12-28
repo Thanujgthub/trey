@@ -240,6 +240,91 @@ class ServerTest {
     }
 
     @Test
+    fun picturesRingAndCodes() {
+        val host = TestHost()
+        val server = server(host)
+        val link = link(server, host)
+        fun picture(data: String) = link.send(msg("picture", "id" to "c-1", "mime" to "image/png", "data" to data))
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        picture("not base64!")
+        picture(b64("GIF89a".toByteArray()))
+        picture(b64(png.copyOf(3_000_001)))
+        link.send(msg("picture", "id" to "c-2"))
+        picture(b64(png.copyOf(3_000_000)))
+        picture(b64(byteArrayOf(-1, -40, -1, 0)))
+        link.send(msg("ring", "on" to true))
+        assertEquals("picture image/png 3000000", host.next())
+        assertEquals("picture image/jpeg 4", host.next())
+        assertEquals("ring true", host.next())
+        server.ring(false)
+        assertFalse(link.expect("ring").getBoolean("on"))
+
+        assertFalse(server.code("482913", "Bank", "Messages"))
+        link.send(msg("want", "codes" to true))
+        ping(link)
+        assertTrue(server.code("482913", "B".repeat(70), "Messages"))
+        link.expect("code").let { assertEquals("482913" to 60, it.getString("code") to it.getString("from").length) }
+        val next = Wire(server.boundPort)
+        next.open("link")
+        ping(next)
+        assertFalse(server.code("482913", "Bank", "Messages"))
+
+        host.lacks = listOf("copy", "codes")
+        server.statusChanged()
+        assertEquals("codes", next.expect("status").getJSONArray("lacks").getString(1))
+    }
+
+    @Test
+    fun aCopiedPictureLivesUntilGotFailedOrTheNextCopy() {
+        val host = TestHost()
+        val server = server(host)
+        val gone = ArrayList<String>()
+        fun offer(id: String) = server.offerCopy(
+            Offer(id, "picture.png", "image/png", 3, 4),
+            { Opened.No("unreadable") }, // tells the copy apart from the host, which says "gone"
+            { synchronized(gone) { gone.add(id) } },
+        )
+        assertFalse(offer("s-0"))
+        var link = link(server, host)
+        val pipe = pipe(server)
+        fun readable(id: String): Boolean {
+            pipe.send(msg("get", "id" to id, "offset" to 0))
+            return pipe.expect("no").getString("why") == "unreadable"
+        }
+
+        assertTrue(offer("s-1"))
+        assertEquals("copy", link.expect("offer").getString("how"))
+        assertTrue(readable("s-1"))
+        offer("s-2")
+        link.expect("offer")
+        assertFalse(readable("s-1"))
+        link.send(msg("got", "id" to "s-2"))
+        ping(link)
+        assertFalse(readable("s-2"))
+        offer("s-3")
+        link.expect("offer")
+        link.send(msg("failed", "id" to "s-3", "why" to "full"))
+        ping(link)
+        offer("s-4")
+        link.expect("offer")
+        server.copy("text")
+        link.expect("text")
+        offer("s-5")
+        link.expect("offer")
+        assertEquals(listOf("s-0", "s-1", "s-2", "s-3", "s-4"), synchronized(gone) { gone.toList() })
+
+        // Not repeated after a welcome.
+        link.close()
+        host.expect("link false")
+        link = link(server, host)
+        ping(link)
+        assertTrue(readable("s-5"))
+        assertTrue(host.events.toString(), host.events.isEmpty())
+        server.stop()
+        assertEquals("s-5", gone.last())
+    }
+
+    @Test
     fun getWholeAndFromOffset() {
         val host = TestHost()
         host.files["s-1"] = data

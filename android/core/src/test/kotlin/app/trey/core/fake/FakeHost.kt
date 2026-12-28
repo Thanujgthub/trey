@@ -47,6 +47,7 @@ class FakeHost(
     override val app = "fake-1.0.0"
     var battery = 80
     var photos = true
+    var lacks = emptyList<String>()
     var onPairing: (PairState) -> Unit = {}
 
     private val down = Pace(megabytesPerSecond * 1_000_000)
@@ -90,7 +91,7 @@ class FakeHost(
         event("forgotten")
     }
 
-    override fun status() = PhoneStatus(battery, false, photos, addresses())
+    override fun status() = PhoneStatus(battery, false, photos, addresses(), lacks)
 
     private fun addresses(): List<String> = NetworkInterface.getNetworkInterfaces().toList()
         .filter { it.isUp && !it.isLoopback }
@@ -272,6 +273,10 @@ class FakeHost(
 
     override fun text(id: String, text: String, how: String, secret: Boolean) =
         event("text", "id" to id, "text" to text, "how" to how, "secret" to secret)
+
+    override fun picture(data: ByteArray, mime: String) = event("picture", "mime" to mime, "size" to data.size)
+
+    override fun ring(on: Boolean) = event("ring", "on" to on)
 
     // Camera roll
 

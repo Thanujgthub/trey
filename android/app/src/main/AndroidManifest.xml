@@ -74,6 +74,23 @@
             android:exported="false"
             android:targetActivity=".ShareActivity" />
 
+        <!-- Unseen: it has the focus while Android asks about the device log. -->
+        <activity
+            android:name=".AskActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Trey.Ask" />
+
+        <service
+            android:name=".NoteListener"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".LinkService"
             android:exported="false"

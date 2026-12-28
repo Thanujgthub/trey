@@ -63,6 +63,7 @@ internal class Pipe(
     private val host: PhoneHost,
     private val transfers: Transfers,
     private val paired: () -> Boolean,
+    private val open: (id: String, offset: Long) -> Opened,
     private val failed: (id: String, why: String) -> Unit,
 ) {
     private val buffer = ByteArray(BUFFER)
@@ -106,7 +107,7 @@ internal class Pipe(
     }
 
     private fun get(id: String, offset: Long) {
-        when (val opened = host.open(id, offset)) {
+        when (val opened = open(id, offset)) {
             is Opened.No -> no(opened.why)
             is Opened.Ready -> opened.source.use { source ->
                 val size = source.size

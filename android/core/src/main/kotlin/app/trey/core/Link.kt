@@ -11,6 +11,9 @@ internal class Link(val conn: Conn, private val log: (String) -> Unit) {
     @Volatile var ended = false
         private set
 
+    /** What the laptop said with `want`. It goes with this link. */
+    @Volatile var wantsCodes = false
+
     /** Set before start(), then only touched by the sender thread. */
     var lastStatus: PhoneStatus? = null
 

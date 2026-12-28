@@ -1,8 +1,10 @@
 package app.trey.core.fake
 
+import app.trey.core.Opened
 import app.trey.core.OutText
 import app.trey.core.PairState
 import app.trey.core.PhoneServer
+import app.trey.core.Source
 import java.io.File
 import java.io.PrintStream
 import java.util.UUID
@@ -60,6 +62,16 @@ object FakePhone {
         Thread.currentThread().join()
     }
 
+    private fun fileSource(file: File, offset: Long): Opened = Opened.Ready(object : Source {
+        private val input = file.inputStream().also { it.skip(offset) }
+        override val name = file.name
+        override val mime = mimeOf(file)
+        override val size = file.length()
+        override val mtime = file.lastModified()
+        override fun read(buffer: ByteArray) = input.read(buffer)
+        override fun close() = input.close()
+    })
+
     private fun existing(path: String): File =
         File(path.removeSurrounding("\"")).absoluteFile.also { require(it.isFile) { "no such file: $it" } }
 
@@ -82,6 +94,19 @@ object FakePhone {
             }
             "copy" -> server.copy(rest)
             "secret" -> server.copy(rest, secret = true)
+            "copypic" -> {
+                val file = existing(rest)
+                val offer = host.addOffer("s-${UUID.randomUUID()}", file)
+                // Built like any offer, but never repeated.
+                host.drop(offer.id)
+                server.offerCopy(offer, { fileSource(file, it) }, {})
+            }
+            "code" -> host.event("code", "sent" to server.code(rest, "Fake bank", "Messages"))
+            "quiet" -> server.ring(false)
+            "lacks" -> {
+                host.lacks = rest.split(',').filter { it.isNotEmpty() }
+                server.statusChanged()
+            }
             "shot" -> {
                 val shot = host.addShot(existing(rest))
                 host.event("shot", "id" to shot.id)

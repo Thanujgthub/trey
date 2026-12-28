@@ -28,6 +28,7 @@ class Store(context: Context) {
 
     private var savedPeer: Peer? = null
     private var savedPrefs = Prefs()
+    private var hidden = false
     private val partials = HashMap<String, String>()
     private val done = LinkedHashMap<String, String>()
     private val cancels = LinkedHashSet<String>()
@@ -46,7 +47,15 @@ class Store(context: Context) {
         try {
             val json = JSONObject(String(file.readFully(), Charsets.UTF_8))
             json.optJSONObject("peer")?.let { savedPeer = Peer(it.getString("pin"), it.getString("name")) }
-            savedPrefs = Prefs(json.optBoolean("clipboard", true), json.optBoolean("shots", true))
+            val default = Prefs()
+            savedPrefs = Prefs(
+                json.optBoolean("clipboard", true), json.optBoolean("shots", true),
+                json.optBoolean("copy", true), json.optBoolean("codes", true), json.optBoolean("bar", true),
+                if (json.optString("side") == "right") Side.Right else Side.Left,
+                json.optDouble("sideAt", default.sideAt.toDouble()).toFloat().coerceIn(0f, 1f),
+                SideSize.entries.firstOrNull { it.name.equals(json.optString("size"), true) } ?: default.sideSize,
+            )
+            hidden = json.optBoolean("hidden")
             json.optJSONArray("items")?.let { saved -> items = { saved } }
             json.optJSONObject("partials")?.let { o -> o.keys().forEach { partials[it] = o.getString(it) } }
             json.optJSONArray("cancels")?.let { a -> for (i in 0 until a.length()) cancels.add(a.getString(i)) }
@@ -55,6 +64,7 @@ class Store(context: Context) {
             file.baseFile.renameTo(File(file.baseFile.path + ".broken"))
             savedPeer = null
             savedPrefs = Prefs()
+            hidden = false
             items = { JSONArray() }
             partials.clear()
             cancels.clear()
@@ -90,6 +100,14 @@ class Store(context: Context) {
         @Synchronized get() = savedPrefs
         set(value) {
             synchronized(this) { savedPrefs = value }
+            changed()
+        }
+
+    /** The bar at the edge, hidden by the owner. */
+    var sideHidden: Boolean
+        @Synchronized get() = hidden
+        set(value) {
+            synchronized(this) { hidden = value }
             changed()
         }
 
@@ -164,6 +182,13 @@ class Store(context: Context) {
                 .put("peer", savedPeer?.let { JSONObject().put("pin", it.pin).put("name", it.name) })
                 .put("clipboard", savedPrefs.clipboardFromLaptop)
                 .put("shots", savedPrefs.shotsOnLaptop)
+                .put("copy", savedPrefs.clipboardToLaptop)
+                .put("codes", savedPrefs.codesOnLaptop)
+                .put("bar", savedPrefs.sideBar)
+                .put("side", savedPrefs.side.name.lowercase())
+                .put("sideAt", savedPrefs.sideAt.toDouble())
+                .put("size", savedPrefs.sideSize.name.lowercase())
+                .put("hidden", hidden)
                 .put("items", list)
                 .put("partials", JSONObject(partials as Map<*, *>))
                 .put("cancels", JSONArray().also { a -> cancels.forEach { a.put(it) } })
