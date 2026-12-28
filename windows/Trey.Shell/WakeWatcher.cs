@@ -12,7 +12,7 @@ public sealed partial class WakeWatcher : IDisposable
     private long _last = long.MinValue / 2;
     private bool _disposed;
 
-    public event Action? Woke, Unlocked;
+    public event Action? Woke, LockChanged;
 
     /// <summary>Behind the lock screen no program can use the clipboard.</summary>
     public bool Locked { get; private set; }
@@ -58,9 +58,8 @@ public sealed partial class WakeWatcher : IDisposable
         else if (message == 0x02B1 /* WM_WTSSESSION_CHANGE */ && wParam is 0x7 /* lock */ or 0x8 /* unlock */)
         {
             Locked = wParam == 0x7;
-            if (Locked) return 0;
-            Unlocked?.Invoke();
-            Raise();
+            LockChanged?.Invoke();
+            if (!Locked) Raise();
         }
         return 0;
     }
@@ -77,7 +76,7 @@ public sealed partial class WakeWatcher : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Woke = Unlocked = null;
+        Woke = LockChanged = null;
         WTSUnRegisterSessionNotification(_window.Handle);
         if (_power != 0) UnregisterPowerSettingNotification(_power);
         _window.Dispose();

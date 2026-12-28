@@ -9,7 +9,7 @@ namespace Trey.Views;
 /// <summary>Everything inside the window: the bar on top, as wide as the window, and the page under it.</summary>
 sealed class WindowView : UserControl, IShow
 {
-    const double Home = 154, Narrow = 620;
+    const double Home = 154;
 
     public ITrey Trey { get; }
     public Note? Note { get; private set; }
@@ -18,14 +18,14 @@ sealed class WindowView : UserControl, IShow
     readonly ChipRow chips;
     readonly PairView pair;
     readonly SettingsView settings;
+    readonly SetupView setup;
     readonly Border bar = new() { Background = Brushes.Black, CornerRadius = new CornerRadius(0, 0, 28, 28), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, Height = Home };
 
-    // What the bar holds: one of these three.
-    readonly Grid home = new(), first = new(), setting = new();
+    // What the bar holds: one of these four.
+    readonly Grid home = new(), first = new(), setting = new(), setUp = new();
     readonly Mark logo = new() { Height = 36, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock name = Ui.Text("", 20, FontWeights.SemiBold), status = Ui.Text("", 12.5, FontWeights.Normal, "Ink2");
-    readonly Button paste, add, folder, gear, gearFirst;
-    readonly TextBlock pasteWord = Word(Words.ClipboardButton), addWord = Word(Words.FilesButton);
+    readonly Button start, paste, add, folder, gear, gearFirst;
     readonly Decorator firstPair = new(), askPair = new();
 
     readonly Viewbox ask = new() { StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(0, Home, 0, 0) };
@@ -40,7 +40,7 @@ sealed class WindowView : UserControl, IShow
     readonly DispatcherTimer minute = new() { Interval = TimeSpan.FromSeconds(30) };
     readonly DispatcherTimer noted = new();
     readonly DispatcherTimer dragGone = new() { Interval = TimeSpan.FromMilliseconds(80) };
-    bool wantSettings, again, closed, told;
+    bool wantSettings, wantSetup, again, closed, told;
     double barTo = Home;
 
     public WindowView(ITrey trey)
@@ -58,6 +58,7 @@ sealed class WindowView : UserControl, IShow
         // As high as with a phone found or a number to compare, so nothing above it moves then.
         firstPair.MinHeight = askPair.MinHeight = 1.2 * 186;
         settings = new SettingsView(this) { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+        setup = new SetupView(this) { VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
         items = new Throttle(() =>
         {
             if (closed) return;
@@ -66,13 +67,16 @@ sealed class WindowView : UserControl, IShow
         });
 
         // Header: logo, phone, and what can be done.
-        paste = Labelled("ClipboardPaste", pasteWord, Words.Paste, () => Shows.Paste(this));
-        add = Labelled("Plus", addWord, Words.Add, () => Shows.AddFiles(this, this));
+        start = Labelled(null, Words.SetUp, Words.SetUpPhone, () => ShowSetup(true));
+        start.Style = Ui.Res<Style>("Primary");
+        start.Margin = new Thickness(0, 0, 12, 0);
+        paste = Labelled("ClipboardPaste", Words.ClipboardButton, Words.Paste, () => Shows.Paste(this));
+        add = Labelled("Plus", Words.FilesButton, Words.Add, () => Shows.AddFiles(this, this));
         folder = Round("Folder", Words.Folder, () => Shows.OpenReceived(this));
         gear = Round("SlidersHorizontal", Words.Settings, () => ShowSettings(true));
         gearFirst = Round("SlidersHorizontal", Words.Settings, () => ShowSettings(true));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { paste, add, folder, gear }) buttons.Children.Add(b);
+        foreach (var b in new[] { start, paste, add, folder, gear }) buttons.Children.Add(b);
         gear.Margin = folder.Margin = new Thickness(12, 0, 0, 0);
         add.Margin = new Thickness(12, 0, 0, 0);
         name.FontFamily = Ui.Res<FontFamily>("Display");
@@ -103,7 +107,8 @@ sealed class WindowView : UserControl, IShow
         first.Children.Add(gearFirst);
         setting.Children.Add(settings);
         var holds = new Grid();
-        foreach (var page in new[] { home, first, setting })
+        setUp.Children.Add(setup);
+        foreach (var page in new[] { home, first, setting, setUp })
         {
             page.Visibility = Visibility.Collapsed;
             page.Opacity = 0;
@@ -112,7 +117,8 @@ sealed class WindowView : UserControl, IShow
         bar.Child = holds;
 
         string apk = Path.Combine(Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))?.FullName ?? "", "Trey.apk");
-        if (Os.Demo || File.Exists(apk)) pair.Aside(Words.ShowApk, () => Os.ShowInFolder(apk));
+        pair.Aside(Words.SetUpByCable, () => ShowSetup(true));
+        if (Os.Demo || File.Exists(apk)) setup.Apk(apk);
 
         ask.Child = askPair;
         title.FontFamily = Ui.Res<FontFamily>("Display");
@@ -155,11 +161,8 @@ sealed class WindowView : UserControl, IShow
         minute.Tick += (_, _) => chips.ShowItems();
         minute.Start();
         noted.Tick += (_, _) => { noted.Stop(); Note = null; Update(); };
-        SizeChanged += (_, _) =>
-        {
-            pasteWord.Visibility = addWord.Visibility = ActualWidth < Narrow ? Visibility.Collapsed : Visibility.Visible;
-            Update(true);
-        };
+        SizeChanged += (_, _) => Update(true);
+        trey.Setup.Changed += SetupChanged;
 
         trey.PhoneChanged += PhoneChanged;
         trey.ShotsChanged += Changed;
@@ -185,6 +188,8 @@ sealed class WindowView : UserControl, IShow
         Trey.FoundChanged -= Changed;
         Trey.PairingChanged -= PairingChanged;
         Trey.SettingsChanged -= PhoneChanged;
+        Trey.Setup.Changed -= SetupChanged;
+        WantSetup(false);
         minute.Stop();
         noted.Stop();
         dragGone.Stop();
@@ -192,6 +197,22 @@ sealed class WindowView : UserControl, IShow
     }
 
     void Changed() => Update();
+
+    void SetupChanged()
+    {
+        if (!wantSetup) return;
+        setup.Show();
+        Update();
+    }
+
+    /// <summary>The cable is only looked at while its page is shown.</summary>
+    void WantSetup(bool on)
+    {
+        if (on == wantSetup) return;
+        wantSetup = on;
+        Trey.Setup.Watch(on);
+        if (on) setup.Show(); else setup.Close();
+    }
     void ItemChanged(BarItem item) => items.Ask();
     void ItemRemoved(string id) => items.Ask();
 
@@ -216,7 +237,11 @@ sealed class WindowView : UserControl, IShow
         again = link == LinkState.Searching && (again || Trey.Found.Any(f => f.Id != "cable"));
         bool unpaired = link == LinkState.Unpaired, compare = Trey.Pairing.Step == PairStep.Compare;
         bool asking = !unpaired && (again || p.Trouble == "unpaired" || compare);
-        if (compare) wantSettings = false;
+        if (compare)
+        {
+            wantSettings = false;
+            WantSetup(false);
+        }
         if (compare && !told) Ui.Tell(Window.GetWindow(this), $"{Words.CompareTitle} {Words.Code(Trey.Pairing.Code ?? "")}");
         told = compare;
         Shows.Find(this, link != LinkState.Connected && Window.GetWindow(this)?.WindowState != WindowState.Minimized);
@@ -225,6 +250,7 @@ sealed class WindowView : UserControl, IShow
         name.Text = p.Name ?? "";
         status.Text = Note?.Line ?? Words.Header(p, Trey.Settings.ShowShots);
         status.Foreground = Ui.Brush((Note?.Fail ?? p.Trouble is not null) ? "Fail" : "Ink2");
+        start.Visibility = Words.NeedsSetUp(p) ? Visibility.Visible : Visibility.Collapsed;
         paste.Visibility = link == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
         add.Margin = new Thickness(link == LinkState.Connected ? 12 : 0, 0, 0, 0);
 
@@ -235,8 +261,8 @@ sealed class WindowView : UserControl, IShow
             host.Child = pair;
         }
         if (unpaired || asking) pair.Show(compare);
-        if (!unpaired && !asking || wantSettings) pair.Typing(false);
-        ask.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
+        if (!unpaired && !asking || wantSettings || wantSetup) pair.Typing(false);
+        ask.Visibility = asking && !wantSetup ? Visibility.Visible : Visibility.Collapsed;
 
         bool has = !unpaired && !asking && link == LinkState.Connected && Trey.Settings.ShowShots && p.HasShots && Trey.Shots.Count > 0;
         grid.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
@@ -250,9 +276,14 @@ sealed class WindowView : UserControl, IShow
         sub.Visibility = sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         showThem.Visibility = off ? Visibility.Visible : Visibility.Collapsed;
 
-        var shown = wantSettings ? setting : unpaired ? first : home;
-        foreach (var page in new[] { home, first, setting }) Fade(page, page == shown);
-        Grow(wantSettings ? settings.Height + 28 : unpaired ? Math.Round(0.88 * (ActualHeight > 0 ? ActualHeight : Height)) : Home, instant);
+        var shown = wantSetup ? setUp : wantSettings ? setting : unpaired ? first : home;
+        foreach (var page in new[] { home, first, setting, setUp }) Fade(page, page == shown);
+        setup.Measure(new Size(setup.Width, double.PositiveInfinity));
+        double high = wantSetup ? setup.DesiredSize.Height + 14 : wantSettings ? settings.Height + 28
+            : unpaired ? Math.Round(0.88 * (ActualHeight > 0 ? ActualHeight : Height)) : Home;
+        // The words in the middle of the page stay clear of a bar that hangs further down.
+        message.Margin = new Thickness(24, wantSetup ? high : Home, 24, 0);
+        Grow(high, instant);
     }
 
     bool Still => !IsLoaded || !SystemParameters.ClientAreaAnimation;
@@ -287,12 +318,15 @@ sealed class WindowView : UserControl, IShow
         page.BeginAnimation(OpacityProperty, fade);
     }
 
-    static TextBlock Word(string text) => new() { Text = text, Margin = new Thickness(8, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center };
-
-    static Button Labelled(string icon, TextBlock word, string tip, Action act)
+    static Button Labelled(string? icon, string text, string tip, Action act)
     {
         var face = new StackPanel { Orientation = Orientation.Horizontal };
-        face.Children.Add(Ui.Icon(icon));
+        var word = new TextBlock { Text = text, Margin = new Thickness(0, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center };
+        if (icon is not null)
+        {
+            face.Children.Add(Ui.Icon(icon));
+            word.Margin = new Thickness(8, 0, 0, 1);
+        }
         face.Children.Add(word);
         var b = new Button { Style = Ui.Res<Style>("Pill"), Content = face, Height = 36, Padding = new Thickness(14, 0, 14, 0), FontSize = 13, ToolTip = tip };
         ToolTipService.SetPlacement(b, System.Windows.Controls.Primitives.PlacementMode.Bottom);
@@ -339,7 +373,8 @@ sealed class WindowView : UserControl, IShow
     /// <summary>Keys nothing inside has taken: Escape leaves the settings, Ctrl+V does what Clipboard does.</summary>
     public void Key(KeyEventArgs e)
     {
-        if (e.Key == System.Windows.Input.Key.Escape && wantSettings) ShowSettings(false);
+        if (e.Key == System.Windows.Input.Key.Escape && wantSetup) ShowSetup(false);
+        else if (e.Key == System.Windows.Input.Key.Escape && wantSettings) ShowSettings(false);
         else if (e.Key == System.Windows.Input.Key.V && Keyboard.Modifiers == ModifierKeys.Control && !e.IsRepeat) Shows.Paste(this);
         else return;
         e.Handled = true;
@@ -379,7 +414,15 @@ sealed class WindowView : UserControl, IShow
     public void ShowSettings(bool on)
     {
         wantSettings = on;
+        if (on) WantSetup(false);
         settings.Show();
+        Update();
+    }
+
+    public void ShowSetup(bool on)
+    {
+        WantSetup(on);
+        if (on) wantSettings = false;
         Update();
     }
 

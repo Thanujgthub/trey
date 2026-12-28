@@ -19,7 +19,13 @@ static class Os
     public static Incoming Read(IDataObject data, string temp) => Demo ? Incoming.Nothing : DataReader.Read(data, temp);
     public static Incoming ReadClipboard(string temp) => Demo ? Incoming.Nothing : DataReader.ReadClipboard(temp);
     public static void ShowInFolder(string path) { if (!Demo) Guard(() => Files.ShowInFolder(path)); }
-    public static void SetFiles(IReadOnlyList<string> paths) { if (!Demo) Guard(() => ClipboardWatcher.SetFiles(paths)); }
+    /// <summary>False when they are not on the clipboard.</summary>
+    public static async Task<bool> SetFiles(IReadOnlyList<string> paths)
+    {
+        if (Demo) return true;
+        try { return await ClipboardWatcher.SetFiles(paths); }
+        catch (Exception e) { App.Log(e); return false; }
+    }
     public static BitmapSource? Thumbnail(string path, int pixels) => Demo ? null : Files.Thumbnail(path, pixels);
 
     /// <summary>A double click opens it once.</summary>

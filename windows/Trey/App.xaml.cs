@@ -48,6 +48,8 @@ public partial class App : Application
             Os.Demo = true;
             var demo = new DemoTrey(scene);
             trey = demo;
+            // Pictures as a screen with this many pixels per DIP would have them.
+            if (After("--scale") is string scale) Ui.Scale = double.Parse(scale, System.Globalization.CultureInfo.InvariantCulture);
             bool wide = args.Contains("--window");
             if (After("--shot") is string png && wide) Pictures.ShotWindow(demo, png, After("--window"));
             else if (After("--shot") is string bare) Pictures.Shot(demo, bare);
@@ -127,7 +129,11 @@ public partial class App : Application
     IslandWindow Open(ITrey engine)
     {
         var window = new IslandWindow(engine);
-        window.Island.OpenAsked += () => OpenWindow(window.Island);
+        window.Island.OpenAsked += setup =>
+        {
+            OpenWindow(window.Island);
+            if (setup) this.window!.View.ShowSetup(true);
+        };
         window.Closed += (_, _) => Current.Shutdown();
         window.Show();
         return window;

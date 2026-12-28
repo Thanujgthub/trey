@@ -104,7 +104,7 @@ sealed class ItemChip : Button
         if (first.Text is string text) menu.Items.Add(Ui.Item(Words.Copy, () => CopyText(text)));
         else if (paths.Count > 0)
         {
-            menu.Items.Add(Ui.Item(Words.Copy, () => Os.SetFiles(paths)));
+            menu.Items.Add(Ui.Item(Words.Copy, () => _ = Os.SetFiles(paths)));
             menu.Items.Add(Ui.Item(Words.Show, () => Os.ShowInFolder(paths[0])));
         }
         if (now.Any(i => i.State == ItemState.Failed))

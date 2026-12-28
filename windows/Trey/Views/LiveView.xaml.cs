@@ -9,37 +9,53 @@ public partial class LiveView : UserControl
     BarItem? item;
     string? pictured;
     (string, double) titled;
+    Action? act;
+    /// <summary>The file behind the picture of a note.</summary>
+    string? picture;
+
+    /// <summary>True while the digits of a code are what it holds.</summary>
+    internal bool Digits { get; private set; }
 
     internal LiveView(Island bar)
     {
         InitializeComponent();
         this.bar = bar;
-        Again.Content = Words.TryAgain;
-        Ui.Name(Again, Words.TryAgain);
+        Ui.Name(CopyIt, Words.Copy, true);
         Ui.Name(OpenIt, Words.Open, true);
         Ui.Name(ShowIt, Words.Show, true);
         OpenIt.Click += (_, _) => { if ((item?.Path ?? item?.Text) is string it) Os.Open(it); };
         ShowIt.Click += (_, _) => { if (item?.Path is string p) Os.ShowInFolder(p); };
-        Again.Click += (_, _) => { foreach (var i in set.Where(i => i.State == ItemState.Failed)) bar.Trey.Retry(i.Id); };
+        CopyIt.Click += (_, _) => bar.CopyCode();
+        Act.Click += (_, _) => act?.Invoke();
         Background = Brushes.Transparent;
         Ui.Draggable(this, () =>
         {
-            var paths = ItemChip.Paths(set.Where(i => i.State == ItemState.Done));
+            var paths = picture is string file && File.Exists(file) ? [file] : ItemChip.Paths(set.Where(i => i.State == ItemState.Done));
             if (paths.Count > 0) bar.DragOut(this, paths, (Well.Background as ImageBrush)?.ImageSource as BitmapSource);
         });
     }
 
-    /// <summary>things is what is crossing or just crossed, newest first. A note goes before it.</summary>
-    internal void Show(IReadOnlyList<BarItem> things, bool running, Note? note)
+    /// <summary>things is what is crossing or just crossed, newest first. A note goes before it, and so does a phone that rings.</summary>
+    internal void Show(IReadOnlyList<BarItem> things, bool running, Note? note, bool rings)
     {
-        set = note is null ? things : [];
+        set = note is null && !rings ? things : [];
         item = null;
+        picture = note?.Path;
         bool actions = false, again = false, many = false, whole = true;
         string name, sub = "", right = "";
+        (string Text, Action Act)? button = null;
         if (note is not null)
         {
             (name, sub) = (note.Title, note.Sub ?? "");
-            Icon(note.Fail ? "TriangleAlert" : "Clipboard", note.Fail ? "Fail" : "Ink");
+            if (note.Thumb is byte[] thumb) Picture(thumb, note.Path);
+            else Icon(note.Fail ? "TriangleAlert" : "Clipboard", note.Fail ? "Fail" : "Ink");
+            if (note.Copy is { } copy) button = (Words.Copy, copy);
+        }
+        else if (rings)
+        {
+            name = Words.Ringing;
+            Icon("BellRing", "Ink");
+            button = (Words.Stop, () => bar.Trey.Ring(false));
         }
         else
         {
@@ -64,6 +80,7 @@ public partial class LiveView : UserControl
             {
                 sub = Words.Ended(set, bar.Trey.Phone.State);
                 again = item.State == ItemState.Failed && !set.Any(Words.Unfinished);
+                if (again) button = (Words.TryAgain, () => { foreach (var i in set.Where(i => i.State == ItemState.Failed)) bar.Trey.Retry(i.Id); });
                 actions = item is { State: ItemState.Done, Direction: Direction.FromPhone } && (item.Path is not null || item.Kind == ItemKind.Link);
             }
             var key = $"{face.Id} {face.Path} {face.Thumb?.Length} {Ui.Scale}";
@@ -73,7 +90,7 @@ public partial class LiveView : UserControl
                 ItemChip.Picture(Well, face);
             }
         }
-        static Visibility If(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+        Code(false);
         Sub.Text = sub;
         Sub.Foreground = Ui.Brush(again || note?.Fail == true ? "Fail" : "Ink2");
         Sub.Visibility = If(sub.Length > 0);
@@ -81,9 +98,13 @@ public partial class LiveView : UserControl
         Progress.Visibility = Right.Visibility = If(right.Length > 0);
         Actions.Visibility = If(actions);
         ShowIt.Visibility = If(item?.Path is not null);
-        Again.Visibility = If(again);
         OpenIt.Visibility = If(!many);
-        Words1.Width = actions || again ? 185 : right.Length > 0 ? 230 : 265;
+        CopyIt.Visibility = Visibility.Collapsed;
+        act = button?.Act;
+        Act.Content = button?.Text;
+        Ui.Name(Act, button?.Text ?? "");
+        Act.Visibility = If(button is not null);
+        Words1.Width = actions || again ? 185 : button is not null ? 200 : right.Length > 0 ? 230 : 265;
         // A note without a second line stands in the middle.
         Canvas.SetTop(Words1, sub.Length + right.Length > 0 ? 14 : 23);
         if (titled != (name, Words1.Width))
@@ -92,6 +113,65 @@ public partial class LiveView : UserControl
             Title.Text = whole ? name : Ui.Middle(name, Words1.Width);
         }
         Ui.Name(this, $"{name} {sub}{right}");
+    }
+
+    /// <summary>A one-time code and who sent it. A click anywhere copies it, the button is there to be seen.</summary>
+    internal void ShowCode(PhoneCode code, bool failed)
+    {
+        set = [];
+        item = null;
+        picture = null;
+        titled = default;
+        Code(true);
+        Icon("KeyRound", "Ink");
+        var digits = Words.Code(code.Code);
+        var from = string.Join(", ", new[] { code.From, code.App }.Where(s => s.Length > 0));
+        Title.Text = digits;
+        Sub.Text = failed ? $"{Words.CouldNotCopy}. {Words.ClipboardBusy}" : from;
+        Sub.Foreground = Ui.Brush(failed ? "Fail" : "Ink2");
+        Sub.Visibility = Visibility.Visible;
+        Progress.Visibility = Right.Visibility = Act.Visibility = OpenIt.Visibility = ShowIt.Visibility = Visibility.Collapsed;
+        Actions.Visibility = CopyIt.Visibility = Visibility.Visible;
+        Words1.Width = 228;
+        Canvas.SetTop(Words1, 9);
+        Ui.Name(this, $"{digits}, {from}");
+    }
+
+    /// <summary>The title is large and in the face for codes while it is one.</summary>
+    void Code(bool on)
+    {
+        if (on == Digits) return;
+        Digits = on;
+        if (on)
+        {
+            Title.FontSize = 22;
+            Title.FontWeight = FontWeights.SemiBold;
+            Title.FontFamily = Ui.Res<FontFamily>("Display");
+            Title.Margin = new Thickness(0, 0, 0, -1);
+            return;
+        }
+        Title.FontSize = 12.5;
+        Title.FontWeight = FontWeights.Medium;
+        Title.ClearValue(TextBlock.FontFamilyProperty);
+        Title.ClearValue(MarginProperty);
+        titled = default;
+    }
+
+    static Visibility If(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+
+    void Picture(byte[] thumb, string? path)
+    {
+        var key = $"{path} {thumb.Length} {Ui.Scale}";
+        if (pictured == key) return;
+        if (Ui.Picture(thumb, Well.Width * Ui.Scale) is not { } image)
+        {
+            Icon("Image", "Ink");
+            return;
+        }
+        pictured = key;
+        Well.Tag = null;
+        Well.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+        Well.Child = null;
     }
 
     void Icon(string icon, string brush)

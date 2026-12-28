@@ -7,7 +7,7 @@ using Trey.Views;
 namespace Trey;
 
 /// <summary>Sample data and scenes for looking at the bar without a phone.</summary>
-sealed class DemoTrey : ITrey
+sealed class DemoTrey : ITrey, IPhoneSetup
 {
     const string Photos = @".scratch\photos";
     readonly string scene;
@@ -26,7 +26,10 @@ sealed class DemoTrey : ITrey
         bool away = scene is "away" or "waiting" or "dropaway" or "forgot" or "again", shotless = scene is "empty" or "nophotos" or "nophotoaccess";
         Phone = unpaired ? new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false)
             : away ? new PhoneInfo(LinkState.Searching, "realme GT 6T", null, false, Lane.None, false) { Trouble = scene == "forgot" ? "unpaired" : null }
-            : new PhoneInfo(LinkState.Connected, scene == "long" ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess");
+            : new PhoneInfo(LinkState.Connected, scene.StartsWith("long", StringComparison.Ordinal) ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess")
+            {
+                App = App.Version, Lacks = scene == "lacks" ? Lacks.Bar | Lacks.Copy | Lacks.Codes : Lacks.Nothing, Rings = scene == "ring",
+            };
         if (scene is "found" or "again") Found = [new FoundPhone("1", "realme GT 6T", "192.168.1.23", 28740)];
         if (scene == "compare") Pairing = new PairingState(PairStep.Compare, "realme GT 6T", "482913");
 
@@ -40,7 +43,7 @@ sealed class DemoTrey : ITrey
             items.Add(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0, ItemState.Waiting));
             items.Add(Item("poster-v3.png", ItemKind.Photo, Direction.ToPhone, 1, ItemState.Waiting, thumb: 9));
         }
-        else if (scene == "long")
+        else if (scene.StartsWith("long", StringComparison.Ordinal))
         {
             items.Add(Item("Final final really final report of the whole year, version 27 (1).pdf", ItemKind.File, Direction.FromPhone, 0));
             items.Add(Item("🎉 party 🎂 plan.txt", ItemKind.Text, Direction.FromPhone, 2000, text: "party"));
@@ -96,7 +99,17 @@ sealed class DemoTrey : ITrey
         {
             case "tucked": island.SetFront(Front.Maximized); break;
             case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again": island.SetOpen(true); break;
-            case "settings": island.ShowSettings(true); break;
+            case "settings" or "lacks" or "longsettings": island.ShowSettings(true); break;
+            case "ring": break;
+            case "codecopied":
+                Code("482913", "Demo Bank", "Messages");
+                Pictures.Wait(0.1);
+                island.CopyCode();
+                break;
+            case "screenshotasks":
+                island.OwnerCopied();
+                Picture(true);
+                break;
             case "drop" or "dropaway": island.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
             case "fetching":
                 island.SetOpen(true);
@@ -111,7 +124,12 @@ sealed class DemoTrey : ITrey
     {
         switch (scene)
         {
-            case "settings": view.ShowSettings(true); break;
+            case "settings" or "longsettings": view.ShowSettings(true); break;
+            case var _ when scene.StartsWith("setup", StringComparison.Ordinal):
+                view.ShowSetup(true);
+                // Long enough for the hint under the first part.
+                if (scene == "setup-slow") Pictures.Wait(4.2);
+                break;
             case "drop" or "dropaway": view.ShowDrop(new DropPeek(true, 3, 24L << 20, false)); break;
             default: Cross(); break;
         }
@@ -126,6 +144,13 @@ sealed class DemoTrey : ITrey
         {
             case "waiting": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0, ItemState.Waiting)); break;
             case "private": ClipboardArrived?.Invoke("482913", true); break;
+            case "code": Code("482913", "Demo Bank", "Messages"); break;
+            case "code4": Code("0042", "Swiggy", "Messages"); break;
+            case "code5": Code("48291", "Uber", "Messages"); break;
+            case "code8": Code("12345678", "State Bank of India and its subsidiaries", "Messages by Google"); break;
+            case "longcode": Code("48291375", "Alexandra's extraordinarily long bank name, the second one", "Messages"); break;
+            case "copiedpicture": Picture(false); break;
+            case "screenshot": Picture(true); break;
             case "moving": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Moving, 7, size, size * 62 / 100, 18L << 20)); break;
             case "arrived": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, thumb: 7)); break;
             case "sent": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0)); break;
@@ -146,6 +171,40 @@ sealed class DemoTrey : ITrey
                 break;
         }
     }
+
+    void Code(string code, string from, string app) => CodeArrived?.Invoke(new PhoneCode(code, from, app, DateTimeOffset.Now));
+
+    void Picture(bool screenshot) =>
+        PictureArrived?.Invoke(new PhonePicture(files.Length > 0 ? files[0] : "", thumbs.Count > 0 ? thumbs[0] : [], screenshot));
+
+    // ---- the set-up by cable, one scene per step and failure: "setup", "setup-allow", "setup-signer" ----
+
+    SetupState IPhoneSetup.State
+    {
+        get
+        {
+            var how = scene.Length > 6 ? scene[6..] : "";
+            SetupItem Part(SetupPart part, PartState state, string? why = null) => new(part, state, why);
+            SetupState Parts(SetupStep step, Func<int, PartState> state, int failed = -1, string? why = null) => new(step, "realme GT 6T",
+                [.. Enum.GetValues<SetupPart>().Select((part, i) => i == failed ? Part(part, PartState.Failed, why) : Part(part, state(i)))]);
+            return how switch
+            {
+                "" => new(SetupStep.NoPhone, null, []),
+                "allow" => new(SetupStep.NotAllowed, null, []),
+                "ready" => new(SetupStep.Ready, "realme GT 6T", []),
+                "working" => Parts(SetupStep.Working, i => i < 2 ? PartState.Done : i == 2 ? PartState.Working : PartState.Waiting),
+                "slow" => Parts(SetupStep.Working, i => i == 0 ? PartState.Working : PartState.Waiting),
+                "done" => Parts(SetupStep.Done, _ => PartState.Done),
+                "guard" => Parts(SetupStep.Failed, _ => PartState.Done, 1, how),
+                "gone" => Parts(SetupStep.Failed, i => i < 2 ? PartState.Done : PartState.Waiting, 2, how),
+                _ => Parts(SetupStep.Failed, _ => PartState.Waiting, 0, how),
+            };
+        }
+    }
+
+    event Action? IPhoneSetup.Changed { add { } remove { } }
+    void IPhoneSetup.Watch(bool on) { }
+    void IPhoneSetup.Run() { }
 
     static T? First<T>(DependencyObject root) where T : DependencyObject
     {
@@ -181,10 +240,8 @@ sealed class DemoTrey : ITrey
     public PairingState Pairing { get; private set; } = new(PairStep.Idle);
     public event Action? PairingChanged;
     public event Action<string, bool>? ClipboardArrived;
-#pragma warning disable CS0067 // filled in by the bar work
     public event Action<PhonePicture>? PictureArrived;
     public event Action<PhoneCode>? CodeArrived;
-#pragma warning restore CS0067
     public TreySettings Settings { get; private set; } = new() { ReceivedFolder = @"Trey\Received" };
     public event Action? SettingsChanged;
     public string TempFolder => Path.GetTempPath();
@@ -202,7 +259,7 @@ sealed class DemoTrey : ITrey
         Phone = Phone with { Rings = on };
         PhoneChanged?.Invoke();
     }
-    public IPhoneSetup Setup => throw new NotImplementedException();
+    public IPhoneSetup Setup => this;
     public void Cancel(string itemId) => Remove(itemId);
     public void Retry(string itemId) => Put(items.First(i => i.Id == itemId) with { State = ItemState.Moving, Why = null, Done = 0, BytesPerSecond = 1 << 20 });
     public void Remove(string itemId)

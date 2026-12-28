@@ -15,7 +15,8 @@
     <StackPanel x:Name="Actions" Canvas.Right="13" Canvas.Top="16" Orientation="Horizontal">
       <Button x:Name="OpenIt" Style="{StaticResource IconButton}" Background="{StaticResource Fill1}"><t:Icon Data="{StaticResource Icon.ExternalLink}"/></Button>
       <Button x:Name="ShowIt" Style="{StaticResource IconButton}" Background="{StaticResource Fill1}" Margin="11,0,0,0"><t:Icon Data="{StaticResource Icon.Folder}"/></Button>
+      <Button x:Name="CopyIt" Style="{StaticResource IconButton}" Background="{StaticResource Fill1}"><t:Icon Data="{StaticResource Icon.Copy}"/></Button>
     </StackPanel>
-    <Button x:Name="Again" Canvas.Right="13" Canvas.Top="18" Style="{StaticResource Pill}"/>
+    <Button x:Name="Act" Canvas.Right="13" Canvas.Top="18" Style="{StaticResource Pill}"/>
   </Canvas>
 </UserControl>

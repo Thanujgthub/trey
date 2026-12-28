@@ -217,7 +217,7 @@ public static class DataReader
         return BitmapSource.Create(width, height, 96, 96, hasAlpha ? PixelFormats.Bgra32 : PixelFormats.Bgr32, null, pixels, width * 4);
     }
 
-    private static BitmapSource? FromDib(byte[] dib)
+    internal static BitmapSource? FromDib(byte[] dib)
     {
         if (dib.Length < 40) return null;
         int header = BitConverter.ToInt32(dib, 0), width = BitConverter.ToInt32(dib, 4), height = BitConverter.ToInt32(dib, 8);
