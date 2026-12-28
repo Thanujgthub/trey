@@ -6,7 +6,8 @@ using System.Text.Json;
 using Trey.Core;
 
 // The real engine without the bar: commands on stdin, one JSON event per line on stdout.
-// FakeLaptop --data DIR --out DIR [--name TEXT] [--only IP:PORT] [--yes]
+// FakeLaptop --data DIR --out DIR [--name TEXT] [--only IP:PORT] [--yes] [--apk FILE] [--emulators]
+// What it prints includes copied texts and codes: it is a test tool.
 string? After(string flag) => Array.IndexOf(args, flag) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
 var data = After("--data") ?? throw new ArgumentException("--data DIR is missing");
 var received = Path.GetFullPath(After("--out") ?? Path.Combine(data, "received"));
@@ -16,6 +17,8 @@ Console.OutputEncoding = Console.InputEncoding = new UTF8Encoding(false);
 await using var trey = new TreyEngine(new TreyOptions(data, After("--name") ?? "FAKE-LAPTOP", "fake-1.0.0", received)
 {
     OnlyEndpoints = After("--only") is { } only ? [IPEndPoint.Parse(only)] : null,
+    PhoneApk = After("--apk"),
+    Emulators = args.Contains("--emulators"),
 });
 var clock = Stopwatch.StartNew();
 var percent = new Dictionary<string, long>();
@@ -51,7 +54,7 @@ void Item(BarItem i)
     });
 }
 
-object PhoneNow() => new { State = trey.Phone.State.ToString(), trey.Phone.Name, trey.Phone.Battery, trey.Phone.Charging, Lane = trey.Phone.Lane.ToString(), trey.Phone.HasShots, trey.Phone.Trouble };
+object PhoneNow() => new { State = trey.Phone.State.ToString(), trey.Phone.Name, trey.Phone.Battery, trey.Phone.Charging, Lane = trey.Phone.Lane.ToString(), trey.Phone.HasShots, trey.Phone.Trouble, trey.Phone.App, Lacks = trey.Phone.Lacks.ToString(), trey.Phone.Rings };
 
 trey.PhoneChanged += () => Say("phone", PhoneNow());
 trey.ItemChanged += Item;
@@ -64,6 +67,24 @@ trey.PairingChanged += () =>
     var p = trey.Pairing;
     Say("pairing", new { Step = p.Step.ToString(), p.PhoneName, p.Code, p.SaidYes, p.Why });
     if (sayYes && p is { Step: PairStep.Compare, SaidYes: false }) trey.AnswerPairing(true);
+};
+var runSetup = false;
+void RunSetup()
+{
+    lock (gate)
+    {
+        if (!runSetup || trey.Setup.State.Step is not (SetupStep.Ready or SetupStep.Done or SetupStep.Failed)) return;
+        runSetup = false;
+    }
+    trey.Setup.Run();
+}
+trey.PictureArrived += p => Say("picture", new { path = p.Path, bytes = new FileInfo(p.Path).Length, screenshot = p.Screenshot });
+trey.CodeArrived += c => Say("code", new { code = c.Code, from = c.From, app = c.App });
+trey.Setup.Changed += () =>
+{
+    var s = trey.Setup.State;
+    Say("setup", new { step = s.Step.ToString(), name = s.PhoneName, parts = s.Items.Select(i => new { part = i.Part.ToString(), state = i.State.ToString(), why = i.Why }) });
+    RunSetup();
 };
 trey.Start();
 Say("started", new { data, received, phone = PhoneNow() });
@@ -114,6 +135,17 @@ while (await Console.In.ReadLineAsync() is { } line)
         case "photos": trey.Update(trey.Settings with { ShowShots = rest != "off" }); break;
         case "nudge": trey.Nudge(); break;
         case "forget": trey.Forget(); break;
+        case "picture" when File.Exists(rest): trey.MirrorPicture(File.ReadAllBytes(rest)); break;
+        case "codes": trey.Update(trey.Settings with { ShowCodes = rest != "off" }); break;
+        case "take": trey.Update(trey.Settings with { TakeClipboard = rest != "off" }); break;
+        case "screens": trey.Update(trey.Settings with { TakeScreenshots = rest != "off" }); break;
+        case "locked": trey.Locked(rest != "off"); break;
+        case "ring": trey.Ring(rest != "off"); break;
+        case "setup":
+            runSetup = true;
+            trey.Setup.Watch(true);
+            RunSetup();
+            break;
         case "wait": await Task.Delay(int.Parse(rest)); break;
         case "quit": return;
         case "": break;

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
@@ -8,10 +9,12 @@ namespace Trey.Core;
 internal static class Wire
 {
     public const int MaxFrame = 4 << 20;
+    // The usual encoder writes six bytes for every '+': a picture as base64 would not fit a frame.
+    static readonly JsonSerializerOptions Plain = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static byte[] Encode(JsonObject message)
     {
-        var json = message.ToJsonString();
+        var json = message.ToJsonString(Plain);
         var frame = new byte[4 + Encoding.UTF8.GetByteCount(json)];
         if (frame.Length - 4 > MaxFrame) throw new InvalidDataException("frame too large");
         BinaryPrimitives.WriteInt32BigEndian(frame, frame.Length - 4);
@@ -43,7 +46,7 @@ internal static class Wire
             arrived?.Invoke();
         }
         try { return JsonNode.Parse(body) as JsonObject ?? throw new InvalidDataException("not an object"); }
-        catch (System.Text.Json.JsonException e) { throw new InvalidDataException("not json", e); }
+        catch (JsonException e) { throw new InvalidDataException("not json", e); }
     }
 
     public static string Str(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
@@ -51,7 +54,10 @@ internal static class Wire
     public static bool Bool(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out bool b) && b;
 
     /// <summary>What another device calls itself. Anybody on the network can send one.</summary>
-    public static string Name(this JsonObject o) => new string([.. o.Str("name").Where(c => !char.IsControl(c)).Take(64)]).Trim();
+    public static string Name(this JsonObject o) => o.Text("name", 64);
+
+    /// <summary>A word from outside that will be shown: short, without control characters.</summary>
+    public static string Text(this JsonObject o, string key, int most) => new string([.. o.Str(key).Where(c => !char.IsControl(c)).Take(most)]).Trim();
 
     public static byte[] Base64(this JsonObject o, string key)
     {

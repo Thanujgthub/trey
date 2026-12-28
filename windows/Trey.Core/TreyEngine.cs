@@ -8,16 +8,21 @@ namespace Trey.Core;
 
 public sealed class TreyEngine : ITrey
 {
-    const int ClipboardMax = 1 << 20;
+    const int ClipboardMax = 1 << 20, PictureMax = 3_000_000, RemotePictureMax = 500_000;
     readonly CancellationTokenSource _stop = new();
     readonly ConcurrentDictionary<Task, bool> _running = [];
     readonly Lock _gate = new();
     readonly Timer _debounce;
     readonly AdbServer _adb;
     Task _sending = Task.CompletedTask, _texts = Task.CompletedTask;
-    int _checkingLane;
-    long _laneChecked;
+    int _checkingLane, _ring;
+    long _laneChecked, _copies;
     bool _started, _disposed;
+    volatile bool _locked;
+    /// <summary>The picture on its way to this clipboard. Only the newest.</summary>
+    CancellationTokenSource? _incoming;
+    string? _incomingId;
+    DateTimeOffset _screenTaken;
 
     public TreyEngine(TreyOptions options)
     {
@@ -25,7 +30,7 @@ public sealed class TreyEngine : ITrey
         Store = new Store(options.DataFolder);
         Events = new Events(Store);
         Identity = Identity.LoadOrCreate(Store.Root);
-        _adb = new AdbServer(options.AdbPort ?? (options.OnlyEndpoints is null ? 5037 : 0), options.Adb);
+        _adb = new AdbServer(options.AdbPort ?? (options.OnlyEndpoints is null || options.Emulators ? 5037 : 0), options.Adb);
         Net = new Net(Identity, _adb, options.ConnectTimeout);
         var saved = Store.Load<TreySettings>("settings.json");
         Settings = saved is { ReceivedFolder.Length: > 0 } ? saved : new TreySettings { ReceivedFolder = options.DefaultReceivedFolder };
@@ -37,6 +42,7 @@ public sealed class TreyEngine : ITrey
         Transfers = new Transfers(this);
         ShotRoll = new Shots(this);
         Pairer = new Pairing(this);
+        Setup = new PhoneSetup(this);
         Phone = new PhoneInfo(Peer is null ? LinkState.Unpaired : LinkState.Searching, Peer?.Name, null, false, Lane.None, false);
         _debounce = new Timer(_ =>
         {
@@ -73,10 +79,8 @@ public sealed class TreyEngine : ITrey
     public event Action<BarItem>? ItemChanged;
     public event Action<string>? ItemRemoved;
     public event Action<string, bool>? ClipboardArrived;
-#pragma warning disable CS0067 // filled in by the engine work
     public event Action<PhonePicture>? PictureArrived;
     public event Action<PhoneCode>? CodeArrived;
-#pragma warning restore CS0067
     public event Action? ShotsChanged;
     public event Action? FoundChanged;
     public event Action? PairingChanged;
@@ -178,8 +182,10 @@ public sealed class TreyEngine : ITrey
         Lanes.Forget();
         OnStatus(welcome, via, newLink: true);
         SetPhone(p => p with { State = LinkState.Connected, Lane = lane, Trouble = null });
+        _screenTaken = default;
         InOrder(async () =>
         {
+            await SendWantAsync();
             foreach (var id in ItemList.Owed()) await SendCancelAsync(id);
             foreach (var entry in ItemList.Unfinished())
                 if (entry.Item.Kind is ItemKind.Text or ItemKind.Link) await ShareAsync(entry.Item);
@@ -210,15 +216,33 @@ public sealed class TreyEngine : ITrey
             Battery = status["battery"] is null ? p.Battery : (int)Math.Clamp(status.Num("battery"), 0, 100),
             Charging = status.Bool("charging"),
             HasShots = photos,
+            App = status.Text("app", 32) is { Length: > 0 } app ? app : null,
+            Lacks = LacksOf(status),
         });
         ShotRoll.Allow(photos, newLink);
     }
 
+    static Lacks LacksOf(JsonObject status)
+    {
+        var lacks = Lacks.Nothing;
+        foreach (var node in status["lacks"] as JsonArray ?? [])
+            lacks |= (node is JsonValue v && v.TryGetValue(out string? word) ? word : null) switch
+            {
+                "bar" => Lacks.Bar,
+                "copy" => Lacks.Copy,
+                "codes" => Lacks.Codes,
+                _ => Lacks.Nothing,
+            };
+        return lacks;
+    }
+
     internal void OnLinkDown()
     {
+        // Nothing copied waits for the phone to come back.
+        StopIncoming();
         ShotRoll.LinkDown();
         Transfers.LinkDown();
-        SetPhone(p => p with { State = Peer is null ? LinkState.Unpaired : LinkState.Searching, Lane = Lane.None });
+        SetPhone(p => p with { State = Peer is null ? LinkState.Unpaired : LinkState.Searching, Lane = Lane.None, Rings = false });
     }
 
     /// <summary>Refreshes the lane shown: often while something moves, now and then otherwise.</summary>
@@ -264,10 +288,18 @@ public sealed class TreyEngine : ITrey
                 ItemList.Update(id, i => i.State == ItemState.Done ? i : i with { State = ItemState.Failed, Why = m.Str("why"), BytesPerSecond = 0 });
                 Transfers.Cancel(id);
                 break;
-            case "cancel" when Wire.IsId(id): Stop(id, failedToo: true); break;
+            case "cancel" when Wire.IsId(id):
+                if (id == _incomingId) StopIncoming();
+                Stop(id, failedToo: true);
+                break;
             case "text" when Wire.IsId(id): OnText(m.Str("text"), m.Str("how"), m.Bool("secret"), id); break;
             case "shots": ShotRoll.OnShots(m); break;
-            case "shot.new": ShotRoll.OnNew(m); break;
+            case "shot.new":
+                ShotRoll.OnNew(m);
+                OnScreenshot(m);
+                break;
+            case "code": OnCode(m); break;
+            case "ring" when !m.Bool("on"): SetPhone(p => p with { Rings = false }); break;
             case "shot.gone": ShotRoll.OnGone(m); break;
             case "forget": Unpair(); break;
         }
@@ -280,6 +312,7 @@ public sealed class TreyEngine : ITrey
         if (Store.IsDone(id)) { Reply("got", id); return; }
         var (size, mtime) = (m.Num("size"), m.Num("mtime"));
         if (size < 0) { Reply("failed", id, "bad"); return; }
+        if (m.Str("how") == "copy") { OnCopiedPicture(m, id, size); return; }
         if (ItemList.Find(id) is { } known)
         {
             if (known.Item.Direction != Direction.FromPhone) return;
@@ -331,8 +364,82 @@ public sealed class TreyEngine : ITrey
             Store.MarkDone(id);
             Reply("got", id);
         }
-        else if (how != "copy") return;
+        else if (how != "copy" || !Settings.TakeClipboard) return;
+        StopIncoming();
         Events.Post(() => ClipboardArrived?.Invoke(text, secret));
+    }
+
+    void OnCopiedPicture(JsonObject m, string id, long size)
+    {
+        if (!Settings.TakeClipboard) { Reply("got", id); return; }
+        var mime = m.Str("mime");
+        if (Names.Kind(mime) != ItemKind.Photo) { Reply("failed", id, "bad"); return; }
+        Take(new Shot(id, Names.Clean(m.Str("name")), mime, size, DateTimeOffset.Now, 0, 0, TimeSpan.Zero, m.Base64("thumb")), screenshot: false);
+    }
+
+    void OnScreenshot(JsonObject m)
+    {
+        if (!Settings.TakeScreenshots) return;
+        var shot = Core.Shots.Parse(m).Where(s => s.Screenshot && Names.Kind(s.Shot.Mime) == ItemKind.Photo).Select(s => s.Shot).MaxBy(s => s.Taken);
+        // A burst comes in several frames, newest first.
+        if (shot is null || shot.Taken <= _screenTaken) return;
+        _screenTaken = shot.Taken;
+        Take(shot, screenshot: true);
+    }
+
+    /// <summary>Fetches a picture for this clipboard. A newer one, or newer text, stops it.</summary>
+    void Take(Shot shot, bool screenshot)
+    {
+        var mine = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
+        var token = mine.Token;
+        StopIncoming(mine, shot.Id);
+        Run(async () =>
+        {
+            string path;
+            try
+            {
+                path = await ShotRoll.FetchAsync(shot, null, token);
+                // It may have been in the cache for days: the cleaning must not take it off the clipboard.
+                File.SetCreationTimeUtc(path, DateTime.UtcNow);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Store.Log("picture", e);
+                // A why of the protocol, never a message that may name files of this laptop.
+                if (!screenshot) Reply("failed", shot.Id, e.Message is "gone" or "full" or "denied" or "unreadable" or "bad" ? e.Message : "unwritable");
+                return;
+            }
+            if (!screenshot) Reply("got", shot.Id);
+            Events.Post(() =>
+            {
+                if (_incoming == mine && (screenshot ? Settings.TakeScreenshots : Settings.TakeClipboard))
+                    PictureArrived?.Invoke(new PhonePicture(path, shot.Thumb, screenshot));
+            });
+        });
+    }
+
+    void StopIncoming(CancellationTokenSource? next = null, string? id = null)
+    {
+        CancellationTokenSource? old;
+        lock (_gate) (old, _incoming, _incomingId) = (_incoming, next, id);
+        // Outside the lock: this may run the download's own code.
+        old?.Cancel();
+        old?.Dispose();
+    }
+
+    bool CodesWanted => Settings.ShowCodes && !_locked;
+
+    Task SendWantAsync() => Link.SendAsync(new JsonObject { ["t"] = "want", ["codes"] = CodesWanted });
+
+    void OnCode(JsonObject m)
+    {
+        var digits = m.Str("code");
+        if (digits.Length is < 4 or > 8 || !digits.All(char.IsAsciiDigit) || !CodesWanted) return;
+        var code = new PhoneCode(digits, m.Text("from", 60), m.Text("app", 60), DateTimeOffset.Now);
+        Events.Post(() =>
+        {
+            if (CodesWanted) CodeArrived?.Invoke(code);
+        });
     }
 
     static JsonObject TextMessage(string id, string text, string how) => new() { ["t"] = "text", ["id"] = id, ["text"] = text, ["how"] = how };
@@ -359,13 +466,57 @@ public sealed class TreyEngine : ITrey
     {
         if (!Settings.MirrorClipboard || !Link.Connected || string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > ClipboardMax) return;
         Link.Poke();
+        Interlocked.Increment(ref _copies);
         InOrder(() => Link.SendAsync(TextMessage(NewId("c"), text, "copy")));
     }
 
-    public void MirrorPicture(byte[] image) => throw new NotImplementedException();
-    public void Locked(bool locked) => throw new NotImplementedException();
-    public void Ring(bool on) => throw new NotImplementedException();
-    public IPhoneSetup Setup => throw new NotImplementedException();
+    public void MirrorPicture(byte[] image)
+    {
+        ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], jpeg = [0xFF, 0xD8, 0xFF];
+        if (!Settings.MirrorClipboard || !Link.Connected || image.Length > PictureMax) return;
+        var mime = image.AsSpan().StartsWith(png) ? "image/png" : image.AsSpan().StartsWith(jpeg) ? "image/jpeg" : null;
+        if (mime is null) return;
+        // Over a slow way a big frame holds the pings back and the link would be taken for dead.
+        if (image.Length > RemotePictureMax && Link.Target is { } target && Net.LaneOf(target, Net.Nics()) == Lane.Remote) return;
+        var message = new JsonObject { ["t"] = "picture", ["id"] = NewId("c"), ["mime"] = mime, ["data"] = Convert.ToBase64String(image) };
+        var copy = Interlocked.Increment(ref _copies);
+        Link.Poke();
+        // Not sent at all if something newer was copied while it waited.
+        InOrder(() => copy == Interlocked.Read(ref _copies) ? Link.SendAsync(message) : Task.CompletedTask);
+    }
+
+    public void Locked(bool locked)
+    {
+        lock (_gate)
+        {
+            var before = CodesWanted;
+            _locked = locked;
+            if (before != CodesWanted) InOrder(SendWantAsync);
+        }
+    }
+
+    public void Ring(bool on)
+    {
+        if (!Link.Connected) return;
+        Link.Poke();
+        lock (_gate)
+        {
+            if (on)
+            {
+                var ring = ++_ring;
+                SetPhone(p => Link.Connected ? p with { Rings = true } : p);
+                Run(async () =>
+                {
+                    await Task.Delay(Options.RingFor, Stopping);
+                    lock (_gate)
+                        if (ring == _ring) SetPhone(p => p with { Rings = false });
+                });
+            }
+            InOrder(() => Link.SendAsync(new JsonObject { ["t"] = "ring", ["on"] = on }));
+        }
+    }
+
+    public IPhoneSetup Setup { get; }
 
     public bool SendSecret(string text)
     {
@@ -373,6 +524,7 @@ public sealed class TreyEngine : ITrey
         var message = TextMessage(NewId("c"), text, "copy");
         message["secret"] = true;
         Link.Poke();
+        Interlocked.Increment(ref _copies);
         InOrder(() => Link.SendAsync(message));
         return true;
     }
@@ -548,7 +700,9 @@ public sealed class TreyEngine : ITrey
         lock (_gate)
         {
             if (settings == Settings || string.IsNullOrWhiteSpace(settings.ReceivedFolder)) return;
+            var wanted = CodesWanted;
             Settings = settings;
+            if (wanted != CodesWanted) InOrder(SendWantAsync);
             Store.Save("settings.json", settings);
         }
         ShotRoll.Allow(Phone.HasShots, newLink: false);

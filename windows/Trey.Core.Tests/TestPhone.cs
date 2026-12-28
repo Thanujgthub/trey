@@ -36,6 +36,9 @@ internal sealed class TestPhone : IDisposable
     public string? PairedPin;
     public bool PairingOpen, SayYes = true, Photos = true;
     public string? Code;
+    public string App = "1.0.0";
+    /// <summary>Sent only when set, as a phone before 1.2.0 sends none.</summary>
+    public JsonArray? Lacks;
     public volatile bool Mute;
     /// <summary>Nobody answers, or hangs up at once.</summary>
     public volatile bool Away, HangUp;
@@ -161,11 +164,28 @@ internal sealed class TestPhone : IDisposable
         }
     }
 
-    public JsonObject Status(string type) => new()
+    public JsonObject Status(string type)
     {
-        ["t"] = type, ["v"] = 1, ["name"] = "Test phone", ["app"] = "1.0.0", ["battery"] = 82, ["charging"] = false,
-        ["photos"] = Photos, ["port"] = EndPoint.Port, ["addrs"] = new JsonArray(),
-    };
+        var status = new JsonObject
+        {
+            ["t"] = type, ["v"] = 1, ["name"] = "Test phone", ["app"] = App, ["battery"] = 82, ["charging"] = false,
+            ["photos"] = Photos, ["port"] = EndPoint.Port, ["addrs"] = new JsonArray(),
+        };
+        if (Lacks is not null) status["lacks"] = Lacks.DeepClone();
+        return status;
+    }
+
+    /// <summary>A picture that was copied on the phone.</summary>
+    public Task CopyAsync(string id, byte[] data, string mime = "image/png")
+    {
+        Files[id] = data;
+        var offer = new JsonObject
+        {
+            ["t"] = "offer", ["id"] = id, ["name"] = "copy.png", ["mime"] = mime, ["size"] = data.Length, ["mtime"] = 1_700_000_000_000,
+            ["thumb"] = Convert.ToBase64String([4, 5]), ["how"] = "copy",
+        };
+        return SendAsync(offer);
+    }
 
     async Task LinkAsync(SslStream ssl)
     {
