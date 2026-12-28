@@ -9,6 +9,7 @@ static class Os
 {
     public static bool Demo;
     public static ClipboardWatcher? Clipboard;
+    public static WakeWatcher? Wake;
     static (string What, long At) opened;
 
     /// <summary>Settings, Accessibility, Text size: 1 to 2.25.</summary>

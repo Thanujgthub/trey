@@ -147,11 +147,7 @@ sealed class Island : Grid
         trey.FoundChanged += Update;
         trey.PairingChanged += () => { again &= trey.Pairing.Step != PairStep.Done; Update(); };
         trey.SettingsChanged += () => { settings.Show(); open.ShowPhone(); Update(); };
-        trey.ClipboardArrived += (text, secret) =>
-        {
-            if (Os.SetText(text, secret)) Say(Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), seconds: 2);
-            else Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
-        };
+        trey.ClipboardArrived += (text, secret) => Copy(text, secret, 2);
 
         MouseEnter += (_, _) => Pointer(true);
         MouseLeave += (_, _) => Pointer(false);
@@ -510,6 +506,22 @@ sealed class Island : Grid
         Tell(sub is null or Words.Private ? title : $"{title}, {sub}");
         open.ShowPhone();
         Update();
+    }
+
+    (string Text, bool Secret)? late;
+
+    /// <summary>What was copied on the phone. A locked laptop has no clipboard, so there it waits for the owner.</summary>
+    void Copy(string text, bool secret, double seconds)
+    {
+        late = Os.Wake?.Locked == true ? (text, secret) : null;
+        if (late is not null) return;
+        if (Os.SetText(text, secret)) Say(Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), seconds: seconds);
+        else Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
+    }
+
+    public void Unlocked()
+    {
+        if (late is var (text, secret)) Copy(text, secret, 5);
     }
 
     /// <summary>For a screen reader: the bar never has the keyboard by itself, so nothing else would be read.</summary>

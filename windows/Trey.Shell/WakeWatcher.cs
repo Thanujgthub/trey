@@ -12,7 +12,10 @@ public sealed partial class WakeWatcher : IDisposable
     private long _last = long.MinValue / 2;
     private bool _disposed;
 
-    public event Action? Woke;
+    public event Action? Woke, Unlocked;
+
+    /// <summary>Behind the lock screen no program can use the clipboard.</summary>
+    public bool Locked { get; private set; }
 
     internal nint Handle => _window.Handle;
 
@@ -28,6 +31,12 @@ public sealed partial class WakeWatcher : IDisposable
         });
         _window.AddHook(Hook);
         WTSRegisterSessionNotification(_window.Handle, 0 /* this session */);
+        if (WTSQuerySessionInformationW(0, -1 /* this session */, 25 /* WTSSessionInfoEx */, out var info, out _))
+        {
+            // level, padding, session, connection, then 0 for locked and 1 for unlocked
+            Locked = Marshal.ReadInt32(info, 16) == 0;
+            WTSFreeMemory(info);
+        }
         var display = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47"); // GUID_CONSOLE_DISPLAY_STATE
         _power = RegisterPowerSettingNotification(_window.Handle, in display, 0);
     }
@@ -46,7 +55,13 @@ public sealed partial class WakeWatcher : IDisposable
                 _display = state;
             }
         }
-        else if (message == 0x02B1 /* WM_WTSSESSION_CHANGE */ && wParam == 0x8 /* unlock */) Raise();
+        else if (message == 0x02B1 /* WM_WTSSESSION_CHANGE */ && wParam is 0x7 /* lock */ or 0x8 /* unlock */)
+        {
+            Locked = wParam == 0x7;
+            if (Locked) return 0;
+            Unlocked?.Invoke();
+            Raise();
+        }
         return 0;
     }
 
@@ -62,7 +77,7 @@ public sealed partial class WakeWatcher : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Woke = null;
+        Woke = Unlocked = null;
         WTSUnRegisterSessionNotification(_window.Handle);
         if (_power != 0) UnregisterPowerSettingNotification(_power);
         _window.Dispose();
@@ -70,6 +85,8 @@ public sealed partial class WakeWatcher : IDisposable
 
     [LibraryImport("wtsapi32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool WTSRegisterSessionNotification(nint window, int flags);
     [LibraryImport("wtsapi32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool WTSUnRegisterSessionNotification(nint window);
+    [LibraryImport("wtsapi32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool WTSQuerySessionInformationW(nint server, int session, int what, out nint info, out int size);
+    [LibraryImport("wtsapi32")] private static partial void WTSFreeMemory(nint info);
     [LibraryImport("user32")] private static partial nint RegisterPowerSettingNotification(nint recipient, in Guid setting, int flags);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool UnregisterPowerSettingNotification(nint handle);
 }

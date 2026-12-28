@@ -11,7 +11,6 @@ sealed class IslandWindow : Window
 {
     public Island Island { get; }
     FrontWatcher? front;
-    WakeWatcher? wake;
     (double Scale, double Zoom, double Width) fitted = (0, 1, 0);
 
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
@@ -50,7 +49,7 @@ sealed class IslandWindow : Window
             SystemEvents.UserPreferenceChanged -= ScreenChanged;
             Os.Clipboard?.Dispose();
             front?.Dispose();
-            wake?.Dispose();
+            Os.Wake?.Dispose();
         };
         if (Os.Demo) return;
 
@@ -70,8 +69,9 @@ sealed class IslandWindow : Window
             });
             Os.Guard(() =>
             {
-                wake = new WakeWatcher();
-                wake.Woke += () => Dispatcher.BeginInvoke(trey.Nudge);
+                Os.Wake = new WakeWatcher();
+                Os.Wake.Woke += () => Dispatcher.BeginInvoke(trey.Nudge);
+                Os.Wake.Unlocked += () => Dispatcher.BeginInvoke(Island.Unlocked);
             });
         };
     }
