@@ -37,10 +37,11 @@ Wi-Fi gone, laptop asleep, cable pulled, phone restarted: whatever was on its wa
 
 | You see | Do |
 |---|---|
-| "Looking for it" for longer than a minute | Same Wi-Fi on both? Guest networks often keep devices apart: use the phone's hotspot or the cable. |
+| "Looking for it" for longer than a minute | Same Wi-Fi on both? Guest networks often keep devices apart: use the phone's hotspot or the cable. On Android 17 "Nearby devices" must be allowed for Trey in the phone's settings. |
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number as in step 3. |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same build. |
 | It connects only while Trey is open on the phone | Do step 4 again. |
+| It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |
 
 With [Tailscale](https://tailscale.com) on both devices it also works when they are not in the same place.
 
