@@ -12,6 +12,8 @@ internal sealed class Rig : IAsyncDisposable
     public TreyEngine Engine = null!;
     public readonly List<string> Clipboard = [], Removed = [];
     public readonly List<BarItem> Changes = [];
+    public readonly List<PhonePicture> Pictures = [];
+    public readonly List<PhoneCode> Codes = [];
 
     public string Data => Path.Combine(Root, "data");
     public string Received => Path.Combine(Root, "received");
@@ -45,6 +47,8 @@ internal sealed class Rig : IAsyncDisposable
         Engine.ClipboardArrived += (t, secret) => { lock (Clipboard) Clipboard.Add(secret ? "secret " + t : t); };
         Engine.ItemChanged += i => { lock (Changes) Changes.Add(i); };
         Engine.ItemRemoved += i => { lock (Removed) Removed.Add(i); };
+        Engine.PictureArrived += p => { lock (Pictures) Pictures.Add(p); };
+        Engine.CodeArrived += c => { lock (Codes) Codes.Add(c); };
         // xunit's own context posts in any order; without one the engine keeps events in order.
         var context = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null);

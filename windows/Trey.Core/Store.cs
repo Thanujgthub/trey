@@ -125,7 +125,11 @@ internal sealed class Store
             long total = 0;
             var old = DateTime.UtcNow.AddDays(-7);
             foreach (var file in new DirectoryInfo(Cache).GetFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.CreationTimeUtc))
-                if (file.CreationTimeUtc < old || (total += file.Length) > 2L << 30) TryDelete(file.FullName);
+            {
+                total += file.Length;
+                // Never within the first hour: it may be on the clipboard right now.
+                if (file.CreationTimeUtc < old || total > 2L << 30 && file.CreationTimeUtc < settled) TryDelete(file.FullName);
+            }
         }
         catch (Exception e) { Log("clean", e); }
     }

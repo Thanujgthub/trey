@@ -92,14 +92,14 @@ internal sealed class Shots(TreyEngine engine)
         engine.Run(() => engine.Link.SendAsync(new JsonObject { ["t"] = "photos", ["before"] = before, ["limit"] = Page }));
     }
 
-    static IEnumerable<Shot> Parse(JsonObject message)
+    internal static IEnumerable<(Shot Shot, bool Screenshot)> Parse(JsonObject message)
     {
         foreach (var node in message["items"] as JsonArray ?? [])
         {
             if (node is not JsonObject o || !Wire.IsId(o.Str("id")) || o.Num("size") < 0) continue;
-            yield return new Shot(o.Str("id"), o.Str("name"), o.Str("mime"), o.Num("size"),
+            yield return (new Shot(o.Str("id"), o.Str("name"), o.Str("mime"), o.Num("size"),
                 DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(o.Num("taken"), 0, 253402300799999)),
-                (int)o.Num("w"), (int)o.Num("h"), TimeSpan.FromMilliseconds(Math.Clamp(o.Num("ms"), 0, 1L << 40)), o.Base64("thumb"));
+                (int)o.Num("w"), (int)o.Num("h"), TimeSpan.FromMilliseconds(Math.Clamp(o.Num("ms"), 0, 1L << 40)), o.Base64("thumb")), o.Bool("screen"));
         }
     }
 
@@ -108,7 +108,7 @@ internal sealed class Shots(TreyEngine engine)
         lock (_gate)
         {
             if (!_loading) return;
-            _answer.AddRange(Parse(message));
+            _answer.AddRange(Parse(message).Select(s => s.Shot));
             if (!message.Bool("end")) return;
             _loading = false;
             _ended = _answer.Count < Page;
@@ -121,7 +121,7 @@ internal sealed class Shots(TreyEngine engine)
         // A burst comes in several frames, newest first: by time, then by number, as the phone does.
         lock (_gate)
             if (Wanted)
-                Set(Parse(message).Concat(All).OrderByDescending(s => s.Taken)
+                Set(Parse(message).Select(s => s.Shot).Concat(All).OrderByDescending(s => s.Taken)
                     .ThenByDescending(s => s.Id.Length).ThenByDescending(s => s.Id, StringComparer.Ordinal));
     }
 

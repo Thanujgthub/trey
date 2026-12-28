@@ -112,7 +112,11 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
     }
 
     /// <summary>Serials of devices on a cable.</summary>
-    public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel)
+    public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel) =>
+        [.. (await AdbListAsync(cancel)).Where(d => d.State == "device").Select(d => d.Serial)];
+
+    /// <summary>What the adb server has on a cable, in whatever state.</summary>
+    public async Task<IReadOnlyList<(string Serial, string State)>> AdbListAsync(CancellationToken cancel)
     {
         if (!adb.Ready()) return [];
         try
@@ -123,14 +127,43 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
             await AdbRequestAsync(socket, "host:devices", limit.Token);
             var length = Convert.ToInt32(await AdbReadAsync(socket, 4, limit.Token), 16);
             var list = await AdbReadAsync(socket, length, limit.Token);
-            return [.. list.Split('\n').Select(l => l.Split('\t')).Where(p => p.Length > 1 && p[1].Trim() == "device").Select(p => p[0])
+            return [.. list.Split('\n').Select(l => l.Split('\t')).Where(p => p.Length > 1).Select(p => (Serial: p[0], State: p[1].Trim()))
                 // adb over Wi-Fi is no cable: "192.168.1.11:5555" or "adb-XXXX._adb-tls-connect._tcp".
-                .Where(serial => !serial.Contains(':') && !serial.Contains("._adb"))];
+                .Where(d => !d.Serial.Contains(':') && !d.Serial.Contains("._adb"))];
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or FormatException && !cancel.IsCancellationRequested)
         {
             return [];
         }
+    }
+
+    /// <summary>Runs a command on a device and returns what it said, errors mixed in. It ends when the other side closes.</summary>
+    /// <param name="input">Goes to the command first, like the bytes of an app to install.</param>
+    public async Task<string> AdbExecAsync(string serial, string command, byte[]? input, TimeSpan timeout, CancellationToken cancel)
+    {
+        using var socket = await AdbServerAsync(cancel);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(timeout);
+        await AdbRequestAsync(socket, "host:transport:" + serial, limit.Token);
+        await AdbRequestAsync(socket, "exec:" + command, limit.Token);
+        await using var stream = new NetworkStream(socket, false);
+        Exception? cut = null;
+        try
+        {
+            if (input is not null) await stream.WriteAsync(input, limit.Token);
+        }
+        // A phone that refuses may stop listening early: its reason is still to be read.
+        catch (IOException e) { cut = e; }
+        var output = new MemoryStream();
+        var buffer = new byte[16 << 10];
+        try
+        {
+            int read;
+            while (output.Length < 1 << 20 && (read = await stream.ReadAsync(buffer, limit.Token)) > 0) output.Write(buffer, 0, read);
+        }
+        catch (IOException) when (output.Length > 0) { }
+        if (cut is not null && output.Length == 0) throw new IOException("cable", cut);
+        return Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
     }
 
     public static IReadOnlyList<Nic> Nics()
