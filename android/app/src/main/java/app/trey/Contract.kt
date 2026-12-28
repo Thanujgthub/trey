@@ -51,7 +51,7 @@ sealed interface Pairing {
     data object Looking : Pairing
     /** code is six digits without a space. */
     data class Compare(val laptop: String, val code: String, val saidYes: Boolean) : Pairing
-    /** why: "no", "timeout" or "broken". */
+    /** why: "refused" here, "no" from the laptop, "timeout" or "broken". */
     data class Failed(val why: String) : Pairing
 }
 

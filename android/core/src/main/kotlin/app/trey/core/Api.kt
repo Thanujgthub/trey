@@ -82,7 +82,7 @@ sealed interface PairState {
     object Looking : PairState
     class Compare(val laptop: String, val code: String, val saidYes: Boolean) : PairState
 
-    /** why is "no", "timeout" or "broken". */
+    /** why is "refused" by the owner here, "no" from the laptop, "timeout" or "broken". */
     class Failed(val why: String) : PairState
 }
 

@@ -95,6 +95,7 @@ fun PairScreen(bar: TreyBar) {
                         is Pairing.Failed -> {
                             Head(
                                 when (state.why) {
+                                    "refused" -> "Not connected"
                                     "no" -> "The laptop said no"
                                     "timeout" -> "The laptop did not answer"
                                     else -> "Could not connect"

@@ -129,7 +129,7 @@ class ServerTest {
         val first = startPairing(server, host)
         server.answerPairing(false)
         first.wire.expect("no")
-        assertEquals("no", (host.nextPair() as PairState.Failed).why)
+        assertEquals("refused", (host.nextPair() as PairState.Failed).why)
 
         startPairing(server, host).wire.send(msg("no"))
         assertEquals("no", (host.nextPair() as PairState.Failed).why)

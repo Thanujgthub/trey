@@ -82,7 +82,7 @@ internal class Pairing(
         if (attempt.saidYes) return@post
         if (!yes) {
             trySend(attempt, frame("no"))
-            fail(attempt, "no")
+            fail(attempt, "refused")
             return@post
         }
         attempt.saidYes = true
