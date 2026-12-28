@@ -536,6 +536,27 @@ public class EngineTests(ITestOutputHelper output)
         adb!.Dispose();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCableTellsANewPhoneFromTheKnownOne(bool installedAgain)
+    {
+        TestPhone? again = null;
+        FakeAdb? adb = null;
+        await using var rig = new Rig(tune: (o, phone) =>
+        {
+            if (installedAgain) again = new TestPhone(Path.Combine(o.DataFolder, "again"));
+            adb = new FakeAdb((again ?? phone).EndPoint.Port);
+            return o with { AdbPort = adb.Port, OnlyEndpoints = [] };
+        });
+        var engine = rig.Start();
+        engine.StartFinding();
+        await Until(() => engine.Found.Count == 1);
+        Assert.Equal(installedAgain, engine.Found[0].Id != "cable");
+        adb!.Dispose();
+        again?.Dispose();
+    }
+
     [Fact]
     public async Task DisposeIsQuickWithAStuckTransfer()
     {

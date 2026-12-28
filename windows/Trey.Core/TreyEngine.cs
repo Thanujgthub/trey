@@ -418,7 +418,7 @@ public sealed class TreyEngine : ITrey
                         Id = NewId("p"), Direction = Direction.ToPhone, Kind = Names.Kind(mime), Name = Path.GetFileName(path), Path = path,
                         At = DateTimeOffset.Now, Size = size, Batch = batch, BatchOf = files.Length, Why = why, State = why is null ? ItemState.Waiting : ItemState.Failed,
                     },
-                    Mime = mime, Dir = dir, Mtime = mtime, BatchN = n + 1,
+                    Mime = mime, Dir = dir, Mtime = mtime, BatchN = n + 1, Fresh = true,
                 });
                 if (ItemList.Cancelled(batch)) return;
                 if (n % 100 == 0) Transfers.Pump();

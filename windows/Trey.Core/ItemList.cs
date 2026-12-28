@@ -15,6 +15,9 @@ internal sealed class Entry
     internal long Raised;
     internal Pace Pace = new();
 
+    /// <summary>Nothing of it went to the phone yet: it may still change and keep its id.</summary>
+    internal bool Fresh;
+
     /// <summary>How often the source changed while it was sent.</summary>
     internal int Changes;
 

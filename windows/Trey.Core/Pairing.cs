@@ -98,7 +98,8 @@ internal sealed class Pairing(TreyEngine engine)
                 {
                     var conn = await engine.Net.ConnectAsync(Target.Cable(serial, port), null, cancel);
                     await conn.Stream.DisposeAsync();
-                    return new FoundPhone("cable", "Phone on the cable", "adb:" + serial, port);
+                    // The known phone is "cable". One with another key is a new phone, or the known one with Trey installed again.
+                    return new FoundPhone(engine.Peer is { } known && known.Pin != conn.Pin ? conn.Pin[..16] : "cable", "Phone on the cable", "adb:" + serial, port);
                 }
                 catch (Exception) when (!cancel.IsCancellationRequested) { }
             }

@@ -165,7 +165,7 @@ public class EdgeTests
         var writer = Task.Run(() =>
         {
             using var log = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 0);
-            while (!stop.IsCancellationRequested) { log.Write([1, 2, 3]); Thread.Sleep(20); }
+            while (!stop.IsCancellationRequested) { log.Write([1, 2, 3]); Thread.Yield(); }
         });
         rig.Engine.SendFiles([path]);
         try { await Until(() => rig.Engine.Items.Any(i => i.State == ItemState.Done)); }

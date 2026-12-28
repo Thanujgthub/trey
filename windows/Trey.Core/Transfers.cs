@@ -302,9 +302,15 @@ internal sealed class Transfers(TreyEngine engine)
         await using var _ = file;
         if (size != entry.Item.Size || mtime != entry.Mtime)
         {
-            await AgainAsync(entry, size, mtime);
-            return;
+            if (!entry.Fresh)
+            {
+                await AgainAsync(entry, size, mtime);
+                return;
+            }
+            entry.Mtime = mtime;
+            Items.Update(job.Id, i => i with { Size = size });
         }
+        entry.Fresh = false;
 
         var request = new JsonObject
         {
@@ -358,7 +364,7 @@ internal sealed class Transfers(TreyEngine engine)
         Items.Add(new Entry
         {
             Item = entry.Item with { Id = TreyEngine.NewId("p"), Size = size, Done = 0, State = ItemState.Waiting, BytesPerSecond = 0 },
-            Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN, Changes = entry.Changes,
+            Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN, Changes = entry.Changes, Fresh = true,
         });
     }
 
