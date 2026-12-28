@@ -189,7 +189,7 @@ public sealed class TreyEngine : ITrey
         {
             if (Peer is not { } peer) return;
             var before = (peer.Name, peer.Port, string.Join(' ', peer.Addresses));
-            var name = status.Str("name");
+            var name = status.Name();
             if (name.Length > 0) peer.Name = name;
             if (status.Num("port") is > 0 and < 65536) peer.Port = (int)status.Num("port");
             var addresses = (status["addrs"] as JsonArray ?? []).Select(n => n?.ToString())

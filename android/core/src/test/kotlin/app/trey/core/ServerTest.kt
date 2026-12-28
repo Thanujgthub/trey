@@ -385,6 +385,17 @@ class ServerTest {
     }
 
     @Test
+    fun strangersSendSmallFramesOnly() {
+        val server = server()
+        Wire(server.boundPort).use {
+            val began = System.nanoTime()
+            it.sendRaw(ByteArray(0), 4097)
+            assertTrue(it.closed())
+            assertTrue("closed only by the 10 s limit", System.nanoTime() - began < 5_000_000_000)
+        }
+    }
+
+    @Test
     fun garbageAndIdleConnectionsDoNotHurt() {
         val host = TestHost()
         val server = server(host)

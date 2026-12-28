@@ -444,6 +444,7 @@ internal sealed class Transfers(TreyEngine engine)
         string target;
         try
         {
+            Names.Mark(partial);
             if (entry.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(entry.Mtime, 253402300799999)).UtcDateTime);
             target = Names.MoveInto(partial, received, entry.Item.Name);
         }

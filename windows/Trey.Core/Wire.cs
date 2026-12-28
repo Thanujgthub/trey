@@ -50,6 +50,9 @@ internal static class Wire
     public static long Num(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out long n) ? n : 0;
     public static bool Bool(this JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out bool b) && b;
 
+    /// <summary>What another device calls itself. Anybody on the network can send one.</summary>
+    public static string Name(this JsonObject o) => new string([.. o.Str("name").Where(c => !char.IsControl(c)).Take(64)]).Trim();
+
     public static byte[] Base64(this JsonObject o, string key)
     {
         try { return Convert.FromBase64String(o.Str(key)); }

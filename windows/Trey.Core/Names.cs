@@ -41,6 +41,14 @@ internal static class Names
         }
     }
 
+    /// <summary>As a browser marks a download: Office opens it protected, and Windows asks before it runs a program.</summary>
+    public static void Mark(string file)
+    {
+        try { File.WriteAllText(file + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n"); }
+        // Drives that are not NTFS have no place for it.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { }
+    }
+
     static readonly Dictionary<string, string> Mimes = new(StringComparer.OrdinalIgnoreCase)
     {
         [".jpg"] = "image/jpeg", [".jpeg"] = "image/jpeg", [".png"] = "image/png", [".gif"] = "image/gif", [".webp"] = "image/webp",

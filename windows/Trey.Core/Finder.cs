@@ -33,9 +33,10 @@ internal static class Finder
                 try
                 {
                     if (JsonNode.Parse(got.Buffer) is JsonObject o && o.Num("trey") == 1 && o.Num("port") is > 0 and < 65536)
-                        heard(new ProbeReply(o.Str("id"), o.Str("name"), got.RemoteEndPoint.Address, (int)o.Num("port"), o.Bool("open")));
+                        heard(new ProbeReply(o.Str("id"), o.Name(), got.RemoteEndPoint.Address, (int)o.Num("port"), o.Bool("open")));
                 }
-                catch (System.Text.Json.JsonException) { }
+                // An argument is wrong when a key is there twice.
+                catch (Exception e) when (e is System.Text.Json.JsonException or ArgumentException) { }
             }
         }
         catch (OperationCanceledException) { }

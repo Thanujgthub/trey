@@ -180,7 +180,7 @@ internal sealed class Pairing(TreyEngine engine)
             if (reply.Str("t") == "refuse") { Fail(reply.Str("why") is "closed" or "version" ? reply.Str("why") : "unreachable"); return; }
             var theirs = reply.Base64("nonce");
             if (reply.Str("t") != "pair" || theirs.Length != 32) { Fail("unreachable"); return; }
-            name = reply.Str("name");
+            name = reply.Name();
             await Wire.WriteAsync(stream, new JsonObject { ["t"] = "pair", ["nonce"] = Convert.ToBase64String(nonce) }, cancel);
             var code = Code(engine.Identity.Pin, conn.Pin, nonce, theirs);
             Set(new PairingState(PairStep.Compare, name, code), owner);

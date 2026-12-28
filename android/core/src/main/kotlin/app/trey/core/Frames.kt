@@ -11,6 +11,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
 internal const val MAX_FRAME = 4 shl 20
+private const val MAX_STRANGER_FRAME = 4 shl 10
 private const val MAX_NUMBER = 1L shl 50
 private val ID = Regex("[A-Za-z0-9-]{1,64}")
 
@@ -42,9 +43,12 @@ internal class Conn(private val raw: Socket) {
             raw.soTimeout = value
         }
 
+    /** Anybody on the network can send the first frames, so those stay small until the pin is known to be right. */
+    var trusted = false
+
     fun read(): JSONObject {
         val length = input.readInt()
-        if (length !in 1..MAX_FRAME) throw BadFrame("length")
+        if (length !in 1..(if (trusted) MAX_FRAME else MAX_STRANGER_FRAME)) throw BadFrame("length")
         val body = ByteArray(length)
         input.readFully(body)
         return try {

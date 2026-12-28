@@ -22,7 +22,7 @@ The one contract between `windows/Trey.Core` and `android/core`. Change it here 
 
 ## 4. Frames
 
-`uint32 big-endian length`, then that many bytes of UTF-8 JSON, one object. At most 4 MiB; a larger length closes the connection.
+`uint32 big-endian length`, then that many bytes of UTF-8 JSON, one object. At most 4 MiB, and at most 4 KiB to the phone before it has accepted the laptop's pin (`open` and pairing); a larger length closes the connection.
 
 - Field `t` names the message. Unknown `t` and unknown fields are ignored.
 - Sizes are bytes, times are milliseconds since 1970 UTC, both plain JSON integers.

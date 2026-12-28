@@ -34,7 +34,7 @@ public static partial class Files
 
     // a colon after the drive names an alternate stream, which also disguises the extension
     internal static bool IsSafeToOpen(string fullPath) =>
-        !Runnable.Contains(Path.GetExtension(fullPath)) && fullPath.IndexOf(':', Path.GetPathRoot(fullPath)!.Length) < 0;
+        !Runnable.Contains(Path.GetExtension(fullPath)) && !AssocIsDangerous(Path.GetExtension(fullPath)) && fullPath.IndexOf(':', Path.GetPathRoot(fullPath)!.Length) < 0;
 
     private static void Launch(string target)
     {
@@ -118,6 +118,11 @@ public static partial class Files
     {
         [PreserveSig] int GetImage(Size size, int flags, out nint bitmap);
     }
+
+    /// <summary>Windows' own list, longer with every update.</summary>
+    [LibraryImport("shlwapi", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AssocIsDangerous(string extension);
 
     [DllImport("shell32", CharSet = CharSet.Unicode)]
     private static extern int SHCreateItemFromParsingName(string path, nint context, ref Guid iid, out IShellItemImageFactory item);

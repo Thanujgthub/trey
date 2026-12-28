@@ -250,8 +250,10 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                 role == "pair" -> pairing.serve(conn, hello)
                 role != "link" && role != "pipe" -> return
                 !pairing.isPaired(conn.peerPin) -> refuse(conn, "unpaired")
-                role == "link" -> serveLink(conn)
-                else -> servePipe(current, conn)
+                else -> {
+                    conn.trusted = true
+                    if (role == "link") serveLink(conn) else servePipe(current, conn)
+                }
             }
         } catch (e: Throwable) {
             host.log("connection: " + listOfNotNull(e, e.cause).joinToString(" < ") { it.javaClass.simpleName })

@@ -63,6 +63,7 @@ public class EngineTests(ITestOutputHelper output)
         Assert.Equal(LinkState.Unpaired, engine.Phone.State);
         engine.StartFinding();
         await Until(() => engine.Found.Count == 1);
+        Assert.Equal("Test phone", engine.Found[0].Name);
         engine.Pair(engine.Found[0]);
         await Until(() => engine.Pairing.Step == PairStep.Compare);
         Assert.Equal(engine.Pairing.Code, rig.Phone.Code);
@@ -152,6 +153,7 @@ public class EngineTests(ITestOutputHelper output)
         Assert.Equal([9, 9], item.Thumb!);
         Assert.Equal(Hash(data), Hash(File.ReadAllBytes(item.Path!)));
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000).UtcDateTime, File.GetLastWriteTimeUtc(item.Path!));
+        Assert.Contains("ZoneId=3", File.ReadAllText(item.Path + ":Zone.Identifier"));
         Assert.True(new DirectoryInfo(Path.Combine(rig.Received, ".partial")).Attributes.HasFlag(FileAttributes.Hidden));
 
         rig.Phone.Offer("s-1", "badname.jpg", data);

@@ -281,7 +281,9 @@ internal sealed class TestPhone : IDisposable
                 var got = await _udp.ReceiveAsync(_stop.Token);
                 var question = JsonNode.Parse(got.Buffer)!.AsObject();
                 if (!PairingOpen && question.Str("who") != PairedPin?[..16]) continue;
-                var answer = new JsonObject { ["trey"] = 1, ["id"] = Identity.Id, ["name"] = "Test phone", ["port"] = EndPoint.Port, ["open"] = PairingOpen };
+                // Whatever else is on the network may answer, too.
+                await _udp.SendAsync("""{"trey":1,"trey":1}"""u8.ToArray(), got.RemoteEndPoint, _stop.Token);
+                var answer = new JsonObject { ["trey"] = 1, ["id"] = Identity.Id, ["name"] = "Test\n phone" + new string(' ', 99), ["port"] = EndPoint.Port, ["open"] = PairingOpen };
                 await _udp.SendAsync(Encoding.UTF8.GetBytes(answer.ToJsonString()), got.RemoteEndPoint, _stop.Token);
             }
         }
