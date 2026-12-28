@@ -14,6 +14,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.LinkState
+import app.trey.Pairing
 import app.trey.TreyBar
 
 val Black = Color(0xFF000000)
@@ -55,8 +56,10 @@ fun TreyTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = col
 @Composable
 fun TreyRoot(bar: TreyBar) {
     val link by bar.link.collectAsStateWithLifecycle()
-    Crossfade(link == LinkState.Unpaired, label = "root") { unpaired ->
-        if (unpaired) PairScreen(bar) else HomeScreen(bar)
+    val pairing by bar.pairing.collectAsStateWithLifecycle()
+    // While paired it is the same laptop asking again, after it has forgotten this phone.
+    Crossfade(link == LinkState.Unpaired || pairing is Pairing.Compare, label = "root") { asked ->
+        if (asked) PairScreen(bar) else HomeScreen(bar)
     }
 }
 

@@ -51,7 +51,7 @@ The laptop speaks first on every connection:
 | `version` | `v` not supported | says which side to update |
 | `busy` | too many pipes | tries again shortly |
 
-`link` and `pipe` need the pin of the paired laptop. `pair` accepts any certificate, but only while the pairing screen is open.
+`link` and `pipe` need the pin of the paired laptop. `pair` accepts any certificate while the pairing screen is open, and that of the paired laptop at any time: it asks only when it has forgotten this phone, and the phone then shows the number wherever its owner is in Trey.
 
 ## 6. The link
 
@@ -171,7 +171,7 @@ L → broadcast  {"trey":1,"who":"<laptop id>"}
 P → sender     {"trey":1,"id":"<phone id>","name":"realme GT 6T","port":28739,"open":false}
 ```
 
-The phone answers only the laptop it is paired with, or anybody while its pairing screen is open (`open:true`). It ignores everything else, and answers one sender at most 5 times a second.
+The phone answers only the laptop it is paired with, or anybody while its pairing screen is open (`open:true`). A laptop without a phone therefore offers one that answers `open:false`, too: that phone still knows it. It ignores everything else, and answers one sender at most 5 times a second.
 
 While not connected the laptop repeats rounds, 3 s apart at first, 10 s apart after two minutes or while the screen is locked, and at once after waking up or any network change. In each round it tries, in parallel, first pinned TLS handshake wins:
 

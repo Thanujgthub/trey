@@ -147,6 +147,27 @@ class ServerTest {
     }
 
     @Test
+    fun aLaptopThatForgotThisPhoneMayPairAgainAnyTime() {
+        val host = TestHost()
+        val server = server(host)
+        Wire(server.boundPort, strangerIdentity).use { assertEquals("closed", it.open("pair", "commit" to b64(ByteArray(32))).getString("why")) }
+
+        val refused = startPairing(server, host)
+        server.answerPairing(false)
+        refused.wire.expect("no")
+        assertTrue(host.nextPair() === PairState.Closed)
+        assertEquals("LAPTOP", host.saved?.name)
+
+        val attempt = startPairing(server, host)
+        attempt.wire.send(msg("yes"))
+        Thread.sleep(200)
+        server.answerPairing(true)
+        attempt.wire.expect("yes")
+        assertTrue(host.nextPair() === PairState.Closed)
+        link(server, host).close()
+    }
+
+    @Test
     fun welcomeThenWaitingThings() {
         val host = TestHost()
         host.offers.add(Offer("s-1", "a.jpg", "image/jpeg", 3, 4, byteArrayOf(1, 2), Batch("b-1", 1, 2)))

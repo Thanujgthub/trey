@@ -259,7 +259,7 @@ internal sealed class TestPhone : IDisposable
 
     async Task PairAsync(SslStream ssl, string laptopPin, JsonObject open)
     {
-        if (!PairingOpen) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "refuse", ["why"] = "closed" }, _stop.Token); return; }
+        if (!PairingOpen && laptopPin != PairedPin) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "refuse", ["why"] = "closed" }, _stop.Token); return; }
         var nonce = RandomNumberGenerator.GetBytes(32);
         await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "pair", ["name"] = "Test phone", ["nonce"] = Convert.ToBase64String(nonce) }, _stop.Token);
         var theirs = (await Wire.ReadAsync(ssl, _stop.Token)).Base64("nonce");

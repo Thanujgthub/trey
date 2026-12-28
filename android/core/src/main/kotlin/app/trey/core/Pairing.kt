@@ -116,6 +116,8 @@ internal class Pairing(
         if (current !== attempt) return
         current = null
         attempt.conn.kill()
+        // It came without a pairing screen, so it leaves without one.
+        if (!open) return host.pairing(PairState.Closed)
         // Not reported as Closed: the screen still offers to try again, and that opens it.
         if (why != "timeout" && ++failures >= 3) open = false
         host.pairing(PairState.Failed(why))
@@ -128,7 +130,8 @@ internal class Pairing(
         val refusal = thread.submit(
             Callable {
                 when {
-                    !open -> "closed"
+                    // The paired laptop asks only when it has forgotten this phone, and must not find the door shut.
+                    !open && host.peer()?.pin != conn.peerPin -> "closed"
                     current != null -> "busy"
                     else -> {
                         current = attempt

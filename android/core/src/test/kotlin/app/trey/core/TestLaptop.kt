@@ -18,6 +18,7 @@ import javax.net.ssl.SSLSocket
 private val scratch = File(".scratch/core/test-identity")
 val phoneIdentity: Identity by lazy { fakeIdentity(File(scratch, "phone")) }
 val laptopIdentity: Identity by lazy { fakeIdentity(File(scratch, "laptop")) }
+val strangerIdentity: Identity by lazy { fakeIdentity(File(scratch, "stranger")) }
 
 fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 fun msg(t: String, vararg fields: Pair<String, Any>): JSONObject =

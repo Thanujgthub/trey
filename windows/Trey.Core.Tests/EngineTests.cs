@@ -73,6 +73,22 @@ public class EngineTests(ITestOutputHelper output)
         Assert.Empty(engine.Found);
     }
 
+    [Fact]
+    public async Task APhoneOnlyThisLaptopForgotIsFoundAndPairedAgain()
+    {
+        await using var rig = new Rig(tune: (o, phone) => o with { ProbeTargets = [phone.UdpEndPoint] });
+        File.Delete(Path.Combine(rig.Data, "peer.json"));
+        var engine = rig.Start();
+        engine.StartFinding();
+        await Until(() => engine.Found.Count == 1);
+        engine.Pair(engine.Found[0]);
+        await Until(() => engine.Pairing.Step == PairStep.Compare);
+        engine.AnswerPairing(true);
+        await Until(() => engine.Phone.State == LinkState.Connected);
+        // Known again, and not open: nothing new to show.
+        await Until(() => engine.Found.Count == 0);
+    }
+
     [Theory]
     [InlineData(false, true, true, "closed")]
     [InlineData(true, false, true, "no")]
