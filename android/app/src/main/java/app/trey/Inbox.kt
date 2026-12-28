@@ -1,12 +1,16 @@
 package app.trey
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import android.system.ErrnoException
+import android.system.Os
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import app.trey.core.FinalFailure
@@ -15,8 +19,10 @@ import app.trey.core.Receive
 import app.trey.core.Sink
 import java.io.FileOutputStream
 import java.io.IOException
+import java.text.Normalizer
 
 private const val SPARE = 50L shl 20
+private val NUMBERS = Regex("""( \(\d+\))+$""")
 
 // The pending prefix and " (1)" MediaStore adds must still fit in 255 bytes.
 private const val MAX_NAME_BYTES = 220
@@ -47,6 +53,17 @@ interface Arrival {
 class Inbox(private val context: Context, private val store: Store, private val arrival: Arrival) {
     private val resolver = context.contentResolver
 
+    // MediaStore looks on disk for a free name: two files at once would get the same one, and even the same row.
+    // Names that differ in more than signs, accents and " (1)" cannot meet and need not wait for each other.
+    private val naming = Array(16) { Any() }
+
+    private fun naming(put: Put): Any {
+        val stem = fitName(put.name).substringBeforeLast('.').replace(NUMBERS, "")
+        // Up and down again: "ß" and "ss" are one name on the phone's disk.
+        val plain = Normalizer.normalize(stem, Normalizer.Form.NFD).filter(Char::isLetterOrDigit).uppercase().lowercase()
+        return naming[plain.hashCode() and 15]
+    }
+
     fun receive(put: Put): Receive {
         store.finished(put.id)?.let { return Receive.Saved(it) }
         if (store.cancelled(put.id, put.batch?.id)) return Receive.No("gone")
@@ -64,8 +81,10 @@ class Inbox(private val context: Context, private val store: Store, private val 
             return Receive.No("full")
         }
         return try {
-            val uri = row ?: insert(put, mime).also { store.partial(put.id, it.toString()) }
-            val descriptor = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("no descriptor")
+            val (uri, descriptor) = row?.let { it to open(it) } ?: synchronized(naming(put)) {
+                val new = insert(put, mime).also { store.partial(put.id, it.toString()) }
+                new to open(new)
+            }
             val out = FileOutputStream(descriptor.fileDescriptor)
             out.channel.position(offset)
             arrival.started(put, mime, offset)
@@ -97,25 +116,19 @@ class Inbox(private val context: Context, private val store: Store, private val 
         }
 
         override fun finish(): String {
-            val name: String
-            val where: String
-            try {
+            val shown = try {
+                val inode = Os.fstat(out.fd).st_ino
                 close()
                 // The owner cancelled while the last bytes were on their way.
                 if (store.cancelled(put.id, put.batch?.id)) throw IOException("cancelled")
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                val columns = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
-                val found = resolver.query(uri, columns, null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0) to it.getString(1) else null
-                } ?: throw IOException("row is gone")
-                name = found.first
-                where = found.second.orEmpty() + name
+                synchronized(naming(put)) { show(uri, inode) }
             } catch (e: Exception) {
                 fail("unwritable", e)
             }
             over = true
+            val where = shown.folder + shown.name
             store.finish(put.id, where)
-            arrival.saved(put, mime, uri, name)
+            arrival.saved(put, mime, shown.uri, shown.name)
             return where
         }
 
@@ -135,7 +148,6 @@ class Inbox(private val context: Context, private val store: Store, private val 
             dir.isNotEmpty() -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/Trey/$dir"
             mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/Trey"
             mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/Trey"
-            mime.startsWith("audio/") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "Music/Trey"
             else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/Trey"
         }
         val values = ContentValues().apply {
@@ -146,6 +158,41 @@ class Inbox(private val context: Context, private val store: Store, private val 
         }
         return resolver.insert(collection, values) ?: throw IOException("insert refused")
     }
+
+    private class Row(val uri: Uri, val folder: String, val name: String, val path: String)
+
+    /** The row [uri], or those of the collection [uri] that fit [which]. */
+    private fun rows(uri: Uri, which: String? = null, vararg args: String): List<Row> {
+        val columns = arrayOf("_id", "relative_path", "_display_name", "_data")
+        return resolver.query(uri, columns, which, args, null)?.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val row = if (which == null) uri else ContentUris.withAppendedId(uri, it.getLong(0))
+                    add(Row(row, it.getString(1).orEmpty(), it.getString(2), it.getString(3).orEmpty()))
+                }
+            }
+        }.orEmpty()
+    }
+
+    /** Ends the pending state: the file, known by its [inode], gets its name and everybody may see it. */
+    private fun show(uri: Uri, inode: Long): Row {
+        try {
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: SQLiteConstraintException) {
+            // Somebody deleted a file without telling MediaStore, and its row is in the way of the name MediaStore just gave ours,
+            // which can be "photo (3).jpg". Our file lies in its place by now, so the old row is right again.
+            val mine = rows(uri).firstOrNull() ?: throw e
+            val alike = mine.name.substringBeforeLast('.') + "%"
+            val old = rows(ContentUris.removeId(uri), "relative_path = ? AND _display_name LIKE ?", mine.folder, alike)
+                .firstOrNull { runCatching { Os.stat(it.path).st_ino }.getOrNull() == inode } ?: throw e
+            delete(uri)
+            MediaScannerConnection.scanFile(context, arrayOf(old.path), null, null)
+            return old
+        }
+        return rows(uri).firstOrNull() ?: throw IOException("row is gone")
+    }
+
+    private fun open(uri: Uri) = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("no descriptor")
 
     /** -1 when the row no longer exists. */
     private fun size(uri: Uri): Long =

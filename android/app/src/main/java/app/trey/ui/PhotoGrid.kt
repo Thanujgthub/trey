@@ -129,7 +129,7 @@ private fun Tile(
             .semantics {
                 contentDescription = label
                 if (selecting) selected = picked
-                item?.let { stateDescription = it.status(true, System.currentTimeMillis()) }
+                else item?.let { stateDescription = it.status(true, System.currentTimeMillis()) }
             },
     ) {
         Thumb(shot.uri, px, Modifier.matchParentSize().padding(inset).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)))

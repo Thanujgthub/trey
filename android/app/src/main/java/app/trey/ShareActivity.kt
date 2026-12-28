@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,8 @@ import app.trey.ui.Thumbs
 import app.trey.ui.TreyTheme
 import app.trey.ui.count
 import app.trey.ui.icon
+import app.trey.ui.isPrivate
+import app.trey.ui.secretLine
 import app.trey.ui.status
 import kotlinx.coroutines.delay
 
@@ -64,9 +67,14 @@ class ShareActivity : ComponentActivity() {
     // null until everything is taken over.
     private var ids by mutableStateOf<List<String>?>(null)
     private var title by mutableStateOf("Trey")
-    private var problem by mutableStateOf<String?>(null)
+    private var kind by mutableStateOf(Kind.File)
+
+    // How many percent of it are read. It stays 0 when that is quick.
+    private var read by mutableIntStateOf(0)
+
+    // The last line: it shows for a moment, then this closes.
+    private var end by mutableStateOf<String?>(null)
     private var waitingForFocus = false
-    private var hidden = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -75,9 +83,9 @@ class ShareActivity : ComponentActivity() {
         if (savedInstanceState != null) return finish()
         setContent { TreyTheme { Content() } }
         when {
-            live.peer() == null -> problem = "Open Trey to connect your laptop first"
+            live.peer() == null -> end = "Open Trey to connect your laptop first"
             componentName.className == CLIPBOARD -> waitingForFocus = true
-            else -> runCatching { take(intent) }.onFailure { problem = "Could not read this" }
+            else -> runCatching { take(intent) }.onFailure { end = "Could not read this" }
         }
     }
 
@@ -92,10 +100,15 @@ class ShareActivity : ComponentActivity() {
             val text = item?.text?.toString()
             when {
                 uri != null -> takeUris(listOf(uri), null)
-                !text.isNullOrEmpty() -> takeText(text)
-                else -> problem = "The clipboard is empty"
+                text.isNullOrEmpty() -> end = "The clipboard is empty"
+                clip.isPrivate() -> {
+                    title = "••••••••"
+                    kind = Kind.Text
+                    end = secretLine(live.sendSecret(text))
+                }
+                else -> takeText(text)
             }
-        }.onFailure { problem = "Could not read this" }
+        }.onFailure { end = "Could not read this" }
     }
 
     /** Only other apps' content: never files of our own, never paths. */
@@ -105,7 +118,7 @@ class ShareActivity : ComponentActivity() {
     private fun take(intent: Intent) {
         if (intent.action == Intent.ACTION_PROCESS_TEXT) {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            return if (text.isNullOrEmpty()) problem = "Nothing to send" else takeText(text)
+            return if (text.isNullOrEmpty()) end = "Nothing to send" else takeText(text)
         }
         val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
@@ -116,38 +129,39 @@ class ShareActivity : ComponentActivity() {
         val usable = uris.mapNotNull { (it as Uri?)?.takeIf(::allowed) }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         when {
-            usable.isNotEmpty() -> takeUris(usable, intent.type)
+            usable.isNotEmpty() -> {
+                takeUris(usable, intent.type)
+                if (!text.isNullOrEmpty()) live.shareText(text)
+            }
             uris.isEmpty() && !text.isNullOrEmpty() -> takeText(text)
-            else -> problem = "Could not read this"
+            else -> end = "Could not read this"
         }
     }
 
     private fun takeText(text: String) {
         title = text.trim().lineSequence().firstOrNull().orEmpty().take(60)
+        kind = Kind.Text
         ids = listOf(live.shareText(text))
     }
 
     private fun takeUris(uris: List<Uri>, mime: String?) {
         title = if (uris.size > 1) "${uris.size} files" else "Trey"
-        live.share(uris, mime) {
-            if (it.isEmpty()) problem = "Could not read this file"
+        LinkService.hold(this, uris)
+        live.share(uris, mime, { name, percent ->
+            if (uris.size == 1) title = name
+            read = percent
+        }) {
+            if (it.isEmpty()) end = "Could not read this file"
             ids = it
-            if (hidden) finish()
         }
-    }
-
-    /** A tap outside: gone at once, but alive until the copies are made. */
-    private fun leave() {
-        if (ids != null || problem != null || waitingForFocus) return finish()
-        hidden = true
-        moveTaskToBack(true)
     }
 
     @androidx.compose.runtime.Composable
     private fun Content() {
         val items by live.items.collectAsStateWithLifecycle()
         val link by live.link.collectAsStateWithLifecycle()
-        val mine = items.filter { it.id in ids.orEmpty() }
+        val wanted = remember(ids) { ids.orEmpty().toSet() }
+        val mine = items.filter { it.id in wanted }
         val first = mine.lastOrNull()
         var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
         var patient by remember { mutableStateOf(true) }
@@ -157,6 +171,7 @@ class ShareActivity : ComponentActivity() {
         }
         // Still behind other things after this long: no need to stay and watch.
         LaunchedEffect(ids) {
+            if (ids == null) return@LaunchedEffect
             delay(8000)
             patient = false
         }
@@ -166,8 +181,8 @@ class ShareActivity : ComponentActivity() {
         val size = mine.sumOf { it.size }
         val fraction = if (size > 0) mine.sumOf { if (it.state == ItemState.Done) it.size else it.done }.toFloat() / size else 0f
         val (status, progress) = when {
-            problem != null -> problem!! to null
-            ids == null -> "Sending" to 0f
+            end != null -> end!! to null
+            ids == null -> (if (read > 0) "Getting ready, $read%" else "Sending") to read / 100f
             failed != null -> failed.status(true, 0) to null
             mine.isNotEmpty() && mine.all { it.state == ItemState.Done } -> "On your laptop" to null
             moving != null -> moving.status(true, 0) to fraction
@@ -176,16 +191,18 @@ class ShareActivity : ComponentActivity() {
             else -> "Sending" to fraction
         }
         val none = remember { MutableInteractionSource() }
-        Box(Modifier.fillMaxSize().clickable(none, null, onClickLabel = "Close") { leave() }) {
+        Box(Modifier.fillMaxSize().clickable(none, null, onClickLabel = "Close") { finish() }) {
             EdgeBar(
                 title = if (mine.size > 1) mine.count(mine.size) else first?.name ?: title,
                 status = status,
-                icon = (first?.kind ?: Kind.File).icon,
+                icon = (first?.kind ?: kind).icon,
                 thumb = thumb,
                 progress = progress,
                 onGone = {
-                    if (live.peer() == null) startActivity(Intent(this@ShareActivity, MainActivity::class.java))
-                    if (ids == null && problem == null) leave() else finish()
+                    if (live.peer() == null) {
+                        startActivity(Intent(this@ShareActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    finish()
                 },
             )
         }

@@ -57,6 +57,9 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                 if (health.mayRunInBackground) "Allowed" else "Not allowed",
                 if (health.mayRunInBackground) Modifier else Modifier.clickable { allowBackground(context) },
             )
+            if (hasAutoLaunch) {
+                Setting("Auto launch", "Lets Trey start by itself", Modifier.clickable { openAutoLaunch(context) })
+            }
             // Asking takes its own line for the buttons, or large text breaks the laptop's name apart.
             Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {

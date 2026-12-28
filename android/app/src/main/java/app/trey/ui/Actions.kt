@@ -10,6 +10,14 @@ import app.trey.BarItem
 import app.trey.Kind
 import app.trey.TreyBar
 
+/** How password managers mark what they copy, on versions before the constant came (13) too. */
+const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
+
+fun ClipData?.isPrivate() = this?.description?.extras?.getBoolean(SENSITIVE) == true
+
+/** What to say about a private text after sending it. */
+fun secretLine(sent: Boolean) = if (sent) "On your laptop's clipboard" else "Not sent, the laptop is away"
+
 // Each returns the line to show in the pill, or null when there is nothing to say.
 
 fun openItem(context: Context, item: BarItem): String? = when (item.kind) {
@@ -63,6 +71,7 @@ fun sendClipboard(context: Context, bar: TreyBar): String? {
     }
     val text = (item?.text ?: uri)?.toString()
     if (text.isNullOrEmpty()) return "The clipboard is empty"
+    if (clip.isPrivate()) return secretLine(bar.sendSecret(text))
     bar.sendText(text)
     return null
 }

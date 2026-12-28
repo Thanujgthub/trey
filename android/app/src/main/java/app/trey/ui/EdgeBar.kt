@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -50,10 +51,11 @@ fun EdgeBar(title: String, status: String, icon: Int, thumb: ImageBitmap?, progr
     // 0 is above the edge, 1 is out.
     val out = remember { Animatable(0f) }
     val gone by rememberUpdatedState(onGone)
-    LaunchedEffect(Unit) { out.animateTo(1f, openSpring()) }
-    LaunchedEffect(progress == null, status) {
+    val stay = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(1200, containsText = true) ?: 1200L
+    LaunchedEffect(if (progress == null) status else null) {
+        out.animateTo(1f, openSpring())
         if (progress == null) {
-            delay(1200)
+            delay(stay)
             out.animateTo(0f, closeSpring())
             gone()
         }
@@ -72,7 +74,7 @@ fun EdgeBar(title: String, status: String, icon: Int, thumb: ImageBitmap?, progr
                 .border(1.dp, Color(0x21FFFFFF), shape)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(12.dp)
-                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                .semantics(mergeDescendants = true) { if (progress == null) liveRegion = LiveRegionMode.Polite },
         ) {
             Row(
                 Modifier.heightIn(min = 40.dp),

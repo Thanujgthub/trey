@@ -160,7 +160,7 @@ private fun ChipMenu(
     if (whole.size in 1..500) entry("Share", R.drawable.ic_share_2) { share(context, whole) }
     if (item.text != null) entry("Copy", R.drawable.ic_copy) { copyItem(context, item) }
     // Only the laptop can send its own files again.
-    val failed = set.filter { it.state == ItemState.Failed && it.direction == Direction.ToLaptop }
+    val failed = set.filter { it.state == ItemState.Failed && it.direction == Direction.ToLaptop && (it.uri != null || it.text != null) }
     if (failed.isNotEmpty()) entry("Try again", R.drawable.ic_rotate_cw) { failed.forEach { bar.retry(it.id) }; null }
     if (set.any { it.state == ItemState.Waiting || it.state == ItemState.Moving }) {
         entry("Cancel", R.drawable.ic_x) { bar.cancel(item.thing); null }

@@ -12,6 +12,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
 
 class ServerTest {
@@ -119,7 +120,7 @@ class ServerTest {
     }
 
     @Test
-    fun pairingFailsAndThreeFailuresCloseTheScreen() {
+    fun pairingFailsAndAfterThreeMustBeOpenedAgain() {
         val host = TestHost(paired = false)
         val server = server(host)
         server.openPairing()
@@ -136,9 +137,13 @@ class ServerTest {
         val wrong = startPairing(server, host, honest = false)
         assertTrue(wrong.wire.closed())
         assertEquals("broken", (host.nextPair() as PairState.Failed).why)
-        assertTrue(host.nextPair() === PairState.Closed)
         Wire(server.boundPort).use { assertEquals("closed", it.open("pair", "commit" to b64(ByteArray(32))).getString("why")) }
+        assertTrue(host.pairStates.isEmpty())
         assertNull(host.saved)
+
+        server.openPairing()
+        assertTrue(host.nextPair() === PairState.Looking)
+        startPairing(server, host)
     }
 
     @Test
@@ -153,11 +158,11 @@ class ServerTest {
         assertEquals(50, welcome.getInt("battery"))
         assertEquals(server.boundPort, welcome.getInt("port"))
         assertEquals("192.168.1.2", welcome.getJSONArray("addrs").getString(0))
+        assertEquals("share", link.expect("text").getString("how"))
         val offer = link.expect("offer")
         assertEquals("s-1", offer.getString("id"))
         assertEquals("AQI=", offer.getString("thumb"))
         assertEquals(2, offer.getJSONObject("batch").getInt("of"))
-        assertEquals("share", link.expect("text").getString("how"))
         host.expect("link true")
         assertTrue(server.connected)
 
@@ -166,12 +171,28 @@ class ServerTest {
         server.statusChanged()
         assertEquals(49, link.expect("status").getInt("battery"))
         server.copy("x")
-        assertEquals("copy", link.expect("text").getString("how"))
+        link.expect("text").let { assertEquals("copy" to false, it.getString("how") to it.has("secret")) }
+        server.copy("x", secret = true)
+        link.expect("text").let { assertEquals("copy" to true, it.getString("how") to it.getBoolean("secret")) }
         link.send(msg("got", "id" to "s-1"))
         host.expect("delivered s-1")
         link.close()
         host.expect("link false")
         assertFalse(server.connected)
+    }
+
+    @Test
+    fun slowOffersHoldNothingUp() {
+        val host = TestHost()
+        host.offers.add(Offer("s-1", "a.jpg", "image/jpeg", 3, 4, null, null))
+        host.texts.add(OutText("t-1", "hello"))
+        val built = CountDownLatch(1)
+        host.beforeOffer = { built.await() }
+        val link = link(server(host), host)
+        link.expect("text")
+        ping(link)
+        built.countDown()
+        assertEquals("s-1", link.expect("offer").getString("id"))
     }
 
     @Test
@@ -184,8 +205,10 @@ class ServerTest {
             assertEquals("t-9", link.expect("got").getString("id"))
         }
         link.send(msg("text", "id" to "t-10", "text" to "yo", "how" to "copy"))
+        link.send(msg("text", "id" to "t-11", "text" to "pw", "how" to "copy", "secret" to true))
         assertEquals("text t-9 hi share", host.next())
         assertEquals("text t-10 yo copy", host.next())
+        assertEquals("text t-11 pw copy secret", host.next())
 
         host.shotCount = 25
         link.send(msg("photos", "before" to JSONObject.NULL, "limit" to 60))

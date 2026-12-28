@@ -115,12 +115,13 @@ class FakeHost(
     )
 
     @Synchronized
-    override fun waitingOffers(): List<Offer> {
+    override fun waitingOffers(): Sequence<Offer> {
         val offers = map("offers")
         return offers.keys().asSequence().toList()
             .map { it to File(offers.getString(it)) }
             .filter { it.second.isFile }
             .map { offerOf(it.first, it.second) }
+            .asSequence()
     }
 
     @Synchronized
@@ -269,7 +270,8 @@ class FakeHost(
 
     override fun received(id: String, done: Long, size: Long) = progress("receiving", id, done, size)
 
-    override fun text(id: String, text: String, how: String) = event("text", "id" to id, "text" to text, "how" to how)
+    override fun text(id: String, text: String, how: String, secret: Boolean) =
+        event("text", "id" to id, "text" to text, "how" to how, "secret" to secret)
 
     // Camera roll
 

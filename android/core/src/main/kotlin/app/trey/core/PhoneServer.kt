@@ -94,8 +94,8 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         link?.send(textFrame(text.id, text.text, "share"))
     }
 
-    fun copy(text: String) {
-        link?.send(textFrame("c-${UUID.randomUUID()}", text, "copy"))
+    fun copy(text: String, secret: Boolean = false) {
+        link?.send(textFrame("c-${UUID.randomUUID()}", text, "copy", secret))
     }
 
     fun statusChanged() {
@@ -254,7 +254,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                 else -> servePipe(current, conn)
             }
         } catch (e: Throwable) {
-            host.log("connection: ${e.javaClass.simpleName}")
+            host.log("connection: " + listOfNotNull(e, e.cause).joinToString(" < ") { it.javaClass.simpleName })
         } finally {
             deadline.cancel(false)
             synchronized(current) {
@@ -316,8 +316,8 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             }
             // The sender starts only now, so nothing queued meanwhile can overtake `welcome`.
             mine.start()
-            host.waitingOffers().forEach { offer -> mine.post { offerFrame(offer) } }
             host.waitingTexts().forEach { mine.send(textFrame(it.id, it.text, "share")) }
+            mine.slow.execute { sendWaiting(mine) }
             conn.timeout = 60_000
             while (handle(mine, conn.read())) Unit
         } finally {
@@ -345,7 +345,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                 transfers.stopAndWait(id)
                 host.cancelled(id)
             }
-            "text" -> incomingText(from, message.id(), message.str("text"), message.str("how"))
+            "text" -> incomingText(from, message.id(), message.str("text"), message.str("how"), message.optBoolean("secret"))
             "photos" -> {
                 val before = if (message.isNull("before")) null else message.num("before")
                 val limit = message.num("limit")
@@ -361,17 +361,28 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         return true
     }
 
-    private fun incomingText(from: Link, id: String, text: String, how: String) {
+    private fun incomingText(from: Link, id: String, text: String, how: String, secret: Boolean) {
         if (how != "copy" && how != "share") throw BadFrame("how")
         val repeat = synchronized(seenTexts) { id in seenTexts }
         if (!repeat) {
-            host.text(id, text, how)
+            host.text(id, text, how, secret)
             synchronized(seenTexts) {
                 seenTexts.add(id)
                 if (seenTexts.size > 500) seenTexts.remove(seenTexts.first())
             }
         }
         if (how == "share") from.send(frame("got").put("id", id))
+    }
+
+    private fun sendWaiting(to: Link) {
+        try {
+            for (offer in host.waitingOffers()) {
+                if (to.ended) return
+                to.post { offerFrame(offer) }
+            }
+        } catch (e: Throwable) {
+            host.log("offers: ${e.javaClass.simpleName}")
+        }
     }
 
     private fun sendShots(to: Link, before: Long?, limit: Int) {

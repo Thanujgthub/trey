@@ -18,20 +18,22 @@ private const val ALIAS = "trey"
 
 /** The phone's identity. Slow the first time, so never on the main thread. */
 object Keys {
-    fun identity(): Identity {
+    /** [created] runs when there was no key that works and a new one was made. */
+    fun identity(created: () -> Unit): Identity {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
         // The key store can fail for a moment, right after a restart for one. A new key would end the pairing.
         repeat(5) {
             val read = runCatching { read(store) }
-            if (read.isSuccess) return read.getOrNull() ?: made(store)
+            if (read.isSuccess) return read.getOrNull() ?: made(store, created)
             Thread.sleep(1000)
         }
         runCatching { store.deleteEntry(ALIAS) }
-        return made(store)
+        return made(store, created)
     }
 
-    private fun made(store: KeyStore): Identity {
+    private fun made(store: KeyStore, created: () -> Unit): Identity {
         create()
+        created()
         return read(store)!!
     }
 

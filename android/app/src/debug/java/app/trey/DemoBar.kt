@@ -240,6 +240,8 @@ class DemoBar(private val context: Context) : TreyBar {
         add(new(text.take(60), if (link) Kind.Link else Kind.Text, text = text))
     }
 
+    override fun sendSecret(text: String) = link.value == LinkState.Connected
+
     override fun cancel(id: String) = remove(id)
 
     override fun retry(id: String) {

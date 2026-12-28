@@ -155,7 +155,8 @@ class Store(context: Context) {
         }, delay, TimeUnit.MILLISECONDS)
     }
 
-    private fun write() = synchronized(writing) {
+    /** At once, for what must outlive Trey being killed right after. */
+    fun write() = synchronized(writing) {
         val began = SystemClock.elapsedRealtime()
         val list = items()
         val json = synchronized(this) {

@@ -7,7 +7,7 @@ One bar that lives on two screens. What you put on it on the laptop is on the ph
 1. **Laptop:** start `Trey\App\Trey.exe`. A small black bar appears at the top of the screen. It starts with Windows from then on (you can switch that off in its settings).
 2. **Phone:** install `Trey\Trey.apk`. Copy it to the phone and tap it, or with the cable and USB debugging on: `.tools\android-sdk\platform-tools\adb.exe install Trey\Trey.apk`.
 3. Open Trey on both. They find each other on the same Wi-Fi, or over the cable. Compare the number on both screens, press **Yes, connect** on both.
-4. On the phone, allow photos and press **Allow** on the card "Keep it connected". On a realme phone also press **Auto launch** there and switch Trey on: without it the phone's system stops apps in the background.
+4. On the phone, allow photos and press **Allow** on the card "Keep it connected". On a realme phone also press **Auto launch** there and switch Trey on: without it the phone's system stops apps in the background. It is also in Trey's settings on the phone.
 
 This happens once. After that the two connect by themselves: after a restart, in the morning, when you come home.
 

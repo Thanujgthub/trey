@@ -125,7 +125,8 @@ class Roll(
         val columns = arrayOf("_id", "_display_name", "mime_type", "_size", "date_added", "date_modified", "duration", "width", "height")
         return context.contentResolver.query(files, columns, query, null)?.use { row ->
             buildList {
-                while (row.moveToNext()) {
+                // Android 10 ignores the limit in the query.
+                while ((limit == null || size < limit) && row.moveToNext()) {
                     val id = row.getLong(0)
                     val mime = row.getString(2) ?: "image/jpeg"
                     val base = if (mime.startsWith("video/")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI

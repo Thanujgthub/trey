@@ -10,10 +10,12 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -35,7 +37,7 @@ private const val JOB = 1
 private const val LAST_PHOTO = "app.trey.LAST_PHOTO"
 
 /** What the permanent notification shows. percent is null while nothing moves. */
-private data class Face(val title: String, val text: String?, val percent: Int?, val photos: Boolean)
+private data class Face(val title: String, val text: String?, val percent: Int?, val photos: Boolean, val allowed: Boolean)
 
 /** Keeps the process, and with it the server, alive while paired. */
 class LinkService : Service() {
@@ -47,12 +49,13 @@ class LinkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
         scope.launch {
             val bar = live
-            combine(bar.items, bar.link, bar.laptop, bar.photoAccess) { _, _, _, _ -> face() }
+            combine(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health) { _, _, _, _, _ -> face() }
                 .distinctUntilChanged()
                 .conflate()
                 .collect {
@@ -80,18 +83,26 @@ class LinkService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         super.onDestroy()
     }
 
     private fun face(): Face {
         val bar = live
-        val photos = bar.photoAccess.value != PhotoAccess.None
-        val moving = things(bar.items.value).firstOrNull { set -> set.any { it.state == ItemState.Moving } }
-        if (moving != null) return Face(moving.title(), moving.status(true, 0), (moving.fraction() * 100).toInt(), photos)
+        fun face(title: String, text: String? = null, percent: Int? = null) =
+            // Allowed only now: shown again, the system dropped the first one.
+            Face(title, text, percent, bar.photoAccess.value != PhotoAccess.None, bar.health.value.notificationsAllowed)
+        val sets = things(bar.items.value)
+        val moving = sets.firstOrNull { set -> set.any { it.state == ItemState.Moving } }
+        if (moving != null) return face(moving.title(), moving.status(true, 0), (moving.fraction() * 100).toInt())
         val name = bar.laptop.value ?: "your laptop"
-        val title = if (bar.link.value == LinkState.Connected) "Connected to $name" else "Looking for $name"
-        return Face(title, null, null, photos)
+        if (bar.link.value == LinkState.Connected) return face("Connected to $name")
+        val waiting = sets.filter { set -> set.any { it.direction == Direction.ToLaptop && it.state == ItemState.Waiting } }
+        val more = if (waiting.size > 1) " and ${waiting.size - 1} more" else ""
+        // This may be read over a shoulder: what a text says stays inside the app.
+        val first = waiting.firstOrNull()?.let { if (it.first().text != null) "a text" else it.title() }
+        return face("Looking for $name", first?.let { "Waiting: $it$more" })
     }
 
     private fun notification(face: Face): Notification {
@@ -128,9 +139,22 @@ class LinkService : Service() {
     }
 
     companion object {
+        private var running = false
+
         fun start(context: Context) {
+            // A second start would bring back a notification the owner swiped away.
+            if (running) return
             // Refused from the background without the battery exemption; the server then lives as long as the process.
             runCatching { context.startForegroundService(Intent(context, LinkService::class.java)) }
+        }
+
+        /** The permission to read [uris] was given to a screen and ends with it. The service gets it too and stays. */
+        fun hold(context: Context, uris: List<Uri>) {
+            val intent = Intent(context, LinkService::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.clipData = ClipData.newRawUri(null, uris[0]).also { clip -> uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) } }
+            val given = runCatching { context.startForegroundService(intent) }.isSuccess
+            // One that may not be passed on spoils the whole list.
+            if (!given && uris.size > 1) uris.chunked((uris.size + 1) / 2).forEach { hold(context, it) }
         }
 
         fun stop(context: Context) {
@@ -153,7 +177,7 @@ class LinkService : Service() {
 
 class WatchJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
-        if ((application as TreyApp).live.peer() != null) LinkService.start(this)
+        (application as TreyApp).live.startLink()
         return false
     }
 

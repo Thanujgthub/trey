@@ -81,6 +81,7 @@ object FakePhone {
                 server.text(text)
             }
             "copy" -> server.copy(rest)
+            "secret" -> server.copy(rest, secret = true)
             "shot" -> {
                 val shot = host.addShot(existing(rest))
                 host.event("shot", "id" to shot.id)

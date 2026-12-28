@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.trey.BarItem
@@ -98,7 +99,10 @@ fun TopBar(
             )
             Text(
                 if (connected) laptop else "Looking for $laptop",
-                Modifier.weight(1f).padding(start = 10.dp, end = 8.dp).semantics { heading() },
+                Modifier.weight(1f).padding(start = 10.dp, end = 8.dp).semantics {
+                    heading()
+                    if (connected) stateDescription = "Connected"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 // A name in one word shrinks rather than break in the middle.
                 maxLines = if (connected && ' ' !in laptop) 1 else 2,

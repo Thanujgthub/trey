@@ -116,11 +116,9 @@ internal class Pairing(
         if (current !== attempt) return
         current = null
         attempt.conn.kill()
+        // Not reported as Closed: the screen still offers to try again, and that opens it.
+        if (why != "timeout" && ++failures >= 3) open = false
         host.pairing(PairState.Failed(why))
-        if (why != "timeout" && ++failures >= 3) {
-            open = false
-            host.pairing(PairState.Closed)
-        }
     }
 
     /** Runs on the connection's own thread; it only reads and hands events to the pairing thread. */

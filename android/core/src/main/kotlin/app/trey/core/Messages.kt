@@ -25,8 +25,8 @@ internal fun offerFrame(offer: Offer): JSONObject {
     return json
 }
 
-internal fun textFrame(id: String, text: String, how: String): JSONObject =
-    frame("text").put("id", id).put("text", text).put("how", how)
+internal fun textFrame(id: String, text: String, how: String, secret: Boolean = false): JSONObject =
+    frame("text").put("id", id).put("text", text).put("how", how).put("secret", if (secret) true else null)
 
 internal fun shotItems(shots: List<ShotInfo>): JSONArray {
     val items = JSONArray()

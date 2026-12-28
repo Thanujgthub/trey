@@ -8,12 +8,13 @@ import java.util.concurrent.LinkedBlockingQueue
 internal class Link(val conn: Conn, private val log: (String) -> Unit) {
     private val queue = LinkedBlockingQueue<() -> JSONObject?>()
 
-    @Volatile private var ended = false
+    @Volatile var ended = false
+        private set
 
     /** Set before start(), then only touched by the sender thread. */
     var lastStatus: PhoneStatus? = null
 
-    /** Camera roll queries, so a slow one does not delay `pong`. */
+    /** Camera roll queries and waiting offers, so a slow one does not delay `pong`. */
     val slow = serialExecutor("trey-shots")
 
     fun send(json: JSONObject) = post { json }

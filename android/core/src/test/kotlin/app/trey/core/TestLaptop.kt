@@ -80,6 +80,8 @@ class TestHost(paired: Boolean = true) : PhoneHost {
     val events = LinkedBlockingQueue<String>()
     val pairStates = LinkedBlockingQueue<PairState>()
     val offers = CopyOnWriteArrayList<Offer>()
+
+    @Volatile var beforeOffer: () -> Unit = {}
     val texts = CopyOnWriteArrayList<OutText>()
     val files = HashMap<String, ByteArray>()
     val parts = HashMap<String, ByteArrayOutputStream>()
@@ -103,7 +105,7 @@ class TestHost(paired: Boolean = true) : PhoneHost {
         events.add("forgot")
     }
     override fun status() = PhoneStatus(battery, false, true, listOf("192.168.1.2"))
-    override fun waitingOffers(): List<Offer> = offers
+    override fun waitingOffers(): Sequence<Offer> = offers.asSequence().onEach { beforeOffer() }
     override fun waitingTexts(): List<OutText> = texts
 
     override fun open(id: String, offset: Long): Opened {
@@ -155,8 +157,8 @@ class TestHost(paired: Boolean = true) : PhoneHost {
     }
 
     override fun received(id: String, done: Long, size: Long) {}
-    override fun text(id: String, text: String, how: String) {
-        events.add("text $id $text $how")
+    override fun text(id: String, text: String, how: String, secret: Boolean) {
+        events.add("text $id $text $how" + if (secret) " secret" else "")
     }
 
     override fun shots(before: Long?, limit: Int): List<ShotInfo> = List(minOf(limit, shotCount)) {

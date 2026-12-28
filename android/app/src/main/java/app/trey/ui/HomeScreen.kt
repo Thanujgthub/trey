@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +76,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,9 +123,10 @@ fun HomeScreen(bar: TreyBar) {
     var settings by rememberSaveable { mutableStateOf(false) }
 
     var message by remember { mutableStateOf<String?>(null) }
+    val stay = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(1800, containsText = true) ?: 1800L
     LaunchedEffect(message) {
         if (message != null) {
-            delay(1800)
+            delay(stay)
             message = null
         }
     }
@@ -235,14 +239,15 @@ const val KEEP_ALIVE_CLOSED = "keepAliveClosed"
 
 /** The picture going up through the top edge: 260 ms, ease-in, down to 72%. */
 @Composable
-private fun Leaving(flight: Flight, gone: () -> Unit) {
+private fun BoxScope.Leaving(flight: Flight, gone: () -> Unit) {
     val t = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         t.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
         gone()
     }
     val size = with(LocalDensity.current) { flight.side.toDp() }
-    val modifier = Modifier.size(size).graphicsLayer {
+    // From the left in every language: that is how [Flight.from] counts.
+    val modifier = Modifier.align(AbsoluteAlignment.TopLeft).size(size).graphicsLayer {
         translationX = flight.from.x
         translationY = flight.from.y - t.value * (flight.from.y + flight.side)
         scaleX = 1f - 0.28f * t.value

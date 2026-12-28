@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -41,6 +42,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import app.trey.Health
 import app.trey.R
+
+/** These phones keep their own list of the apps that may start by themselves. */
+val hasAutoLaunch = Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,7 +92,7 @@ fun KeepAliveCard(health: Health, close: () -> Unit) {
                 },
                 Modifier.heightIn(min = 48.dp),
             ) { Text("Allow") }
-            if (Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")) {
+            if (hasAutoLaunch) {
                 FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text("Auto launch") }
             }
         }
@@ -110,12 +114,14 @@ private fun allowNotifications(context: Context) {
     if (start(context, page) != null) start(context, details(context))
 }
 
-private fun openAutoLaunch(context: Context) {
+fun openAutoLaunch(context: Context) {
     val pages = listOf(
         "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
         "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.view.StartupAppListActivity",
         "com.oplus.battery" to "com.oplus.startupapp.view.StartupAppListActivity",
     )
     val opened = pages.any { (pkg, page) -> start(context, Intent().setComponent(ComponentName(pkg, page))) == null }
-    if (!opened) start(context, details(context))
+    if (opened) return
+    Toast.makeText(context, "Choose Battery usage, then Allow auto launch", Toast.LENGTH_LONG).show()
+    start(context, details(context))
 }

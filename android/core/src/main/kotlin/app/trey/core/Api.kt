@@ -94,14 +94,18 @@ interface PhoneHost {
     fun savePeer(peer: Peer)
     fun forgetPeer()
     fun status(): PhoneStatus
-    fun waitingOffers(): List<Offer>
+
+    /** Read one by one while the link is already up, so making a thumbnail may take its time. */
+    fun waitingOffers(): Sequence<Offer>
     fun waitingTexts(): List<OutText>
     fun open(id: String, offset: Long): Opened
     fun sent(id: String, done: Long, size: Long)
     fun delivered(id: String)
     fun receive(put: Put): Receive
     fun received(id: String, done: Long, size: Long)
-    fun text(id: String, text: String, how: String)
+
+    /** [secret]: only for the clipboard, never shown or kept. */
+    fun text(id: String, text: String, how: String, secret: Boolean)
 
     /** Newest first; fewer than limit means the end. More than limit when several share the last one's `taken`. */
     fun shots(before: Long?, limit: Int): List<ShotInfo>

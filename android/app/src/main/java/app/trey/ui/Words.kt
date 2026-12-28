@@ -67,24 +67,30 @@ fun List<BarItem>.fraction(): Float =
 fun List<BarItem>.status(connected: Boolean, now: Long): String {
     if (total() == 1 || first().of <= 3) return first().status(connected, now)
     val failed = count { it.state == ItemState.Failed }
+    val done = count { it.state == ItemState.Done }
+    val waiting = firstOrNull { it.state == ItemState.Waiting }
     return when {
-        any { it.state == ItemState.Moving } ->
-            "${count { it.state == ItemState.Done }} of ${total()}" + rate(maxOf { it.bytesPerSecond })
-        any { it.state == ItemState.Waiting } -> first { it.state == ItemState.Waiting }.status(connected, now)
+        any { it.state == ItemState.Moving } -> "$done of ${total()}" + rate(maxOf { it.bytesPerSecond })
+        waiting != null -> if (connected && done > 0) "$done of ${total()}" else waiting.status(connected, now)
         failed > 0 -> "$failed of $size failed"
         else -> first().status(connected, now)
     }
 }
 
 fun BarItem.status(connected: Boolean, now: Long): String = when (state) {
-    ItemState.Waiting -> if (connected) "Up next" else "Goes when the laptop is back"
+    ItemState.Waiting -> when {
+        connected -> "Up next"
+        direction == Direction.ToLaptop -> "Goes when the laptop is back"
+        else -> "Comes when the laptop is back"
+    }
     ItemState.Moving -> "${(fraction() * 100).toInt()}%" + rate(bytesPerSecond)
     ItemState.Done -> (if (direction == Direction.FromLaptop) "From laptop, " else "On laptop, ") + ago(at, now)
     ItemState.Failed -> when (why) {
         "gone" -> if (direction == Direction.ToLaptop) "Could not read this file" else "No longer on the laptop"
         "unreadable" -> "Could not read this file"
         "unwritable" -> "Could not save this file"
-        "full" -> if (direction == Direction.ToLaptop) "The laptop disk is full" else "This phone is full"
+        // Without a uri it never left: the copy did not fit here.
+        "full" -> if (direction == Direction.ToLaptop && uri != null) "The laptop disk is full" else "This phone is full"
         "denied" -> "Trey needs photo access"
         else -> "Did not go through"
     }

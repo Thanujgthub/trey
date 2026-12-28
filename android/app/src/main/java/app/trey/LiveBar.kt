@@ -9,7 +9,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -22,6 +21,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -39,6 +39,7 @@ import app.trey.core.PhoneStatus
 import app.trey.core.Put
 import app.trey.core.Receive
 import app.trey.core.ShotInfo
+import app.trey.ui.SENSITIVE
 import app.trey.ui.thing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
@@ -132,7 +134,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private val work = Executors.newSingleThreadExecutor()
     private val copier = Executors.newSingleThreadExecutor()
     private val control = Executors.newSingleThreadScheduledExecutor()
-    private val server by lazy { PhoneServer(this, Keys.identity()) }
+
+    // The laptop knows this phone by its key: with a new one the old pairing is dead.
+    private val server by lazy { PhoneServer(this, Keys.identity { if (store.peer != null) forgetPeer() }) }
 
     private val power = context.getSystemService(PowerManager::class.java)
     private val wifi = context.getSystemService(WifiManager::class.java)
@@ -201,17 +205,25 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     private fun recOf(json: JSONObject): Rec {
         fun text(key: String) = if (json.has(key)) json.getString(key) else null
-        val state = ItemState.valueOf(json.getString("state"))
+        val direction = Direction.valueOf(json.getString("direction"))
+        var state = ItemState.valueOf(json.getString("state"))
+        var why = text("why")
+        if (state == ItemState.Moving) state = ItemState.Waiting
+        // Trey died while it read what was shared, and now that is out of reach.
+        if (state == ItemState.Waiting && direction == Direction.ToLaptop && !json.has("uri") && !json.has("text")) {
+            state = ItemState.Failed
+            why = "unreadable"
+        }
         val item = BarItem(
             id = json.getString("id"),
-            direction = Direction.valueOf(json.getString("direction")),
+            direction = direction,
             kind = Kind.valueOf(json.getString("kind")),
             name = json.getString("name"),
             at = json.getLong("at"),
-            state = if (state == ItemState.Moving) ItemState.Waiting else state,
+            state = state,
             size = json.optLong("size"),
             done = if (state == ItemState.Done) json.optLong("size") else 0,
-            why = text("why"),
+            why = why,
             uri = text("uri")?.let(Uri::parse),
             mime = text("mime"),
             text = text("text"),
@@ -259,8 +271,12 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private fun discard(rec: Rec) {
         thumbs.remove(rec.item.id)
         rec.copy?.let(outbox::delete)
-        val uri = rec.item.uri
-        if (rec.persisted && uri != null && synchronized(lock) { recs.none { it.item.uri == uri } }) outbox.release(uri)
+        rec.item.uri?.takeIf { rec.persisted }?.let(::release)
+    }
+
+    /** Unless another item still needs it. */
+    private fun release(uri: Uri) {
+        if (synchronized(lock) { recs.none { it.item.uri == uri } }) outbox.release(uri)
     }
 
     private fun add(rec: Rec) = edit {
@@ -286,37 +302,74 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         }
     }
 
-    override fun send(uris: List<Uri>, mime: String?) = share(uris, mime) {}
+    override fun send(uris: List<Uri>, mime: String?) = share(uris, mime, { _, _ -> }) {}
 
-    /** [done] gets the new item ids once every uri is taken over; only then may the grant die. */
-    fun share(uris: List<Uri>, mime: String?, done: (List<String>) -> Unit) {
+    /**
+     * [reading] gets the first name and, when it takes a while, how many percent are read.
+     * [done] gets the new item ids once every uri is taken over.
+     */
+    fun share(uris: List<Uri>, mime: String?, reading: (String, Int) -> Unit, done: (List<String>) -> Unit) {
         copier.execute {
             val allPhotos = roll.access() == PhotoAccess.All
-            // All of them first: an open stream outlives the sharing app's grant.
-            val held = uris.mapNotNull { runCatching { outbox.hold(it, mime, allPhotos) }.getOrNull() }
+            var room = outbox.room()
+            // All of them first: an open stream outlives the permission.
+            val held = uris.mapNotNull { uri ->
+                runCatching { outbox.hold(uri, mime, allPhotos, room > 0) }.getOrNull()
+                    ?.also { if (it.direct?.persisted == true) room-- }
+            }
             val batch = if (held.size > 1) newId("b") else null
-            val ids = held.mapIndexed { i, pending ->
+            val began = SystemClock.elapsedRealtime()
+            var told = 0
+            held.firstOrNull()?.let { main.post { reading(it.name, 0) } }
+            val ids = held.mapIndexedNotNull { i, pending ->
                 val id = newId("s")
-                offer(id, outbox.take(id, pending), batch?.let { Batch(it, i + 1, held.size) })
+                val place = batch?.let { Batch(it, i + 1, held.size) }
+                fun stopped() = store.cancelled(id, batch)
+                // On the bar while it is read, so it can be cancelled.
+                if (pending.direct == null) add(recOf(id, Taken(null, pending.name, pending.mime, maxOf(pending.size, 0), 0), place))
+                val taken = outbox.take(id, pending) { read ->
+                    touch()
+                    if (stopped()) throw IOException("cancelled")
+                    val part = if (pending.size > 0) (read.toFloat() / pending.size).coerceAtMost(1f) else 0f
+                    val percent = ((i + part) * 100 / held.size).toInt()
+                    if (percent > told && SystemClock.elapsedRealtime() - began > 500) {
+                        told = percent
+                        main.post { reading(held[0].name, percent) }
+                    }
+                }
+                if (stopped()) {
+                    taken.copy?.let(outbox::delete)
+                    if (taken.persisted) release(pending.uri)
+                    return@mapIndexedNotNull null
+                }
+                offer(id, taken, place)
                 id
             }
+            store.write()
             main.post { done(ids) }
         }
     }
 
-    private fun offer(id: String, taken: Taken, batch: Batch?) {
+    private fun recOf(id: String, taken: Taken, batch: Batch?): Rec {
         val item = BarItem(
             id, Direction.ToLaptop, kindOf(taken.mime), taken.name, System.currentTimeMillis(),
             if (taken.why == null) ItemState.Waiting else ItemState.Failed,
             size = taken.size, why = taken.why, uri = taken.uri, mime = taken.mime, batch = batch?.id, of = batch?.of ?: 1,
         )
-        val rec = Rec(item, taken.copy, taken.persisted, taken.mtime, batch)
+        return Rec(item, taken.copy, taken.persisted, taken.mtime, batch)
+    }
+
+    private fun offer(id: String, taken: Taken, batch: Batch?) {
+        val rec = recOf(id, taken, batch)
         add(rec)
         if (taken.why == null) {
             val offer = offerOf(rec)
-            server { offer(offer) }
+            server { if (wanted(rec)) offer(offer) }
         }
     }
+
+    /** Not cancelled, delivered or failed while its thumbnail was made. */
+    private fun wanted(rec: Rec) = synchronized(lock) { !rec.over && rec in recs }
 
     private fun offerOf(rec: Rec): Offer {
         val item = rec.item
@@ -335,6 +388,12 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         add(Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting)))
         server { text(OutText(id, body)) }
         return id
+    }
+
+    override fun sendSecret(text: String): Boolean {
+        if (link.value != LinkState.Connected) return false
+        server { copy(text, secret = true) }
+        return true
     }
 
     private fun textItem(id: String, text: String, direction: Direction, state: ItemState): BarItem {
@@ -415,7 +474,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             photoAccess.value = roll.access()
             val notifications = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
             health.value = Health(power.isIgnoringBatteryOptimizations(context.packageName), notifications)
-            addresses.value = localAddresses()
+            localAddresses()?.let { addresses.value = it }
             roll.reload()
             server { statusChanged() }
         }
@@ -452,11 +511,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     /** Server, foreground service and the rest that only exists while paired. */
     fun startLink() {
-        val peer = store.peer ?: return
+        if (store.peer == null) return
         server { start() }
         LinkService.start(context)
         LinkService.watch(context)
-        publishShortcut(context, peer.name)
     }
 
     // PhoneHost
@@ -472,7 +530,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.peer = peer
         laptop.value = peer.name
         link.value = LinkState.Searching
-        main.post { startLink() }
+        main.post {
+            startLink()
+            publishShortcut(context, peer.name)
+        }
     }
 
     override fun forgetPeer() {
@@ -498,15 +559,16 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     }
 
     override fun status() = PhoneStatus(
-        battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses(),
+        battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses() ?: addresses.value,
     )
 
     private fun waiting() = synchronized(lock) {
         recs.filter { it.item.direction == Direction.ToLaptop && !it.over }.asReversed()
     }
 
-    override fun waitingOffers(): List<Offer> =
-        waiting().filter { it.item.text == null && it.item.uri != null }.map(::offerOf)
+    override fun waitingOffers(): Sequence<Offer> = waiting().asSequence()
+        .filter { it.item.text == null && it.item.uri != null && wanted(it) }
+        .map(::offerOf)
 
     override fun waitingTexts(): List<OutText> = waiting().mapNotNull { rec -> rec.item.text?.let { OutText(rec.item.id, it) } }
 
@@ -544,8 +606,8 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private fun progress(id: String, done: Long, size: Long) {
         touch()
         val rec = find(id) ?: return
-        if (rec.over) return
         edit(save = false) {
+            if (rec.over) return@edit
             val speed = rec.pace.add(done - rec.item.done)
             rec.item = rec.item.copy(state = ItemState.Moving, done = done, size = size, bytesPerSecond = speed)
         }
@@ -554,8 +616,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     /** A pipe closed before the end. */
     override fun paused(id: String) {
         val rec = find(id) ?: return
-        if (rec.item.state == ItemState.Moving && rec.item.done < rec.item.size) {
-            edit { rec.item = rec.item.copy(state = ItemState.Waiting, bytesPerSecond = 0) }
+        edit {
+            if (rec.item.state == ItemState.Moving && rec.item.done < rec.item.size) {
+                rec.item = rec.item.copy(state = ItemState.Waiting, bytesPerSecond = 0)
+            }
         }
     }
 
@@ -629,7 +693,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         if (prefs.value.shotsOnLaptop) roll.shots(before, limit) else emptyList()
 
     override fun log(line: String) {
-        if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.d("Trey", line)
+        // To see it: adb shell setprop log.tag.Trey DEBUG
+        val tag = "Trey"
+        if (Log.isLoggable(tag, Log.DEBUG)) Log.d(tag, line)
     }
 
     // Files from the laptop
@@ -669,13 +735,15 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         if (!front) notices.failed(rec.item)
     }
 
-    override fun text(id: String, text: String, how: String) {
-        if (prefs.value.clipboardFromLaptop) main.post {
-            runCatching {
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Trey", text))
-            }
+    override fun text(id: String, text: String, how: String, secret: Boolean) {
+        if (store.finished(id) != null) return
+        // A private one never comes by itself: somebody pasted it for this phone.
+        if (secret || prefs.value.clipboardFromLaptop) main.post {
+            val clip = ClipData.newPlainText("Trey", text)
+            if (secret) clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+            runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
         }
-        if (how != "share" || store.finished(id) != null) return
+        if (how != "share") return
         val rec = Rec(textItem(id, text.take(MAX_TEXT), Direction.FromLaptop, ItemState.Done))
         add(rec)
         store.finish(id, "")
@@ -717,12 +785,18 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         server { if (boundPort != 0) statusChanged() }
     }
 
-    private val networkChanged = Runnable {
-        val now = localAddresses()
-        addresses.value = now
-        server {
-            addressesAre(now)
-            statusChanged()
+    private val networkChanged = object : Runnable {
+        override fun run() {
+            val now = localAddresses()
+            if (now == null) {
+                main.postDelayed(this, 1000)
+                return
+            }
+            addresses.value = now
+            server {
+                addressesAre(now)
+                statusChanged()
+            }
         }
     }
 
@@ -742,8 +816,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         runCatching { connectivity.registerNetworkCallback(all, callback) }
     }
 
+    /** Null when they cannot be listed just now. */
     @Suppress("DEPRECATION")
-    private fun localAddresses(): List<String> = runCatching {
+    private fun localAddresses(): List<String>? = runCatching {
         val mobile = connectivity.allNetworks.mapNotNull { network ->
             val can = connectivity.getNetworkCapabilities(network)
             val cellular = can != null && can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
@@ -755,7 +830,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             .flatMap { it.inetAddresses.toList() }
             .filterIsInstance<Inet4Address>()
             .mapNotNull { it.hostAddress }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     // Last: the callbacks registered here may use anything above.
     init {

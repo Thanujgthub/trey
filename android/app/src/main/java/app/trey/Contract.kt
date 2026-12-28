@@ -82,6 +82,9 @@ interface TreyBar {
     fun send(uris: List<Uri>, mime: String? = null)
     fun sendText(text: String)
 
+    /** Text its app marks as private: only to the laptop's clipboard, never shown or kept. False when the laptop is away. */
+    fun sendSecret(text: String): Boolean
+
     /** [id] is a thing or a batch: then what is left of it. */
     fun cancel(id: String)
     fun retry(id: String)
