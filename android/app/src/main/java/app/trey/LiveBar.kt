@@ -429,7 +429,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         return true
     }
 
-    override fun sendClipboard(say: (String) -> Unit) = ear.send(say)
+    override fun sendClipboard(done: (String?) -> Unit) = ear.send(done)
 
     override fun askCopying() {
         runCatching {

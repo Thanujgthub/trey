@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -61,7 +62,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     private var window: View? = null
     private var again = false
-    private var say: ((String) -> Unit)? = null
+    private var say: ((String?) -> Unit)? = null
 
     // Clips older than this, or with the stamp just handled, are not news.
     private var since = 0L
@@ -71,14 +72,20 @@ class Ear(private val context: Application, private val live: LiveBar) {
     // Our own setPrimaryClip writes the same line.
     private var own = 0L
 
+    // Until then the next one is Android's second word about a text already read here.
+    private var echoUntil = 0L
+
     /** The app in front, as far as the log says. */
     var front: String? = null
         private set
 
     private val heard = ClipboardManager.OnPrimaryClipChangedListener {
         // Trey, or its tiny window, has the focus.
-        if (window != null) again = true
-        else if (mayRead()) runCatching { take(clipboard.primaryClip) }
+        when {
+            echo() -> {}
+            window != null -> again = true
+            mayRead() -> runCatching { take(clip()) }
+        }
     }
 
     init {
@@ -195,6 +202,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
         when {
             probing -> probing = false
             SystemClock.elapsedRealtime() - own < 400 -> {}
+            echo() -> {}
             else -> {
                 if (late) {
                     late = false
@@ -230,7 +238,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     }
 
     /** Asked for by the owner: it goes on the bar like anything sent. */
-    fun send(say: (String) -> Unit) {
+    fun send(say: (String?) -> Unit) {
         if (!Settings.canDrawOverlays(context)) {
             runCatching {
                 context.startActivity(
@@ -238,7 +246,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
                 )
             }
-            return
+            return say(null)
         }
         if (front?.let(::paymentApp) == true) return say("Could not read this")
         this.say = say
@@ -298,11 +306,25 @@ class Ear(private val context: Application, private val live: LiveBar) {
         val asked = say
         say = null
         runCatching {
-            if (asked == null) return@runCatching take(clipboard.primaryClip)
-            handled = clipboard.primaryClipDescription?.timestamp ?: 0
-            putOnBar(context, live)?.let(asked)
+            val clip = clip()
+            if (asked == null) return@runCatching take(clip)
+            handled = clip?.description?.timestamp ?: 0
+            asked(putOnBar(context, live))
         }.onFailure { asked?.invoke("Could not read this") }
     }
+
+    /** Reads it. Whatever was heard until now is in there. */
+    private fun clip(): ClipData? {
+        again = false
+        val clip = clipboard.primaryClip
+        // Android looks for links in a text, and then tells of it once more.
+        val more = Build.VERSION.SDK_INT >= 31 &&
+            clip?.description?.classificationStatus == ClipDescription.CLASSIFICATION_NOT_COMPLETE
+        echoUntil = if (more) SystemClock.elapsedRealtime() + 1000 else 0
+        return clip
+    }
+
+    private fun echo() = (SystemClock.elapsedRealtime() < echoUntil).also { echoUntil = 0 }
 
     /** What was just copied goes to the laptop's clipboard. */
     private fun take(clip: ClipData?) {
@@ -372,7 +394,11 @@ class AskActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val live get() = (application as TreyApp).live
     private var started = false
-    private val noQuestion = Runnable { finish() }
+    private val noQuestion = Runnable {
+        // Refused a moment ago: Android then keeps quiet for a minute.
+        if (live.ear.copying() == Copying.Ask) tell("Android asks again in a minute")
+        finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -388,8 +414,7 @@ class AskActivity : Activity() {
         } else if (!isFinishing) {
             started = true
             if (intent.action == SEND) {
-                runCatching { putOnBar(this, live) }.getOrDefault("Could not read this")
-                    ?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
+                runCatching { putOnBar(this, live) }.getOrDefault("Could not read this")?.let(::tell)
                 finish()
             } else {
                 live.ear.listen()
@@ -397,6 +422,8 @@ class AskActivity : Activity() {
             }
         }
     }
+
+    private fun tell(line: String) = Toast.makeText(applicationContext, line, Toast.LENGTH_SHORT).show()
 
     override fun onDestroy() {
         main.removeCallbacks(noQuestion)

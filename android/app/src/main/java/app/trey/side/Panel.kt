@@ -107,6 +107,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private var view: ComposeView? = null
     private var params: LayoutParams? = null
     private var added = false
+    private var asked = 0
 
     /** Open or on the way there. */
     var isOpen = false
@@ -138,6 +139,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     /** A finger came down on the handle: the window is added, unseen and untouchable, to be ready. */
     fun prepare() {
         leaving?.cancel()
+        asked++
         if (added) return
         val view = view ?: create().also { view = it }
         right = host.right
@@ -264,8 +266,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private fun gone() {
         if (!added) return
         host.covering(false)
+        val before = asked
         val remove = Runnable {
-            if (isOpen || !added) return@Runnable
+            // A finger that came back meanwhile keeps it.
+            if (isOpen || !added || asked != before) return@Runnable
             added = false
             drawn = false
             lifecycle.currentState = Lifecycle.State.CREATED

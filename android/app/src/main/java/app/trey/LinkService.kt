@@ -158,10 +158,11 @@ class LinkService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "Send clipboard", clipboard)
+            // Three fit beside each other only when they are short.
+            .addAction(0, "Clipboard", clipboard)
         if (face.photos) {
             val last = PendingIntent.getForegroundService(this, 2, Intent(this, LinkService::class.java).setAction(LAST_PHOTO), flags)
-            note.addAction(0, "Send last photo", last)
+            note.addAction(0, "Last photo", last)
         }
         face.hidden?.let { hidden ->
             val act = Intent(this, LinkService::class.java).setAction(if (hidden) SHOW else HIDE)

@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -144,14 +145,9 @@ fun PanelContent(
         }
         Buttons(
             clipboard = {
-                var said = false
                 claim()
-                bar.sendClipboard {
-                    said = true
-                    say(it)
-                }
                 // A line means nothing went: then it stays open to be read.
-                view.postDelayed({ if (!said) sent() }, 100)
+                bar.sendClipboard { if (it == null) sent() else say(it) }
             },
             files = {
                 start(
@@ -293,7 +289,8 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
                     .align(if (item != null) Alignment.BottomStart else Alignment.BottomEnd)
                     .padding(6.dp)
                     .background(Color(0x99000000), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clearAndSetSemantics {},
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             )
         }

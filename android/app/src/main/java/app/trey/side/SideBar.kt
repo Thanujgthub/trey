@@ -50,6 +50,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.lang.ref.Reference
 
 private const val ASKED = "copyingAsked"
 
@@ -520,9 +521,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         claim()
         when {
             uris.isNotEmpty() -> {
-                // The permission to read lives as long as [keep] is held.
-                var held = keep
-                bar.send(uris, type) { held = null }
+                // The permission to read lives as long as something holds [keep].
+                bar.send(uris, type) { Reference.reachabilityFence(keep) }
             }
             !text.isNullOrEmpty() -> if (clip.isPrivate()) say(secretLine(bar.sendSecret(text))) else bar.sendText(text)
             else -> lost = true

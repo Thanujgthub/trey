@@ -174,7 +174,7 @@ Open, top to bottom, side padding 16:
 - Under it: grid of the phone's photos and videos, 3 columns, 3 dp gaps, newest first. **One tap sends.** The tile lifts and flies up into the bar, then shows a tick badge. Long press selects several; the pill at the bottom turns into `Send 4` with a close button.
 - Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
-- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Send clipboard`, `Send last photo` and `Hide the bar`. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
+- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar`. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
 - Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.

@@ -193,7 +193,7 @@ public sealed partial class ClipboardWatcher : IDisposable
     /// <summary>The clipboard must be open. The bytes of a public picture that is the main content, only copied.</summary>
     private (byte[], bool)? PictureOnIt()
     {
-        if (Has(_exclude) || Has(_ignore) || IsZero(_history) || IsZero(_cloud) || Has(HDrop) || Has(_virtual)) return null;
+        if (Has(_exclude) || Has(_ignore) || IsZero(_history) || IsZero(_cloud)) return null;
         // More text than is read is still text that was copied.
         if (Has(UnicodeText) && Native.GlobalSize(GetClipboardData(UnicodeText)) > Largest) return null;
         // Windows makes the bitmap formats out of each other.

@@ -136,8 +136,8 @@ interface TreyBar {
     /** Text its app marks as private: only to the laptop's clipboard, never shown or kept. False when the laptop is away. */
     fun sendSecret(text: String): Boolean
 
-    /** Puts what was copied on the bar, from anywhere: no screen of Trey has to be in front. [say] gets a line when nothing went. */
-    fun sendClipboard(say: (String) -> Unit)
+    /** Puts what was copied on the bar, from anywhere: no screen of Trey has to be in front. [done] gets a line when nothing went, else null. */
+    fun sendClipboard(done: (String?) -> Unit)
 
     /** Brings up Android's question, see [Copying.Ask]. Only after a tap: it opens a small screen. */
     fun askCopying()

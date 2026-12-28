@@ -301,7 +301,10 @@ class DemoBar(private val context: Context) : TreyBar {
 
     override fun sendSecret(text: String) = link.value == LinkState.Connected
 
-    override fun sendClipboard(say: (String) -> Unit) = sendText("Room 214, second floor")
+    override fun sendClipboard(done: (String?) -> Unit) {
+        sendText("Room 214, second floor")
+        done(null)
+    }
 
     override fun askCopying() {
         health.value = health.value.copy(copying = Copying.On)

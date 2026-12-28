@@ -75,7 +75,8 @@ class Ringer(private val context: Context, private val changed: (Boolean) -> Uni
     }
 
     private fun play(type: Int): MediaPlayer? {
-        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, type) ?: return null
+        // Android keeps a copy of these for everyone. The owner's own sound file may not be Trey's to read.
+        val uri = RingtoneManager.getDefaultUri(type)
         val player = MediaPlayer()
         return runCatching {
             player.setAudioAttributes(sound)
