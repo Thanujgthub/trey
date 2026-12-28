@@ -38,7 +38,7 @@ Wi-Fi gone, laptop asleep, cable pulled, phone restarted: whatever was on its wa
 | You see | Do |
 |---|---|
 | "Looking for it" for longer than a minute | Same Wi-Fi on both? Guest networks often keep devices apart: use the phone's hotspot or the cable. |
-| "The phone forgot this laptop" | Settings, Forget on the laptop, then connect again as in step 3. |
+| "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number as in step 3. |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same build. |
 | It connects only while Trey is open on the phone | Do step 4 again. |
 
