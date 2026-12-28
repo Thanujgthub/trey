@@ -105,7 +105,8 @@ class TestHost(paired: Boolean = true) : PhoneHost {
         saved = null
         events.add("forgot")
     }
-    override fun status() = PhoneStatus(battery, false, true, listOf("192.168.1.2"))
+    @Volatile var lacks = emptyList<String>()
+    override fun status() = PhoneStatus(battery, false, true, listOf("192.168.1.2"), lacks)
     override fun waitingOffers(): Sequence<Offer> = offers.asSequence().onEach { beforeOffer() }
     override fun waitingTexts(): List<OutText> = texts
 
@@ -160,6 +161,14 @@ class TestHost(paired: Boolean = true) : PhoneHost {
     override fun received(id: String, done: Long, size: Long) {}
     override fun text(id: String, text: String, how: String, secret: Boolean) {
         events.add("text $id $text $how" + if (secret) " secret" else "")
+    }
+
+    override fun picture(data: ByteArray, mime: String) {
+        events.add("picture $mime ${data.size}")
+    }
+
+    override fun ring(on: Boolean) {
+        events.add("ring $on")
     }
 
     override fun shots(before: Long?, limit: Int): List<ShotInfo> = List(minOf(limit, shotCount)) {

@@ -1,0 +1,406 @@
+package app.trey
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import app.trey.core.paymentApp
+import app.trey.ui.isPrivate
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+import app.trey.ui.sendClipboard as putOnBar
+
+private const val MAX_PICTURE_FILE = 64L shl 20
+private val RESUMED = Regex("""^\[\d+,([\w.]+)/""")
+
+/**
+ * Hears what is copied in other apps. Android refuses Trey's clipboard listener and says so in the system log;
+ * then a window of one pixel takes the focus for a moment and may read it. All on the main thread.
+ */
+class Ear(private val context: Application, private val live: LiveBar) {
+    private val main = Handler(Looper.getMainLooper())
+    private val clipboard = context.getSystemService(ClipboardManager::class.java)
+    private val windows = context.getSystemService(WindowManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private val worker = Executors.newSingleThreadExecutor()
+    private val folder = File(context.cacheDir, "copied")
+
+    private var reader: Process? = null
+    private var died = false
+
+    // Android let this reader see the whole log.
+    private var allowed = false
+
+    // This phone does not say when Trey is refused.
+    private var late = false
+    private var tested = false
+    private var probing = false
+
+    private var window: View? = null
+    private var again = false
+    private var say: ((String) -> Unit)? = null
+
+    // Clips older than this, or with the stamp just handled, are not news.
+    private var since = 0L
+    private var handled = 0L
+    private var copies = 0
+
+    // Our own setPrimaryClip writes the same line.
+    private var own = 0L
+
+    /** The app in front, as far as the log says. */
+    var front: String? = null
+        private set
+
+    private val heard = ClipboardManager.OnPrimaryClipChangedListener {
+        // Trey, or its tiny window, has the focus.
+        if (window != null) again = true
+        else if (mayRead()) runCatching { take(clipboard.primaryClip) }
+    }
+
+    init {
+        worker.execute { folder.deleteRecursively() }
+    }
+
+    private fun permitted() = context.checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
+
+    private fun wanted() = permitted() && Settings.canDrawOverlays(context) && live.prefs.value.clipboardToLaptop && live.peer() != null
+
+    fun copying(): Copying = when {
+        !permitted() -> Copying.Cable
+        reader != null && allowed -> if (late) Copying.Late else Copying.On
+        // Below 13 there is no question: it starts by itself.
+        Build.VERSION.SDK_INT < 33 && !died -> Copying.On
+        else -> Copying.Ask
+    }
+
+    fun start() {
+        died = false
+        sync()
+    }
+
+    /** Ends the reader when it is not wanted. Starts it only where Android asks nothing. */
+    fun sync() {
+        if (!wanted()) stop() else if (Build.VERSION.SDK_INT < 33 && !died) listen()
+    }
+
+    /** Android asks its question only when an activity of Trey has the focus: then, or where it never asks. */
+    fun listen() {
+        if (reader != null || !wanted()) return
+        val process = runCatching {
+            ProcessBuilder("logcat", "-b", "system,events", "-T", "1", "-v", "raw", "ClipboardService:E", "wm_set_resumed_activity:I", "*:S")
+                .redirectErrorStream(true).start()
+        }.getOrNull() ?: return
+        reader = process
+        died = false
+        allowed = Build.VERSION.SDK_INT < 33
+        tested = false
+        since = System.currentTimeMillis()
+        clipboard.addPrimaryClipChangedListener(heard)
+        thread(name = "trey-ear", isDaemon = true) {
+            try {
+                process.inputStream.bufferedReader().forEachLine { line -> main.post { read(process, line) } }
+            } catch (_: IOException) {
+                // destroy() interrupts the read.
+            }
+            main.post { ended(process) }
+        }
+        live.checkHealth()
+    }
+
+    /** The question's screen is gone. Refused or ignored, no line of another process ever comes. */
+    fun asked() {
+        val process = reader ?: return
+        main.postDelayed({ if (reader === process && !allowed) stop() }, 3000)
+    }
+
+    fun stop() {
+        val process = reader ?: return
+        forget()
+        process.destroy()
+    }
+
+    private fun ended(process: Process) {
+        if (reader !== process) return
+        died = true
+        forget()
+        process.destroy()
+    }
+
+    private fun forget() {
+        reader = null
+        allowed = false
+        late = false
+        probing = false
+        front = null
+        clipboard.removePrimaryClipChangedListener(heard)
+        live.away()
+        live.checkHealth()
+    }
+
+    /** What was copied while the laptop was away stays here. */
+    fun connected() {
+        since = System.currentTimeMillis()
+    }
+
+    fun wrote() {
+        own = SystemClock.elapsedRealtime()
+    }
+
+    private fun read(process: Process, line: String) {
+        if (reader !== process) return
+        val app = RESUMED.find(line)?.groupValues?.get(1)
+        if (app != null) {
+            val other = app != front
+            front = app
+            live.away()
+            if (!allowed) {
+                allowed = true
+                live.checkHealth()
+            }
+            if (!tested) {
+                main.removeCallbacks(test)
+                main.postDelayed(test, 500)
+            } else if (late && other && app != context.packageName) {
+                copied()
+            }
+            return
+        }
+        val refused = "Denying clipboard access to ${context.packageName}"
+        val at = line.indexOf(refused)
+        if (at < 0 || line.getOrNull(at + refused.length).let { it != null && (it == '.' || it == '_' || it.isLetterOrDigit()) }) return
+        when {
+            probing -> probing = false
+            SystemClock.elapsedRealtime() - own < 400 -> {}
+            else -> {
+                if (late) {
+                    late = false
+                    live.checkHealth()
+                }
+                copied()
+            }
+        }
+    }
+
+    /** Asks for the clipboard without the focus: a phone that writes the line does it now. */
+    private val test = Runnable {
+        val process = reader
+        if (process == null || tested || !allowed || live.inFront || front == context.packageName) return@Runnable
+        if (!power.isInteractive || keyguard.isKeyguardLocked) return@Runnable
+        tested = true
+        probing = true
+        runCatching { clipboard.hasPrimaryClip() }
+        main.postDelayed({
+            if (reader === process && probing) {
+                probing = false
+                late = true
+                live.checkHealth()
+            }
+        }, 700)
+    }
+
+    private fun mayRead() = wanted() && live.link.value == LinkState.Connected && power.isInteractive &&
+        !keyguard.isKeyguardLocked && front?.let(::paymentApp) != true
+
+    private fun copied() {
+        if (mayRead()) look()
+    }
+
+    /** Asked for by the owner: it goes on the bar like anything sent. */
+    fun send(say: (String) -> Unit) {
+        if (!Settings.canDrawOverlays(context)) {
+            runCatching {
+                context.startActivity(
+                    Intent().setClassName(context, ShareActivity.CLIPBOARD)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+                )
+            }
+            return
+        }
+        if (front?.let(::paymentApp) == true) return say("Could not read this")
+        this.say = say
+        look()
+    }
+
+    private fun look() {
+        if (window != null) {
+            again = true
+            return
+        }
+        val view = object : View(context) {
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                if (!hasWindowFocus || window !== this) return
+                focused()
+                close(this)
+            }
+        }
+        val params = LayoutParams(
+            1, 1, LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // ALT_FOCUSABLE_IM: the keyboard of the app under it stays open.
+            LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_NOT_TOUCHABLE or
+                LayoutParams.FLAG_ALT_FOCUSABLE_IM or LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.START or Gravity.TOP }
+        window = view
+        if (runCatching { windows.addView(view, params) }.isFailure) {
+            window = null
+            gaveUp()
+            return
+        }
+        main.postDelayed({
+            if (window === view) {
+                gaveUp()
+                close(view)
+            }
+        }, 800)
+    }
+
+    private fun close(view: View) {
+        window = null
+        // Not from inside its own callback.
+        main.post { runCatching { windows.removeViewImmediate(view) } }
+        if (!again && say == null) return
+        again = false
+        main.post { if (say != null || mayRead()) look() }
+    }
+
+    private fun gaveUp() {
+        val asked = say ?: return
+        say = null
+        asked("Could not read this")
+    }
+
+    private fun focused() {
+        val asked = say
+        say = null
+        runCatching {
+            if (asked == null) return@runCatching take(clipboard.primaryClip)
+            handled = clipboard.primaryClipDescription?.timestamp ?: 0
+            putOnBar(context, live)?.let(asked)
+        }.onFailure { asked?.invoke("Could not read this") }
+    }
+
+    /** What was just copied goes to the laptop's clipboard. */
+    private fun take(clip: ClipData?) {
+        if (clip == null || clip.itemCount == 0) return
+        val description = clip.description
+        if (description.label?.toString() == "Trey") return
+        val stamp = description.timestamp
+        if (stamp != 0L && (stamp < since || stamp == handled)) return
+        handled = stamp
+        val number = ++copies
+        val item = clip.getItemAt(0)
+        val uri = item.uri
+        if (uri != null && clip.itemCount == 1) {
+            val mime = context.contentResolver.getType(uri)
+            if (mime?.startsWith("image/") == true) return picture(uri, mime, number)
+        }
+        val text = item.text?.toString()
+            ?: if (item.htmlText != null || item.intent != null) item.coerceToText(context)?.toString() else null
+        if (text.isNullOrEmpty() || text.length > MAX_TEXT) return
+        live.copy(text, clip.isPrivate())
+    }
+
+    private fun picture(uri: Uri, mime: String, number: Int) {
+        // Only other apps' content: never files of our own, never paths.
+        if (uri.scheme != "content" || uri.authority?.substringAfter('@')?.startsWith(context.packageName) != false) return
+        // Now, while the right to read it is surely there.
+        val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() ?: return
+        worker.execute {
+            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
+            val file = File(folder, "${UUID.randomUUID()}.$extension")
+            val whole = runCatching {
+                folder.mkdirs()
+                input.use { from ->
+                    file.outputStream().use { to ->
+                        val buffer = ByteArray(1 shl 18)
+                        var total = 0L
+                        while (true) {
+                            val count = from.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > MAX_PICTURE_FILE) throw IOException("too big")
+                            to.write(buffer, 0, count)
+                        }
+                    }
+                }
+            }.isSuccess
+            if (!whole) {
+                file.delete()
+                return@execute
+            }
+            val thumb = runCatching { live.thumbOfFile(file, mime) }.getOrNull()
+            // Something newer was copied while this one was read.
+            main.post { if (number == copies) live.copyPicture(file, "picture.$extension", mime, thumb) else file.delete() }
+        }
+    }
+}
+
+/**
+ * A screen nobody sees: it has the focus while Android asks whether Trey may read the device log.
+ * With [SEND] it reads the clipboard itself: started from the notification, it also closes the shade a window would lie under.
+ */
+class AskActivity : Activity() {
+    companion object {
+        const val SEND = "app.trey.SEND"
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val live get() = (application as TreyApp).live
+    private var started = false
+    private val noQuestion = Runnable { finish() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) finish()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            main.removeCallbacks(noQuestion)
+        } else if (started) {
+            finish()
+        } else if (!isFinishing) {
+            started = true
+            if (intent.action == SEND) {
+                runCatching { putOnBar(this, live) }.getOrDefault("Could not read this")
+                    ?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
+                finish()
+            } else {
+                live.ear.listen()
+                main.postDelayed(noQuestion, 1500)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(noQuestion)
+        live.ear.asked()
+        super.onDestroy()
+    }
+}

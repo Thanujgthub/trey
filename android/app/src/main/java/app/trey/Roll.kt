@@ -47,7 +47,7 @@ class Roll(
     private val context: Context,
     private val changed: (all: List<Shot>, added: List<Shot>, gone: List<String>) -> Unit,
 ) {
-    private class Row(val shot: Shot, val added: Long, val modified: Long, val w: Int, val h: Int)
+    private class Row(val shot: Shot, val added: Long, val modified: Long, val w: Int, val h: Int, val screen: Boolean)
 
     private val thread = HandlerThread("trey-roll").apply { start() }
     private val handler = Handler(thread.looper)
@@ -122,7 +122,7 @@ class Roll(
             putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "date_added DESC, _id DESC")
             if (limit != null) putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
         }
-        val columns = arrayOf("_id", "_display_name", "mime_type", "_size", "date_added", "date_modified", "duration", "width", "height")
+        val columns = arrayOf("_id", "_display_name", "mime_type", "_size", "date_added", "date_modified", "duration", "width", "height", "relative_path")
         return context.contentResolver.query(files, columns, query, null)?.use { row ->
             buildList {
                 // Android 10 ignores the limit in the query.
@@ -136,7 +136,8 @@ class Roll(
                         id, ContentUris.withAppendedId(base, id), row.getString(1) ?: "", mime,
                         row.getLong(3), added * 1000, row.getLong(6),
                     )
-                    add(Row(shot, added, row.getLong(5) * 1000, row.getInt(7), row.getInt(8)))
+                    val screen = row.getString(9).orEmpty().split('/').any { it.equals("Screenshots", true) }
+                    add(Row(shot, added, row.getLong(5) * 1000, row.getInt(7), row.getInt(8), screen))
                 }
             }
         }.orEmpty()
@@ -168,7 +169,7 @@ class Roll(
                 val s = row.shot
                 ShotInfo(
                     "m-${s.id}", s.name, s.mime, s.size, s.taken, row.w, row.h, s.lengthMs,
-                    thumbOf(context, s.uri) ?: ByteArray(0),
+                    thumbOf(context, s.uri) ?: ByteArray(0), row.screen,
                 )
             }
         },

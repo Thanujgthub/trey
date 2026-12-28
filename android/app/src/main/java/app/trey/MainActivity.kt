@@ -3,6 +3,7 @@ package app.trey
 import android.app.Activity
 import android.app.Application
 import android.app.Application.ActivityLifecycleCallbacks
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,10 +25,12 @@ open class TreyApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 if (activity is MainActivity) live.front = true
+                live.screen(true)
             }
 
             override fun onActivityPaused(activity: Activity) {
                 if (activity is MainActivity) live.front = false
+                live.screen(false)
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
@@ -41,6 +44,32 @@ open class TreyApp : Application() {
 }
 
 class MainActivity : ComponentActivity() {
+    // The set-up by cable starts Trey with `ask`: Android's question comes once this screen has the focus.
+    private var ask = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        wants(intent)
+        if (hasWindowFocus()) askNow()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) askNow()
+    }
+
+    private fun wants(intent: Intent) {
+        if (intent.getBooleanExtra("ask", false)) ask = true
+        intent.removeExtra("ask")
+    }
+
+    private fun askNow() {
+        if (!ask) return
+        ask = false
+        val live = (application as TreyApp).live
+        if (live.ear.copying() == Copying.Ask) live.askCopying()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // "auto, always dark" keeps the system's scrim behind a three-button bar, so it stays readable over photos.
         enableEdgeToEdge(
@@ -48,6 +77,7 @@ class MainActivity : ComponentActivity() {
             SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { true },
         )
         super.onCreate(savedInstanceState)
+        wants(intent)
         val bar = (application as TreyApp).bar
         setContent { TreyTheme { TreyRoot(bar) } }
     }

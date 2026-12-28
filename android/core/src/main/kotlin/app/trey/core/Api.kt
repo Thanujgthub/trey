@@ -5,7 +5,14 @@ import java.io.IOException
 
 data class Peer(val pin: String, val name: String)
 
-data class PhoneStatus(val battery: Int?, val charging: Boolean, val photos: Boolean, val addrs: List<String>)
+/** [lacks]: what the owner wants and the system does not allow yet, see PROTOCOL.md section 6. */
+data class PhoneStatus(
+    val battery: Int?,
+    val charging: Boolean,
+    val photos: Boolean,
+    val addrs: List<String>,
+    val lacks: List<String> = emptyList(),
+)
 
 data class Batch(val id: String, val n: Int, val of: Int)
 
@@ -31,6 +38,7 @@ class ShotInfo(
     val h: Int,
     val ms: Long,
     val thumb: ByteArray,
+    val screen: Boolean = false,
 )
 
 class Put(
@@ -106,6 +114,12 @@ interface PhoneHost {
 
     /** [secret]: only for the clipboard, never shown or kept. */
     fun text(id: String, text: String, how: String, secret: Boolean)
+
+    /** A picture copied on the laptop, checked: a PNG or JPEG. */
+    fun picture(data: ByteArray, mime: String)
+
+    /** The laptop is looking for this phone, or stopped. */
+    fun ring(on: Boolean)
 
     /** Newest first; fewer than limit means the end. More than limit when several share the last one's `taken`. */
     fun shots(before: Long?, limit: Int): List<ShotInfo>

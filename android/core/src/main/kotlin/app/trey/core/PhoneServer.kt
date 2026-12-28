@@ -8,13 +8,20 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 private const val MAX_UNOPENED = 16
 private const val MAX_PIPES = 8 // the laptop uses 4; broken ones may linger beside them
 private const val SHOTS_PER_FRAME = 10
+private const val MAX_PICTURE = 3_000_000
+private val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+private val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+
+private fun ByteArray.startsWith(start: ByteArray) = size >= start.size && start.indices.all { this[it] == start[it] }
 
 class PhoneServer(private val host: PhoneHost, private val identity: Identity, private val port: Int = 28739) {
     /** Everything that lives from start() to stop(). */
@@ -25,6 +32,14 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         var discovery: Discovery? = null
         var stopped = false
     }
+
+    /** The one picture that was copied here and may still be fetched. */
+    private class Copy(val id: String, val open: (Long) -> Opened, val gone: () -> Unit) {
+        var expiry: ScheduledFuture<*>? = null
+    }
+
+    private val copyLock = Any()
+    private var copied: Copy? = null
 
     private val context = identity.tlsContext()
     private val timer = timerExecutor()
@@ -68,6 +83,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             stopping.sockets.forEach { close(it) }
         }
         pairing.closeScreen()
+        dropCopy()
     }
 
     /** Kills every connection, the server keeps running. For tests and the fake phone. */
@@ -94,8 +110,60 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         link?.send(textFrame(text.id, text.text, "share"))
     }
 
-    fun copy(text: String, secret: Boolean = false) {
-        link?.send(textFrame("c-${UUID.randomUUID()}", text, "copy", secret))
+    /** False when there is no link: what is copied is never queued. */
+    fun copy(text: String, secret: Boolean = false): Boolean {
+        dropCopy()
+        val current = link ?: return false
+        current.send(textFrame("c-${UUID.randomUUID()}", text, "copy", secret))
+        return true
+    }
+
+    /**
+     * A copied picture. It is readable until `got`, `failed`, the next copy or for 10 minutes, then [gone] runs.
+     * False, and [gone] at once, when there is no link.
+     */
+    fun offerCopy(offer: Offer, open: (offset: Long) -> Opened, gone: () -> Unit): Boolean {
+        dropCopy()
+        val current = link
+        if (current == null) {
+            gone()
+            return false
+        }
+        val new = Copy(offer.id, open, gone)
+        synchronized(copyLock) {
+            copied = new
+            new.expiry = timer.schedule({ dropCopy(offer.id) }, 10, TimeUnit.MINUTES)
+        }
+        current.post { offerFrame(offer).put("how", "copy") }
+        return true
+    }
+
+    /** True when [id], or without one anything, was the copy and is gone now. */
+    private fun dropCopy(id: String? = null): Boolean {
+        val old = synchronized(copyLock) {
+            copied?.takeIf { id == null || it.id == id }?.also { copied = null }
+        } ?: return false
+        old.expiry?.cancel(false)
+        old.gone()
+        return true
+    }
+
+    private fun open(id: String, offset: Long): Opened =
+        synchronized(copyLock) { copied?.takeIf { it.id == id } }?.open?.invoke(offset) ?: host.open(id, offset)
+
+    /** False when the laptop does not want codes now. [from] and [app] are cut to 60 characters. */
+    fun code(code: String, from: String, app: String): Boolean {
+        val current = link?.takeIf { it.wantsCodes } ?: return false
+        current.send(
+            frame("code").put("id", "c-${UUID.randomUUID()}").put("code", code)
+                .put("from", from.take(60)).put("app", app.take(60)),
+        )
+        return true
+    }
+
+    /** Ringing started by the laptop has stopped (on = false). */
+    fun ring(on: Boolean) {
+        link?.send(frame("ring").put("on", on))
     }
 
     fun statusChanged() {
@@ -154,6 +222,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     fun forget() {
         val current = link
         host.forgetPeer()
+        dropCopy()
         if (current != null) {
             current.send(frame("forget"))
             current.post {
@@ -277,7 +346,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             current.pipes++
         }
         try {
-            Pipe(conn, host, transfers, { pairing.isPaired(conn.peerPin) }, ::failedAndWait).serve()
+            Pipe(conn, host, transfers, { pairing.isPaired(conn.peerPin) }, ::open, ::failedAndWait).serve()
         } finally {
             synchronized(current) { current.pipes-- }
         }
@@ -340,13 +409,20 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     private fun handle(from: Link, message: JSONObject): Boolean {
         when (message.str("t")) {
             "ping" -> from.send(frame("pong"))
-            "got" -> host.delivered(message.id())
-            "failed" -> host.failed(message.id(), message.str("why").take(32))
+            "got" -> message.id().let { if (!dropCopy(it)) host.delivered(it) }
+            "failed" -> {
+                val id = message.id()
+                val why = message.str("why").take(32)
+                if (!dropCopy(id)) host.failed(id, why)
+            }
             "cancel" -> {
                 val id = message.id()
                 transfers.stopAndWait(id)
-                host.cancelled(id)
+                if (!dropCopy(id)) host.cancelled(id)
             }
+            "picture" -> incomingPicture(message)
+            "want" -> from.wantsCodes = message.optBoolean("codes")
+            "ring" -> host.ring(message.optBoolean("on"))
             "text" -> incomingText(from, message.id(), message.str("text"), message.str("how"), message.optBoolean("secret"))
             "photos" -> {
                 val before = if (message.isNull("before")) null else message.num("before")
@@ -355,12 +431,31 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                 from.slow.execute { sendShots(from, before, limit.toInt()) }
             }
             "forget" -> {
+                dropCopy()
                 host.forgetPeer()
                 transfers.stopAll()
                 return false
             }
         }
         return true
+    }
+
+    /** Anything that is not a small PNG or JPEG is ignored, the link stays. */
+    private fun incomingPicture(message: JSONObject) {
+        val data = message.opt("data") as? String ?: return
+        if (data.length > (MAX_PICTURE + 2) / 3 * 4) return
+        val bytes = try {
+            Base64.getDecoder().decode(data)
+        } catch (e: IllegalArgumentException) {
+            return
+        }
+        if (bytes.size > MAX_PICTURE) return
+        val mime = when {
+            bytes.startsWith(PNG) -> "image/png"
+            bytes.startsWith(JPEG) -> "image/jpeg"
+            else -> return
+        }
+        host.picture(bytes, mime)
     }
 
     private fun incomingText(from: Link, id: String, text: String, how: String, secret: Boolean) {

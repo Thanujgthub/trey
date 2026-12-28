@@ -12,6 +12,7 @@ internal fun statusFrame(t: String, status: PhoneStatus, port: Int): JSONObject 
     .put("photos", status.photos)
     .put("port", port)
     .put("addrs", JSONArray().also { array -> status.addrs.forEach { array.put(it) } })
+    .put("lacks", JSONArray().also { array -> status.lacks.forEach { array.put(it) } })
 
 internal fun offerFrame(offer: Offer): JSONObject {
     val json = frame("offer")
@@ -41,7 +42,8 @@ internal fun shotItems(shots: List<ShotInfo>): JSONArray {
                 .put("w", s.w)
                 .put("h", s.h)
                 .put("ms", s.ms)
-                .put("thumb", base64(s.thumb)),
+                .put("thumb", base64(s.thumb))
+                .put("screen", if (s.screen) true else null),
         )
     }
     return items

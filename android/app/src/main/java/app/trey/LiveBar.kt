@@ -1,6 +1,7 @@
 package app.trey
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -39,6 +40,7 @@ import app.trey.core.PhoneStatus
 import app.trey.core.Put
 import app.trey.core.Receive
 import app.trey.core.ShotInfo
+import app.trey.core.paymentApp
 import app.trey.ui.SENSITIVE
 import app.trey.ui.thing
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +69,7 @@ private const val FILES_KEPT = 3000
 // The laptop makes its own picture once the file is there.
 private const val THUMBS_PER_BATCH = 60
 private const val OUTBOX_LIMIT = 300L shl 20
-private const val MAX_TEXT = 1_000_000
+const val MAX_TEXT = 1_000_000
 private val MOBILE_PREFIXES = listOf("rmnet", "ccmni", "v4-", "clat", "dummy")
 
 /** Bytes a second of one thing, however many files and pipes it is. */
@@ -180,6 +182,21 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override val sideAway = MutableStateFlow(false)
     override val copied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ringing = MutableStateFlow(false)
+
+    /** Hidden by the owner until shown again. */
+    val sideHidden = MutableStateFlow(store.sideHidden)
+    val ear = Ear(context, this)
+    private val ringer = Ringer(context) { on ->
+        ringing.value = on
+        if (!on) server { ring(false) }
+    }
+
+    // Trey's own screens that are in front. Main thread.
+    private var screens = 0
+    val inFront get() = screens > 0
+
+    // Codes sent lately, by notification. Only on the control thread; never written anywhere.
+    private val codes = HashMap<String, Long>()
 
     private val roll = Roll(context) { all, added, gone -> rollChanged(all, added, gone) }
 
@@ -315,44 +332,55 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
      */
     fun share(uris: List<Uri>, mime: String?, reading: (String, Int) -> Unit, done: (List<String>) -> Unit) {
         copier.execute {
-            val allPhotos = roll.access() == PhotoAccess.All
-            var room = outbox.room()
-            // All of them first: an open stream outlives the permission.
-            val held = uris.mapNotNull { uri ->
-                runCatching { outbox.hold(uri, mime, allPhotos, room > 0) }.getOrNull()
-                    ?.also { if (it.direct?.persisted == true) room-- }
+            val ids = ArrayList<String>()
+            // [done] runs whatever happens: whoever waits for it must not wait for ever.
+            try {
+                takeOver(uris, mime, reading, ids)
+            } catch (e: Throwable) {
+                log("share: ${e.javaClass.simpleName}")
+            } finally {
+                main.post { done(ids) }
             }
-            val batch = if (held.size > 1) newId("b") else null
-            val began = SystemClock.elapsedRealtime()
-            var told = 0
-            held.firstOrNull()?.let { main.post { reading(it.name, 0) } }
-            val ids = held.mapIndexedNotNull { i, pending ->
-                val id = newId("s")
-                val place = batch?.let { Batch(it, i + 1, held.size) }
-                fun stopped() = store.cancelled(id, batch)
-                // On the bar while it is read, so it can be cancelled.
-                if (pending.direct == null) add(recOf(id, Taken(null, pending.name, pending.mime, maxOf(pending.size, 0), 0), place))
-                val taken = outbox.take(id, pending) { read ->
-                    touch()
-                    if (stopped()) throw IOException("cancelled")
-                    val part = if (pending.size > 0) (read.toFloat() / pending.size).coerceAtMost(1f) else 0f
-                    val percent = ((i + part) * 100 / held.size).toInt()
-                    if (percent > told && SystemClock.elapsedRealtime() - began > 500) {
-                        told = percent
-                        main.post { reading(held[0].name, percent) }
-                    }
-                }
-                if (stopped()) {
-                    taken.copy?.let(outbox::delete)
-                    if (taken.persisted) release(pending.uri)
-                    return@mapIndexedNotNull null
-                }
-                offer(id, taken, place)
-                id
-            }
-            store.write()
-            main.post { done(ids) }
         }
+    }
+
+    private fun takeOver(uris: List<Uri>, mime: String?, reading: (String, Int) -> Unit, ids: MutableList<String>) {
+        val allPhotos = roll.access() == PhotoAccess.All
+        var room = outbox.room()
+        // All of them first: an open stream outlives the permission.
+        val held = uris.mapNotNull { uri ->
+            runCatching { outbox.hold(uri, mime, allPhotos, room > 0) }.getOrNull()
+                ?.also { if (it.direct?.persisted == true) room-- }
+        }
+        val batch = if (held.size > 1) newId("b") else null
+        val began = SystemClock.elapsedRealtime()
+        var told = 0
+        held.firstOrNull()?.let { main.post { reading(it.name, 0) } }
+        held.forEachIndexed { i, pending ->
+            val id = newId("s")
+            val place = batch?.let { Batch(it, i + 1, held.size) }
+            fun stopped() = store.cancelled(id, batch)
+            // On the bar while it is read, so it can be cancelled.
+            if (pending.direct == null) add(recOf(id, Taken(null, pending.name, pending.mime, maxOf(pending.size, 0), 0), place))
+            val taken = outbox.take(id, pending) { read ->
+                touch()
+                if (stopped()) throw IOException("cancelled")
+                val part = if (pending.size > 0) (read.toFloat() / pending.size).coerceAtMost(1f) else 0f
+                val percent = ((i + part) * 100 / held.size).toInt()
+                if (percent > told && SystemClock.elapsedRealtime() - began > 500) {
+                    told = percent
+                    main.post { reading(held[0].name, percent) }
+                }
+            }
+            if (stopped()) {
+                taken.copy?.let(outbox::delete)
+                if (taken.persisted) release(pending.uri)
+                return@forEachIndexed
+            }
+            offer(id, taken, place)
+            ids.add(id)
+        }
+        store.write()
     }
 
     private fun recOf(id: String, taken: Taken, batch: Batch?): Rec {
@@ -401,10 +429,100 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         return true
     }
 
-    override fun sendClipboard(say: (String) -> Unit) = TODO("ear")
-    override fun askCopying() = TODO("ear")
-    override fun hideSide(hidden: Boolean) = TODO("ear")
-    override fun stopRinging() = TODO("ringer")
+    override fun sendClipboard(say: (String) -> Unit) = ear.send(say)
+
+    override fun askCopying() {
+        runCatching {
+            context.startActivity(
+                Intent(context, AskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            )
+        }
+    }
+
+    override fun hideSide(hidden: Boolean) {
+        store.sideHidden = hidden
+        sideHidden.value = hidden
+        away()
+    }
+
+    override fun stopRinging() = ringer.stop()
+
+    // Copied here
+
+    fun copy(text: String, secret: Boolean) = server { if (copy(text, secret)) copied.tryEmit(Unit) }
+
+    fun thumbOfFile(file: File, mime: String) = outbox.thumb(null, file, mime)
+
+    /** [file] is Ear's copy of the picture: core drops it when the laptop has it or something newer was copied. */
+    fun copyPicture(file: File, name: String, mime: String, thumb: ByteArray?) {
+        server {
+            val offer = Offer(newId("s"), name, mime, file.length(), file.lastModified(), thumb)
+            val open = { offset: Long ->
+                runCatching<Opened> {
+                    Opened.Ready(fileSource(context, Uri.fromFile(file), offset, name, mime, offer.mtime) {})
+                }.getOrDefault(Opened.No("gone"))
+            }
+            if (offerCopy(offer, open) { file.delete() }) copied.tryEmit(Unit)
+        }
+    }
+
+    /** A code found in the notification [key]. Messaging apps post the same one again and again. */
+    fun code(key: String, code: String, from: String, app: String) {
+        if (!prefs.value.codesOnLaptop || link.value != LinkState.Connected) return
+        server {
+            val now = SystemClock.elapsedRealtime()
+            codes.values.removeAll { now - it > 10 * 60_000L }
+            val once = "$key $code"
+            if (once !in codes && code(code, from, app)) codes[once] = now
+        }
+    }
+
+    // What the system and the screens allow
+
+    /** A screen of Trey came to the front or left it. */
+    fun screen(front: Boolean) {
+        screens += if (front) 1 else -1
+        away()
+    }
+
+    fun away() {
+        sideAway.value = sideHidden.value || inFront || ear.front?.let(::paymentApp) == true
+    }
+
+    /** Safe from any thread. A changed one is told to the laptop at once. */
+    fun checkHealth() {
+        if (Looper.myLooper() != main.looper) {
+            main.post(::checkHealth)
+            return
+        }
+        val now = Health(
+            power.isIgnoringBatteryOptimizations(context.packageName),
+            context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+            Settings.canDrawOverlays(context),
+            ear.copying(),
+            mayReadCodes(context),
+        )
+        if (now == health.value) return
+        health.value = now
+        server { statusChanged() }
+    }
+
+    /** The set-up by cable allows these while Trey runs. */
+    private fun watchSystem() {
+        val ops = context.getSystemService(AppOpsManager::class.java)
+        val listener = AppOpsManager.OnOpChangedListener { _, _ ->
+            val now = Runnable {
+                ear.sync()
+                checkHealth()
+            }
+            main.post(now)
+            // The answer to "may draw" can lag behind the change.
+            main.postDelayed(now, 1000)
+        }
+        for (op in listOf(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, SENSITIVE_NOTIFICATIONS)) {
+            runCatching { ops.startWatchingMode(op, context.packageName, listener) }
+        }
+    }
 
     private fun textItem(id: String, text: String, direction: Direction, state: ItemState): BarItem {
         val link = isLink(text)
@@ -482,8 +600,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun refresh() {
         work.execute {
             photoAccess.value = roll.access()
-            val notifications = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-            health.value = Health(power.isIgnoringBatteryOptimizations(context.packageName), notifications)
+            main.post {
+                ear.sync()
+                checkHealth()
+            }
             localAddresses()?.let { addresses.value = it }
             roll.reload()
             server { statusChanged() }
@@ -493,6 +613,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun update(prefs: Prefs) {
         this.prefs.value = prefs
         store.prefs = prefs
+        main.post {
+            ear.sync()
+            checkHealth()
+        }
         server { statusChanged() }
     }
 
@@ -542,6 +666,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         link.value = LinkState.Searching
         main.post {
             startLink()
+            ear.sync()
             publishShortcut(context, peer.name)
         }
     }
@@ -559,6 +684,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.partialIds().forEach(inbox::drop)
         store.dropCancels()
         removeShortcut(context)
+        main.post {
+            ringer.stop()
+            ear.sync()
+            checkHealth()
+        }
         // Later, so a `forget` frame still gets out; not at all if the owner is pairing again.
         control.schedule({
             if (store.peer == null) {
@@ -570,7 +700,19 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun status() = PhoneStatus(
         battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses() ?: addresses.value,
+        lacks(),
     )
+
+    /** What the owner wants and the system does not allow yet. */
+    private fun lacks(): List<String> {
+        val wanted = prefs.value
+        val can = health.value
+        return listOfNotNull(
+            "bar".takeIf { wanted.sideBar && !can.mayDraw },
+            "copy".takeIf { wanted.clipboardToLaptop && (can.copying == Copying.Cable || !can.mayDraw) },
+            "codes".takeIf { wanted.codesOnLaptop && !can.codes },
+        )
+    }
 
     private fun waiting() = synchronized(lock) {
         recs.filter { it.item.direction == Direction.ToLaptop && !it.over }.asReversed()
@@ -677,6 +819,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun linkChanged(connected: Boolean) {
         if (connected) {
+            main.post { ear.connected() }
             link.value = LinkState.Connected
             store.cancels().forEach { id -> server { cancel(id) } }
         } else {
@@ -749,13 +892,41 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         if (secret || prefs.value.clipboardFromLaptop) main.post {
             val clip = ClipData.newPlainText("Trey", text)
             if (secret) clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
-            runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+            onClipboard(clip)
         }
         if (how != "share") return
         val rec = Rec(textItem(id, text.take(MAX_TEXT), Direction.FromLaptop, ItemState.Done))
         add(rec)
         store.finish(id, "")
         if (!front) notices.arrived(rec.item) { emptyList() }
+    }
+
+    private fun onClipboard(clip: ClipData) {
+        ear.wrote()
+        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+    }
+
+    override fun picture(data: ByteArray, mime: String) {
+        if (!prefs.value.clipboardFromLaptop) return
+        work.execute {
+            runCatching {
+                val folder = File(context.cacheDir, "pasted").apply { mkdirs() }
+                // A new name each time, so no app shows the one before from its cache.
+                val file = File(folder, "${UUID.randomUUID()}.${if (mime == "image/png") "png" else "jpg"}")
+                file.writeBytes(data)
+                folder.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                val clip = ClipData.newUri(context.contentResolver, "Trey", outbox.uriOf(file))
+                main.post { onClipboard(clip) }
+            }.onFailure { log("picture: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    override fun ring(on: Boolean) {
+        main.post {
+            if (on) ringer.start()
+            // Said even when it was not ringing, so the laptop's button does not stick.
+            else if (ringing.value) ringer.stop() else server { ring(false) }
+        }
     }
 
     // The phone's own state
@@ -853,6 +1024,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         photoAccess.value = roll.access()
         watchBattery()
         watchNetworks()
+        watchSystem()
+        away()
+        // Before the first welcome: it says what is lacking.
+        checkHealth()
         refresh()
     }
 }
