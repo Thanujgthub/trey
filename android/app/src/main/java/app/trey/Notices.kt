@@ -75,6 +75,13 @@ class Notices(private val context: Context) {
         manager.notify(item.id, 1, note.build())
     }
 
+    fun capture(scan: Boolean) {
+        val intent = Intent(context, CaptureActivity::class.java).putExtra(CaptureActivity.SCAN, scan)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val title = if (scan) "Laptop wants a scan" else "Laptop wants a photo"
+        manager.notify("capture", 3, build(title, "Tap to take it").setContentIntent(open(intent)).setTimeoutAfter(60_000).build())
+    }
+
     /** One for a whole batch: the reason is mostly the same. */
     fun failed(item: BarItem) {
         manager.notify(item.thing, 2, build(item.name, item.status(true, System.currentTimeMillis())).build())

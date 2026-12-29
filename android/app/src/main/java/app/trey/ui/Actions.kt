@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import app.trey.BarItem
+import app.trey.CaptureActivity
 import app.trey.Kind
 import app.trey.TreyBar
 
@@ -34,9 +35,11 @@ fun openItem(context: Context, item: BarItem): String? = when (item.kind) {
     }
 }
 
-fun copyItem(context: Context, item: BarItem): String? {
-    context.getSystemService(ClipboardManager::class.java)
-        .setPrimaryClip(ClipData.newPlainText("Trey", item.text.orEmpty()))
+fun copyItem(context: Context, item: BarItem) = copyText(context, item.text.orEmpty())
+
+fun copyText(context: Context, text: String): String? {
+    // Labelled so, Trey does not take it for something new to send.
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Trey", text))
     // From 13 on the system says it itself.
     return if (Build.VERSION.SDK_INT < 33) "Copied" else null
 }
@@ -57,6 +60,10 @@ fun share(context: Context, set: List<BarItem>): String? {
     }
     return start(context, Intent.createChooser(send, null))
 }
+
+/** The camera, for a photo or a scan of a page that goes to the laptop. */
+fun capture(context: Context, scan: Boolean): String? =
+    start(context, Intent(context, CaptureActivity::class.java).putExtra(CaptureActivity.SCAN, scan))
 
 fun start(context: Context, intent: Intent): String? {
     // The bar at the edge is no screen of its own.

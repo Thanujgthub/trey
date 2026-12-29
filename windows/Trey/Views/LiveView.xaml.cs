@@ -18,6 +18,9 @@ public partial class LiveView : UserControl
     /// <summary>It holds a code or something copied on the phone: nothing for a shared screen.</summary>
     internal bool Hidden => isCode || hidden;
 
+    /// <summary>Windows does not keep the bar out of a shared screen, so what is hidden must not be readable. Set before showing.</summary>
+    internal bool Masked;
+
     internal LiveView(Island bar)
     {
         InitializeComponent();
@@ -25,14 +28,18 @@ public partial class LiveView : UserControl
         Ui.Name(CopyIt, Words.Copy, true);
         Ui.Name(OpenIt, Words.Open, true);
         Ui.Name(ShowIt, Words.Show, true);
-        OpenIt.Click += (_, _) => { if ((item?.Path ?? item?.Text) is string it) Os.Open(it); };
+        OpenIt.Click += (_, _) =>
+        {
+            if (item?.Path is string file) Os.Open(file);
+            else if (item?.Text is string link) Os.OpenWebUrl(link);
+        };
         ShowIt.Click += (_, _) => { if (item?.Path is string p) Os.ShowInFolder(p); };
         CopyIt.Click += (_, _) => bar.CopyCode();
         Act.Click += (_, _) => act?.Invoke();
         Background = Brushes.Transparent;
         Ui.Draggable(this, () =>
         {
-            var paths = picture is string file && File.Exists(file) ? [file] : ItemChip.Paths(set.Where(i => i.State == ItemState.Done));
+            var paths = picture is string file && File.Exists(file) ? [file] : ItemChip.Named(set.Where(i => i.State == ItemState.Done));
             if (paths.Count > 0) bar.DragOut(this, paths, (Well.Background as ImageBrush)?.ImageSource as BitmapSource);
         });
     }
@@ -50,9 +57,11 @@ public partial class LiveView : UserControl
         if (note is not null)
         {
             (name, sub) = (note.Title, note.Sub ?? "");
-            if (note.Thumb is byte[] thumb) Picture(thumb, note.Path);
-            else Icon(note.Fail ? "TriangleAlert" : "Clipboard", note.Fail ? "Fail" : "Ink");
-            if (note.Copy is { } copy) button = (Words.Copy, copy);
+            bool masked = Masked && hidden && !note.Fail;
+            if (masked && note.Thumb is null && sub.Length > 0) sub = Words.Private;
+            if (!masked && note.Thumb is { Length: > 0 } thumb) Picture(thumb, note.Path);
+            else Icon(note.Fail ? "TriangleAlert" : note.Icon ?? (note.Thumb is null ? "Clipboard" : "Image"), note.Fail ? "Fail" : "Ink");
+            if (note.Act is { } press) button = (note.Label, press);
         }
         else if (rings)
         {
@@ -129,7 +138,7 @@ public partial class LiveView : UserControl
         Icon("KeyRound", "Ink");
         var digits = Words.Code(code.Code);
         var from = string.Join(", ", new[] { code.From, code.App }.Where(s => s.Length > 0));
-        Title.Text = digits;
+        Title.Text = Masked ? Words.Dots(code.Code) : digits;
         Sub.Text = failed ? $"{Words.CouldNotCopy}. {Words.ClipboardBusy}" : from;
         Sub.Foreground = Ui.Brush(failed ? "Fail" : "Ink2");
         Sub.Visibility = Visibility.Visible;

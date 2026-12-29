@@ -19,6 +19,15 @@ fun rest(size: SideSize) = when (size) {
     SideSize.Large -> Shape(12f, 104f, 9f, 6f)
 }
 
+/** Snoozed by a flick: hardly there. */
+val tucked = Shape(3f, 40f, 2f, 1f)
+
+/** While the keyboard is open. */
+val typing = Shape(3f, 48f, 2f, 2f)
+
+/** Something is dragged somewhere: the bar shows it takes it, and stays out of the way. */
+val peek = Shape(10f, 92f, 8f, 5f)
+
 fun line(size: SideSize) = when (size) {
     SideSize.Small -> 2f to 22f
     SideSize.Medium -> 2f to 28f

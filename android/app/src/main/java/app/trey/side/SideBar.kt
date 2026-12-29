@@ -1,5 +1,6 @@
 package app.trey.side
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -16,6 +17,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import android.view.DragEvent
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -28,11 +30,13 @@ import app.trey.Direction
 import app.trey.ItemState
 import app.trey.Kind
 import app.trey.LinkState
+import app.trey.LiveBar
 import app.trey.R
 import app.trey.Side
 import app.trey.TreyBar
 import app.trey.ui.Thumbs
 import app.trey.ui.allowed
+import app.trey.ui.capture
 import app.trey.ui.fraction
 import app.trey.ui.icon
 import app.trey.ui.isPrivate
@@ -54,6 +58,16 @@ import java.lang.ref.Reference
 
 private const val ASKED = "copyingAsked"
 
+private const val SNOOZE = 10 * 60_000L
+private const val MUTE = 15 * 60_000L
+private const val TWICE = 10_000L
+
+/** A note that waited longer than this for the keyboard to close is no news any more. */
+private const val PATIENCE = 30_000L
+
+/** While the keyboard is open the bar stays this high up at least, as a part of the screen. */
+private const val ABOVE_KEYS = 0.3f
+
 /** The bar at the edge of the phone, over every app. Lives as long as the service it is made with. */
 class SideBar(private val context: Context, private val bar: TreyBar) {
     fun start() {
@@ -73,6 +87,19 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         scope.launch { combine(bar.items, bar.link) { items, _ -> items }.collect(::news) }
         scope.launch { bar.ringing.collect { show() } }
         scope.launch { bar.copied.collect { handle?.flash() } }
+        (bar as? LiveBar)?.let { live ->
+            scope.launch {
+                live.captureAsk.collect { ask ->
+                    if (ask == null || System.currentTimeMillis() - ask.at > PATIENCE) return@collect
+                    val (title, icon) = if (ask.scan) "Laptop wants a scan" to R.drawable.ic_scan_line
+                    else "Laptop wants a photo" to R.drawable.ic_camera
+                    say(Note(title, "Tap to take it", icon), 8000, tap = {
+                        live.captureAsk.value = null
+                        capture(window, ask.scan)
+                    })
+                }
+            }
+        }
         scope.launch {
             bar.health.collect {
                 if (it.copying != Copying.Ask) copyAsk = false
@@ -104,6 +131,38 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private var fullScreen = false
     private var heldAt: Float? = null
     private var heldSide: Side? = null
+
+    private var typing = false
+
+    // 0 is where the owner left it, 1 is out of the keyboard's way.
+    private var lift = 0f
+    private var glide: ValueAnimator? = null
+
+    private var snoozedUntil = 0L
+    private var snooze: Job? = null
+    private val tucked get() = System.currentTimeMillis() < snoozedUntil
+
+    private var mutedUntil = 0L
+    private var dismissed = 0L
+
+    private fun typing(on: Boolean) {
+        if (typing == on) return
+        typing = on
+        glide?.cancel()
+        glide = ValueAnimator.ofFloat(lift, if (on) 1f else 0f).setDuration(180).apply {
+            addUpdateListener {
+                lift = it.animatedValue as Float
+                handle?.reposition()
+            }
+            start()
+        }
+        handle?.settle()
+        if (!on) {
+            val wait = waiting ?: return
+            waiting = null
+            if (System.currentTimeMillis() - wait.at < PATIENCE) say(wait.note, wait.ms, wait.set, wait.tap)
+        }
+    }
 
     private fun windowContext(): Context {
         if (Build.VERSION.SDK_INT < 30) return context
@@ -170,6 +229,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         params = layout(1, 1)
         if (Build.VERSION.SDK_INT >= 30) {
             view.setOnApplyWindowInsetsListener { _, insets ->
+                typing(insets.isVisible(WindowInsets.Type.ime()))
                 full(!insets.isVisible(WindowInsets.Type.statusBars()))
                 insets
             }
@@ -191,6 +251,12 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         handle?.let { runCatching { wm.removeViewImmediate(it) } }
         handle = null
         fullScreen = false
+        // Without the handle nobody hears that the keyboard closed.
+        glide?.cancel()
+        lift = 0f
+        typing = false
+        heldAt = null
+        heldSide = null
     }
 
     private fun full(on: Boolean) {
@@ -214,7 +280,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     @SuppressLint("RtlHardcoded")
     fun layout(width: Int, height: Int) = LayoutParams(
         width, height, LayoutParams.TYPE_APPLICATION_OVERLAY,
-        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        // ALT_FOCUSABLE_IM beside NOT_FOCUSABLE: the window stands with the keyboard and never takes its input.
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_ALT_FOCUSABLE_IM or LayoutParams.FLAG_NOT_TOUCH_MODAL or
             LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
     ).apply {
@@ -233,8 +300,20 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private fun centre(half: Float): Float {
         val height = screenSize.second.toFloat()
         val (top, bottom) = safe
-        val wanted = heldAt ?: (bar.prefs.value.sideAt * height)
+        val saved = bar.prefs.value.sideAt * height
+        val wanted = heldAt ?: (saved + (minOf(saved, ABOVE_KEYS * height) - saved) * lift)
         return wanted.coerceIn(top + half, maxOf(top + half, height - bottom - half))
+    }
+
+    private fun restHalf() = (rest(bar.prefs.value.sideSize).let { it.length / 2 + it.s }) * window.resources.displayMetrics.density
+
+    /** Keeps the bar's new place, [centre] in pixels. */
+    private fun place(centre: Float, side: Side) {
+        val height = screenSize.second.toFloat()
+        val (top, bottom) = safe
+        val half = restHalf()
+        val kept = centre.coerceIn(top + half, maxOf(top + half, height - bottom - half))
+        bar.update(bar.prefs.value.copy(side = side, sideAt = kept / height))
     }
 
     private val host = object : Handle.Host {
@@ -255,13 +334,40 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         override val right get() = this@SideBar.right
         override val reduced get() = !android.animation.ValueAnimator.areAnimatorsEnabled()
         override val away get() = fullScreen
+        override val swipeOpen get() = bar.prefs.value.swipeOpen
+        override val typing get() = this@SideBar.typing
+        override val tucked get() = this@SideBar.tucked
+
+        override fun snooze() {
+            snoozedUntil = System.currentTimeMillis() + SNOOZE
+            this@SideBar.snooze?.cancel()
+            this@SideBar.snooze = scope?.launch {
+                delay(SNOOZE)
+                wake()
+            }
+            handle?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            clearNote()
+            handle?.settle()
+        }
+
+        override fun wake() {
+            snoozedUntil = 0
+            this@SideBar.snooze?.cancel()
+            show()
+            handle?.settle()
+        }
+
+        override fun dismissNote() {
+            if (bar.ringing.value) return
+            val now = System.currentTimeMillis()
+            // Twice in a row: quiet for a while, not for good.
+            if (now - dismissed < TWICE) mutedUntil = now + MUTE
+            dismissed = now
+            clearNote()
+        }
 
         override fun prepare() {
             panel().prepare()
-        }
-
-        override fun forget() {
-            panel?.forget()
         }
 
         override fun pull(p: Float) {
@@ -277,20 +383,28 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             panel?.open()
         }
 
-        override fun held(y: Float, x: Float) {
-            heldAt = y
-            heldSide = if (x > screenSize.first / 2) Side.Right else Side.Left
+        override fun held(centre: Float, x: Float) {
+            heldAt = centre
+            val width = screenSize.first
+            // Not at the middle: it must not flutter between the edges there.
+            heldSide = when {
+                x > width * 0.6f -> Side.Right
+                x < width * 0.4f -> Side.Left
+                else -> heldSide ?: bar.prefs.value.side
+            }
             handle?.settle()
         }
 
         override fun placed() {
             val y = heldAt
             val side = heldSide
-            if (y != null && side != null) {
-                val height = screenSize.second.toFloat()
-                val half = (rest(bar.prefs.value.sideSize).length / 2) * window.resources.displayMetrics.density
-                bar.update(bar.prefs.value.copy(side = side, sideAt = centre(half) / height))
-            }
+            if (y != null && side != null) place(y, side)
+            heldAt = null
+            heldSide = null
+            handle?.settle()
+        }
+
+        override fun revert() {
             heldAt = null
             heldSide = null
             handle?.settle()
@@ -307,6 +421,11 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         }
 
         override fun tapNote(): Boolean {
+            tap?.let {
+                clearNote()
+                it()
+                return true
+            }
             if (noteIsCopyAsk) {
                 clearNote()
                 bar.askCopying()
@@ -331,6 +450,9 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
         override fun dragStarted(event: DragEvent): Boolean {
             if (ownDrag || event.localState != null || fullScreen) return false
+            // Words dragged while writing are only being moved.
+            val types = event.clipDescription
+            if (this@SideBar.typing && types != null && (0 until types.mimeTypeCount).all { types.getMimeType(it).startsWith("text/") }) return false
             panel?.closeNow()
             return true
         }
@@ -367,6 +489,13 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             ownDrag = true
         }
 
+        override val typing get() = this@SideBar.typing
+        override val screenWidth get() = screenSize.first
+
+        override fun moved(centre: Float, right: Boolean) {
+            place(centre, if (right) Side.Right else Side.Left)
+        }
+
         override fun claim() = this@SideBar.claim()
     }
 
@@ -391,6 +520,13 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private var note: Note? = null
     private var noteJob: Job? = null
+
+    // What a tap on the note does, when it is not about a thing that arrived.
+    private var tap: (() -> Unit)? = null
+
+    private class Waiting(val note: Note, val ms: Long, val set: List<BarItem>?, val tap: (() -> Unit)?, val at: Long)
+
+    private var waiting: Waiting? = null
     private var arrivedSet: List<BarItem>? = null
     private val arrived get() = arrivedSet?.lastOrNull()
     private var picture: Pair<Uri, android.graphics.Bitmap>? = null
@@ -413,16 +549,16 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             val fromLaptop = set.first().direction == Direction.FromLaptop
             if (failed) unseen = true
             when {
-                failed -> tell(set, 4000)
-                fromLaptop -> tell(set, 4000, arrived = true)
-                key in mine -> tell(set, 2000, line = "On your laptop")
+                failed -> tell(set, 3000)
+                fromLaptop -> tell(set, 3000, arrived = true)
+                key in mine -> tell(set, 1200, line = "On your laptop")
             }
         }
         show()
     }
 
     private fun tell(set: List<BarItem>, ms: Long, arrived: Boolean = false, line: String? = null) {
-        if (panel?.isOpen == true) return
+        if (panel?.isOpen == true || tucked || System.currentTimeMillis() < mutedUntil) return
         val item = set.first()
         val failed = set.any { it.state == ItemState.Failed }
         say(
@@ -434,6 +570,9 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             scope?.launch {
                 val image = Thumbs.load(context.contentResolver, uri, 160)?.asAndroidBitmap() ?: return@launch
                 picture = uri to image
+                waiting?.takeIf { it.note.title == set.title() }?.let {
+                    waiting = Waiting(it.note.copy(picture = image), it.ms, it.set, it.tap, it.at)
+                }
                 if (note?.title == set.title()) {
                     note = note?.copy(picture = image)
                     show()
@@ -444,9 +583,15 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private fun say(line: String, ms: Long = 3000) = say(Note(line, "", R.drawable.ic_laptop), ms)
 
-    private fun say(next: Note, ms: Long, set: List<BarItem>? = null) {
+    private fun say(next: Note, ms: Long, set: List<BarItem>? = null, tap: (() -> Unit)? = null) {
+        // Not over somebody's typing: once the keyboard is gone.
+        if (typing) {
+            waiting = Waiting(next, ms, set, tap, System.currentTimeMillis())
+            return
+        }
         noteJob?.cancel()
         note = next
+        this.tap = tap
         arrivedSet = set
         picture = null
         noteJob = scope?.launch {
@@ -459,6 +604,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private fun clearNote() {
         noteJob?.cancel()
         note = null
+        tap = null
         arrivedSet = null
         copyAsk = false
         show()
@@ -475,7 +621,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             note = when {
                 bar.ringing.value -> Note("Your laptop is looking for this phone", "", R.drawable.ic_bell_ring, button = "Stop")
                 note != null -> note
-                copyAsk -> Note("Copying is off", "Tap to allow it", R.drawable.ic_clipboard_paste)
+                copyAsk -> Note(if (bar.prefs.value.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off", "Tap to allow it", R.drawable.ic_clipboard_paste)
                 else -> null
             },
             light = if (unseen) Light.Fail else if (connected) Light.Live else Light.Off,
@@ -490,13 +636,15 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
                 panel?.closeNow()
                 return
             }
+            (bar as? LiveBar)?.expireQuiet()
+            handle?.settle()
             val asked = store.getInt(ASKED, 0)
-            if (bar.health.value.copying != Copying.Ask || !bar.prefs.value.clipboardToLaptop || asked >= 3 || handle == null) return
+            if (bar.health.value.copying != Copying.Ask || !(bar.prefs.value.clipboardToLaptop || bar.prefs.value.sideBar) || asked >= 3 || handle == null) return
             store.edit().putInt(ASKED, asked + 1).apply()
             copyAsk = true
             show()
             scope?.launch {
-                delay(8000)
+                delay(5000)
                 copyAsk = false
                 show()
             }

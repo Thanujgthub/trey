@@ -7,6 +7,10 @@ internal sealed class Entry
     public string Mime { get; set; } = "";
     public string Dir { get; set; } = "";
     public long Mtime { get; set; }
+    public bool Inbox { get; set; }
+    // Deliberately transient. A resumed download must never overwrite a later clipboard.
+    internal long? CaptureAt;
+    internal CancellationToken CaptureLink;
     public int BatchN { get; set; }
 
     /// <summary>Received folder the partial file was started in.</summary>
@@ -25,12 +29,15 @@ internal sealed class Entry
     public void DeletePartial(Store store)
     {
         if (Item is { Direction: Direction.FromPhone, State: not ItemState.Done } && PartFolder is { } folder)
-            store.TryDelete(Path.Combine(Transfers.PartialFolder(folder), Item.Id));
+            store.TryDelete(Path.Combine(Transfers.PartialFolder(folder), Item.Id + ".part"));
     }
 }
 
+internal sealed record PendingFiles(string Batch, string[] Paths, string? PeerPin);
+
 internal sealed class ItemsFile
 {
+    public List<PendingFiles> Pending { get; set; } = [];
     public List<Entry> Items { get; set; } = [];
 
     /// <summary>Shot id to the file it was kept as, oldest first.</summary>
@@ -48,6 +55,8 @@ internal sealed class ItemList
     readonly TreyEngine _engine;
     readonly Lock _gate = new(), _writing = new();
     readonly List<Entry> _entries;
+    readonly List<PendingFiles> _pending;
+    string? _owner;
     readonly Dictionary<string, Entry> _byId = [];
     readonly OrderedDictionary<string, string> _kept;
     readonly List<string> _owed;
@@ -57,17 +66,79 @@ internal sealed class ItemList
     public ItemList(TreyEngine engine)
     {
         _engine = engine;
+        _owner = engine.Peer?.Pin;
         var file = engine.Store.Load<ItemsFile>("items.json") ?? new ItemsFile();
+        _pending = [.. (file.Pending ?? []).Where(p => p.PeerPin is null || p.PeerPin == engine.Peer?.Pin)];
         _kept = file.Kept ?? [];
         _owed = file.Owed ?? [];
         // Killed before items.json said so: that one is in its place already, it must not come twice.
         bool Arrived(BarItem i) => i.Direction == Direction.FromPhone && i.State is ItemState.Waiting or ItemState.Moving && engine.Store.IsDone(i.Id);
         _entries = [.. (file.Items ?? []).Where(e => e?.Item is { Id: not null, Name: not null } i && Wire.IsId(i.Id) && !Arrived(i) && _byId.TryAdd(i.Id, e))];
-        foreach (var e in _entries)
+        foreach (var e in _entries.ToArray())
         {
+            if (e.Item.PeerPin is { } pin && pin != engine.Peer?.Pin && e.Item.State != ItemState.Done)
+            {
+                Drop(e);
+                continue;
+            }
             var state = e.Item.State == ItemState.Moving ? ItemState.Waiting : e.Item.State;
-            e.Item = e.Item with { State = state, BytesPerSecond = 0, Thumb = LoadThumb(e.Item.Id) };
+            e.Item = e.Item with { PeerPin = e.Item.PeerPin ?? engine.Peer?.Pin, State = state, BytesPerSecond = 0, Thumb = LoadThumb(e.Item.Id) };
         }
+    }
+
+    public PendingFiles[] Pending { get { lock (_gate) return [.. _pending]; } }
+
+    public void Enqueue(PendingFiles send)
+    {
+        lock (_gate) _pending.Add(send);
+        Changed();
+    }
+    public bool PendingSend(PendingFiles send) { lock (_gate) return _pending.Contains(send); }
+    public void Expanded(PendingFiles send)
+    {
+        lock (_gate) _pending.Remove(send);
+        Changed();
+    }
+
+    public void SwitchPeer(string? pin)
+    {
+        lock (_gate)
+        {
+            var previous = _owner;
+            _owner = pin;
+            if (previous is not null)
+            {
+                _pending.Clear();
+                _owed.Clear();
+                _kept.Clear();
+                foreach (var e in _entries.Where(e => e.Item.State != ItemState.Done).ToArray()) Drop(e);
+            }
+            else if (pin is not null)
+            {
+                foreach (var e in _entries.Where(e => e.Item.PeerPin is null))
+                    e.Item = e.Item with { PeerPin = pin };
+                _snapshot = null;
+            }
+        }
+        Changed();
+    }
+
+    public void Pin(string id, bool pinned)
+    {
+        lock (_gate)
+        {
+            var thing = _byId.GetValueOrDefault(id)?.Item.Thing ?? id;
+            var group = _entries.Where(e => e.Item.Thing == thing).ToArray();
+            if (group.Length == 0 || group.All(e => e.Item.Pinned == pinned)) return;
+            if (pinned && _entries.Where(e => e.Item.Pinned).Select(e => e.Item.Thing).Distinct().Count() >= 4) return;
+            foreach (var e in group)
+            {
+                e.Item = e.Item with { Pinned = pinned };
+                Raise(e);
+            }
+            _snapshot = null;
+        }
+        Changed();
     }
 
     static bool Finished(Entry e) => e.Item.State is ItemState.Done or ItemState.Failed;
@@ -132,16 +203,24 @@ internal sealed class ItemList
 
     public string[] Owed() { lock (_gate) return [.. _owed]; }
 
-    public void DropOwed()
-    {
-        lock (_gate) _owed.Clear();
-        Changed();
-    }
-
     /// <summary>The owner stopped this thing or its batch.</summary>
     public bool Cancelled(string id, string? batch = null)
     {
         lock (_gate) return _owed.Contains(id) || batch is not null && _owed.Contains(batch);
+    }
+
+    // A changing source needs a new id. A simultaneous Forget must see either the
+    // old entry or its replacement, never a gap that could recreate an old send.
+    public bool Replace(Entry old, Entry next)
+    {
+        lock (_gate)
+        {
+            if (Find(old.Item.Id) != old || old.Item.PeerPin != _owner) return false;
+            Drop(old);
+            Owe(old.Item.Id);
+            Add(next);
+            return true;
+        }
     }
 
     public void Add(Entry entry)
@@ -154,10 +233,16 @@ internal sealed class ItemList
         }
         lock (_gate)
         {
+            if (entry.Item.PeerPin is { } pin && pin != _owner) return;
+            entry.Item = entry.Item with { PeerPin = _owner };
             // Stopped a moment ago.
             if (Cancelled(entry.Item.Id, entry.Item.Batch)) { _engine.Store.TryDelete(ThumbPath(entry.Item.Id)); return; }
             if (_byId.TryGetValue(entry.Item.Id, out var same)) _entries.Remove(same);
-            if (entry.Item.Batch is { } batch && _entries.Find(e => e.Item.Batch == batch) is { } mate) entry.Pace = mate.Pace;
+            if (entry.Item.Batch is { } batch && _entries.Find(e => e.Item.Batch == batch) is { } mate)
+            {
+                entry.Pace = mate.Pace;
+                if (mate.Item.Pinned && mate.Item.Thing == entry.Item.Thing) entry.Item = entry.Item with { Pinned = true };
+            }
             _byId[entry.Item.Id] = entry;
             _entries.Insert(0, entry);
             _snapshot = null;
@@ -219,8 +304,10 @@ internal sealed class ItemList
     /// <summary>Drops the oldest things, whole ones only. Thousands of files push out other big batches, not single photos.</summary>
     void Trim()
     {
-        var (things, files) = (0, 0);
-        foreach (var thing in _entries.GroupBy(e => e.Item.Thing).Where(g => g.All(Finished)).Skip(1).Select(g => g.ToArray()).ToArray())
+        var older = _entries.GroupBy(e => e.Item.Thing).Where(g => g.All(Finished)).Skip(1).ToArray();
+        var things = older.Count(g => g.Any(e => e.Item.Pinned));
+        var files = 0;
+        foreach (var thing in older.Where(g => !g.Any(e => e.Item.Pinned)).Select(g => g.ToArray()))
             if (things < ThingsKept - 1 && files + thing.Length <= FilesKept) (things, files) = (things + 1, files + thing.Length);
             else foreach (var entry in thing) Drop(entry);
     }
@@ -246,7 +333,7 @@ internal sealed class ItemList
             lock (_gate)
             {
                 Trim();
-                now = new ItemsFile { Items = [.. _entries], Kept = new(_kept), Owed = [.. _owed] };
+                now = new ItemsFile { Pending = [.. _pending], Items = [.. _entries], Kept = new(_kept), Owed = [.. _owed] };
             }
             _engine.Store.Save("items.json", now);
         }

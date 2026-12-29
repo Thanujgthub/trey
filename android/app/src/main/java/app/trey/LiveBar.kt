@@ -3,10 +3,12 @@ package app.trey
 import android.Manifest
 import android.app.AppOpsManager
 import android.app.Application
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -28,7 +30,9 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import app.trey.core.Batch
+import app.trey.core.LaptopStatus
 import app.trey.core.Offer
 import app.trey.core.Opened
 import app.trey.core.OutText
@@ -40,8 +44,12 @@ import app.trey.core.PhoneStatus
 import app.trey.core.Put
 import app.trey.core.Receive
 import app.trey.core.ShotInfo
+import app.trey.core.isValidWebUrl
 import app.trey.core.paymentApp
+import app.trey.core.shouldWriteFromLaptop
 import app.trey.ui.SENSITIVE
+import app.trey.ui.day
+import app.trey.ui.start
 import app.trey.ui.thing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +57,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +69,7 @@ import java.net.NetworkInterface
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 // The newest thing is always kept, however many files it is.
@@ -71,6 +81,18 @@ private const val THUMBS_PER_BATCH = 60
 private const val OUTBOX_LIMIT = 300L shl 20
 const val MAX_TEXT = 1_000_000
 private val MOBILE_PREFIXES = listOf("rmnet", "ccmni", "v4-", "clat", "dummy")
+private const val PINS = 4
+private const val CLIPS = 5
+private const val PASTED_KEPT = 4
+private const val CODE_KEPT = 60_000L
+
+// docs/PROTOCOL.md: an inbox note is at most 16 KiB of UTF-8.
+private const val MAX_NOTE = 16 * 1024
+
+/** What the laptop asks for that is no thing on the bar: a photo, or a scan of a page. */
+data class CaptureAsk(val scan: Boolean, val at: Long)
+
+private class Code(val key: String, val code: String, val from: String, val app: String, val at: Long)
 
 /** Bytes a second of one thing, however many files and pipes it is. */
 private class Pace {
@@ -106,6 +128,10 @@ private class Rec(
     var persisted: Boolean = false,
     val mtime: Long = 0,
     val batch: Batch? = null,
+    /** A text for the laptop's bar only, not for its clipboard. */
+    val note: Boolean = false,
+    /** A photo or scan just made, for the laptop's clipboard. */
+    val capture: Boolean = false,
 ) {
     var pace = Pace()
 
@@ -119,6 +145,12 @@ private fun kindOf(mime: String) = when (mime.substringBefore('/')) {
     "video" -> Kind.Video
     "audio" -> Kind.Audio
     else -> Kind.File
+}
+
+private fun cut(text: String, bytes: Int): String {
+    var short = text.take(bytes)
+    while (short.toByteArray().size > bytes) short = short.dropLast(maxOf(1, (short.toByteArray().size - bytes) / 3))
+    return if (short.lastOrNull()?.isHighSurrogate() == true) short.dropLast(1) else short
 }
 
 private fun isLink(text: String): Boolean {
@@ -143,6 +175,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private val server by lazy { PhoneServer(this, Keys.identity { if (store.peer != null) forgetPeer() }) }
 
     private val power = context.getSystemService(PowerManager::class.java)
+    private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "trey:transfer").apply { setReferenceCounted(false) }
@@ -153,6 +186,12 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         "trey:transfer",
     ).apply { setReferenceCounted(false) }
     private val multicast = wifi.createMulticastLock("trey:pairing").apply { setReferenceCounted(false) }
+
+    /** What the laptop put on this clipboard, as far as Trey knows it is still there. Main thread. */
+    var held: String? = null
+
+    // One count for texts and pictures from the laptop: a picture that took long never lands on something newer.
+    private val clipSeq = AtomicLong()
 
     /** True while MainActivity is in front: what arrives then needs no notification, what arrived before no longer. */
     @Volatile var front = false
@@ -182,6 +221,22 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override val sideAway = MutableStateFlow(false)
     override val copied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ringing = MutableStateFlow(false)
+    override val recentClips = MutableStateFlow(emptyList<ClipItem>())
+    override val quietUntil = MutableStateFlow(store.quietUntil)
+    override val laptopInfo = MutableStateFlow(LaptopInfo())
+    val captureAsk = MutableStateFlow<CaptureAsk?>(null)
+
+    val quiet get() = quietUntil.value > System.currentTimeMillis()
+
+    // A code that came while the laptop was not there, for a minute, in memory only.
+    @Volatile private var lateCode: Code? = null
+
+    /** What this phone can do beyond version 1.2, docs/PROTOCOL.md section 5. */
+    private val features by lazy {
+        listOfNotNull(
+            "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state".takeIf { hasNoteListener(context) }, "media-lock",
+        )
+    }
 
     /** Hidden by the owner until shown again. */
     val sideHidden = MutableStateFlow(store.sideHidden)
@@ -251,9 +306,13 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             text = text("text"),
             batch = text("batch"),
             of = json.optInt("of", 1),
+            pinned = json.optBoolean("pinned"),
         )
         val batch = item.batch?.let { Batch(it, json.optInt("n"), item.of) }
-        return Rec(item, text("copy")?.let(::File), json.optBoolean("persisted"), json.optLong("mtime"), batch)
+        return Rec(
+            item, text("copy")?.let(::File), json.optBoolean("persisted"), json.optLong("mtime"), batch,
+            json.optBoolean("note"), json.optBoolean("capture"),
+        )
     }
 
     private fun json(rec: Rec): JSONObject = rec.item.let { item ->
@@ -263,6 +322,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             .put("why", item.why).put("uri", item.uri?.toString()).put("mime", item.mime).put("text", item.text)
             .put("batch", item.batch).put("n", rec.batch?.n).put("of", item.of)
             .put("copy", rec.copy?.path).put("persisted", rec.persisted).put("mtime", rec.mtime)
+            .put("pinned", item.pinned).put("note", rec.note).put("capture", rec.capture)
     }
 
     private fun <T> edit(save: Boolean = true, block: () -> T): T {
@@ -278,7 +338,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private fun trim() {
         var files = 0
         val extra = synchronized(lock) {
-            recs.groupBy { it.item.thing }.values.filter { set -> set.all { it.over } }.drop(1).filterIndexed { i, set ->
+            recs.groupBy { it.item.thing }.values.filter { set -> set.all { it.over && !it.item.pinned } }.drop(1).filterIndexed { i, set ->
                 val keep = i < THINGS_KEPT - 1 && files + set.size <= FILES_KEPT
                 if (keep) files += set.size
                 !keep
@@ -302,6 +362,8 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     }
 
     private fun add(rec: Rec) = edit {
+        // The same thing again, with more of it: it stays pinned.
+        if (recs.any { it.item.id == rec.item.id && it.item.pinned }) rec.item = rec.item.copy(pinned = true)
         recs.removeAll { it.item.id == rec.item.id }
         rec.item.batch?.let { batch -> recs.firstOrNull { it.item.batch == batch }?.let { rec.pace = it.pace } }
         recs.add(0, rec)
@@ -383,17 +445,17 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.write()
     }
 
-    private fun recOf(id: String, taken: Taken, batch: Batch?): Rec {
+    private fun recOf(id: String, taken: Taken, batch: Batch?, capture: Boolean = false): Rec {
         val item = BarItem(
             id, Direction.ToLaptop, kindOf(taken.mime), taken.name, System.currentTimeMillis(),
             if (taken.why == null) ItemState.Waiting else ItemState.Failed,
             size = taken.size, why = taken.why, uri = taken.uri, mime = taken.mime, batch = batch?.id, of = batch?.of ?: 1,
         )
-        return Rec(item, taken.copy, taken.persisted, taken.mtime, batch)
+        return Rec(item, taken.copy, taken.persisted, taken.mtime, batch, capture = capture)
     }
 
-    private fun offer(id: String, taken: Taken, batch: Batch?) {
-        val rec = recOf(id, taken, batch)
+    private fun offer(id: String, taken: Taken, batch: Batch?, capture: Boolean = false) {
+        val rec = recOf(id, taken, batch, capture)
         add(rec)
         if (taken.why == null) {
             val offer = offerOf(rec)
@@ -408,7 +470,20 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         val item = rec.item
         val thumb = if ((rec.batch?.n ?: 1) > THUMBS_PER_BATCH) null else thumbs[item.id]
             ?: outbox.thumb(item.uri, rec.copy, item.mime.orEmpty())?.also { thumbs[item.id] = it }
-        return Offer(item.id, item.name, item.mime ?: "application/octet-stream", item.size, rec.mtime, thumb, rec.batch)
+        return Offer(
+            item.id, item.name, item.mime ?: "application/octet-stream", item.size, rec.mtime, thumb, rec.batch,
+            how = if (rec.capture) "capture" else null,
+            // One that waited long would take the place of what was copied there since.
+            paste = rec.capture && System.currentTimeMillis() - item.at < 60_000,
+        )
+    }
+
+    /** A photo or scan just made, for the laptop's clipboard. [file] moves into the outbox. */
+    fun sendCapture(file: File, name: String, mime: String) {
+        copier.execute {
+            val id = newId("s")
+            offer(id, outbox.adopt(id, file, name, mime), null, capture = true)
+        }
     }
 
     override fun sendText(text: String) {
@@ -419,8 +494,106 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         val id = newId("t")
         val body = text.take(MAX_TEXT)
         add(Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting)))
+        remember(body, fromLaptop = false)
         server { text(OutText(id, body)) }
         return id
+    }
+
+    private fun noteHow() = if ("text-inbox" in laptopInfo.value.features) "inbox" else "share"
+
+    override fun sendNote(text: String) {
+        val id = newId("t")
+        val body = cut(text, MAX_NOTE)
+        add(Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting), note = true))
+        remember(body, fromLaptop = false)
+        server { text(OutText(id, body, noteHow())) }
+    }
+
+    private fun remember(text: String, fromLaptop: Boolean) {
+        // Nothing gathers while the screen is off, locked or quiet: it was emptied then.
+        if (text.isBlank() || quiet || !power.isInteractive || keyguard.isKeyguardLocked) return
+        val clip = ClipItem(newId("k"), text, isLink(text), fromLaptop, System.currentTimeMillis())
+        recentClips.update { old -> (listOf(clip) + old.filter { it.text != text }).take(CLIPS) }
+    }
+
+    override fun openLinkOnLaptop(url: String): Boolean {
+        val link = url.trim()
+        if (!has("link-open") || !isValidWebUrl(link)) return false
+        server { openLink(link) }
+        return true
+    }
+
+    private fun has(feature: String) = link.value == LinkState.Connected && feature in laptopInfo.value.features
+
+    override fun laptopCommand(cmd: String) {
+        if (has("media-lock") && laptopInfo.value.canControl) server { laptopCmd(cmd) }
+    }
+
+    /** A call rings here, continues, or stopped. Never kept. */
+    fun call(on: Boolean, from: String, app: String, active: Boolean = on) {
+        if (has("call-state")) server { this.call(on, from, app, active) }
+    }
+
+    override fun pin(id: String, pinned: Boolean) {
+        edit {
+            val these = recs.filter { it.item.id == id || it.item.batch == id }
+            if (pinned && recs.filter { it.item.pinned }.distinctBy { it.item.thing }.size >= PINS) return@edit
+            these.forEach { it.item = it.item.copy(pinned = pinned) }
+        }
+    }
+
+    override fun setQuiet(durationMs: Long) {
+        val ms = durationMs.coerceIn(0, 24 * 3_600_000L)
+        val until = if (ms > 0) System.currentTimeMillis() + ms else 0
+        quietUntil.value = until
+        store.quietUntil = until
+        if (ms > 0) recentClips.value = emptyList()
+        main.post {
+            main.removeCallbacks(quietOver)
+            if (ms > 0) main.postDelayed(quietOver, ms)
+            away()
+        }
+        server { statusChanged() }
+    }
+
+    private val quietOver = Runnable { expireQuiet() }
+
+    /** The timer above does not count while the phone sleeps, so this is asked again when it wakes. */
+    fun expireQuiet() {
+        if (quietUntil.value != 0L && !quiet) setQuiet(0)
+    }
+
+    override fun saveToGallery(id: String, done: (String?) -> Unit) {
+        work.execute {
+            val item = find(id)?.item
+            val uri = item?.uri
+            val mime = item?.mime.orEmpty()
+            val saved = uri != null && mime.startsWith("image/") && runCatching { toGallery(uri, item.name, mime) }.isSuccess
+            main.post { done(if (saved) "Saved in Pictures/Trey" else "Could not save this file") }
+        }
+    }
+
+    private fun toGallery(from: Uri, name: String, mime: String) {
+        val resolver = context.contentResolver
+        if (from.authority == MediaStore.AUTHORITY) {
+            val there = resolver.query(from, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)
+                ?.use { it.moveToFirst() && it.getString(0).orEmpty().startsWith("Pictures/Trey") }
+            if (there == true) return
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fitName(name))
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Trey/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val row = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException("insert refused")
+        try {
+            resolver.openInputStream(from)!!.use { input -> resolver.openOutputStream(row)!!.use { input.copyTo(it) } }
+            resolver.update(row, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) {
+            resolver.delete(row, null, null)
+            throw e
+        }
     }
 
     override fun sendSecret(text: String): Boolean {
@@ -468,12 +641,26 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     /** A code found in the notification [key]. Messaging apps post the same one again and again. */
     fun code(key: String, code: String, from: String, app: String) {
-        if (!prefs.value.codesOnLaptop || link.value != LinkState.Connected) return
-        server {
-            val now = SystemClock.elapsedRealtime()
-            codes.values.removeAll { now - it > 10 * 60_000L }
-            val once = "$key $code"
-            if (once !in codes && code(code, from, app)) codes[once] = now
+        if (!prefs.value.codesOnLaptop || quiet) return
+        val found = Code(key, code, from, app, SystemClock.elapsedRealtime())
+        if (link.value == LinkState.Connected) send(found) else lateCode = found
+    }
+
+    private fun send(found: Code) = server {
+        val now = SystemClock.elapsedRealtime()
+        codes.values.removeAll { now - it > 10 * 60_000L }
+        val once = "${found.key} ${found.code}"
+        if (once !in codes && code(found.code, found.from, found.app)) codes[once] = now
+        else return@server
+        if (lateCode === found) lateCode = null
+    }
+
+    /** The laptop says after the welcome whether it wants codes, so this tries a little later, and once more. */
+    private fun sendLateCode() {
+        for (wait in longArrayOf(1500, 5000)) {
+            control.schedule({
+                lateCode?.takeIf { SystemClock.elapsedRealtime() - it.at < CODE_KEPT && !quiet }?.let(::send)
+            }, wait, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -486,7 +673,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     }
 
     fun away() {
-        sideAway.value = sideHidden.value || inFront || ear.front?.let(::paymentApp) == true
+        sideAway.value = sideHidden.value || inFront || quiet || ear.front?.let(::paymentApp) == true
     }
 
     /** Safe from any thread. A changed one is told to the laptop at once. */
@@ -576,7 +763,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
                 recs.add(0, rec)
             }
             val text = item.text
-            if (text != null) server { text(OutText(new, text)) } else {
+            if (text != null) server { text(OutText(new, text, if (rec.note) noteHow() else "share")) } else {
                 val offer = offerOf(rec)
                 server { offer(offer) }
             }
@@ -620,9 +807,15 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         server { statusChanged() }
     }
 
+    /** Android drops broadcasts while the screen is off: held while the pairing screen or the search for the laptop needs them. */
+    private fun listenForLaptop() = synchronized(multicast) {
+        if (pairingOpen || store.peer != null && link.value == LinkState.Searching) multicast.acquire()
+        else if (multicast.isHeld) multicast.release()
+    }
+
     override fun openPairing() {
         pairingOpen = true
-        multicast.acquire()
+        listenForLaptop()
         server {
             start()
             openPairing()
@@ -631,7 +824,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun closePairing() {
         pairingOpen = false
-        multicast.release()
+        listenForLaptop()
         pairing.value = Pairing.Closed
         server {
             closePairing()
@@ -664,6 +857,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.peer = peer
         laptop.value = peer.name
         link.value = LinkState.Searching
+        listenForLaptop()
         main.post {
             startLink()
             ear.sync()
@@ -675,6 +869,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.peer = null
         laptop.value = null
         link.value = LinkState.Unpaired
+        listenForLaptop()
+        recentClips.value = emptyList()
+        laptopInfo.value = LaptopInfo()
+        captureAsk.value = null
+        lateCode = null
         val dropped = edit {
             val theirs = recs.filter { it.item.direction == Direction.FromLaptop || it.item.state != ItemState.Done }
             recs.removeAll(theirs.toSet())
@@ -685,6 +884,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.dropCancels()
         removeShortcut(context)
         main.post {
+            held = null
             ringer.stop()
             ear.stop()
             checkHealth()
@@ -695,12 +895,12 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
                 if (!pairingOpen) server.stop()
                 main.post { if (store.peer == null) LinkService.stop(context) }
             }
-        }, 1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }, 1500, TimeUnit.MILLISECONDS)
     }
 
     override fun status() = PhoneStatus(
         battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses() ?: addresses.value,
-        lacks(),
+        lacks(), features, (quietUntil.value - System.currentTimeMillis()).coerceAtLeast(0),
     )
 
     /** What the owner wants and the system does not allow yet. */
@@ -722,7 +922,19 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         .filter { it.item.text == null && it.item.uri != null && wanted(it) }
         .map(::offerOf)
 
-    override fun waitingTexts(): List<OutText> = waiting().mapNotNull { rec -> rec.item.text?.let { OutText(rec.item.id, it) } }
+    /** Core asks on every new link, also one that replaces the old one: the cancels go along. */
+    override fun waitingTexts(): List<OutText> {
+        store.cancels().forEach { id -> server { cancel(id) } }
+        val now = System.currentTimeMillis()
+        val how = noteHow()
+        return waiting().mapNotNull { rec ->
+            rec.item.text?.let {
+                val stale = now - rec.item.at > 60_000
+                if (rec.note) OutText(rec.item.id, it, how, old = how != "inbox" && stale)
+                else OutText(rec.item.id, it, old = stale)
+            }
+        }
+    }
 
     override fun open(id: String, offset: Long): Opened {
         touch()
@@ -787,7 +999,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     private fun shrinkOutbox() {
         var total = recs.sumOf { if (it.copy != null) it.item.size else 0 }
-        for (rec in recs.filter { it.copy != null && it.item.state == ItemState.Done }.sortedBy { it.item.at }) {
+        for (rec in recs.filter { it.copy != null && it.item.state == ItemState.Done && !it.item.pinned }.sortedBy { it.item.at }) {
             if (total <= OUTBOX_LIMIT) return
             outbox.delete(rec.copy!!)
             total -= rec.item.size
@@ -819,11 +1031,18 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun linkChanged(connected: Boolean) {
         if (connected) {
-            main.post { ear.connected() }
+            main.post {
+                held = null
+                ear.connected()
+            }
             link.value = LinkState.Connected
-            store.cancels().forEach { id -> server { cancel(id) } }
+            listenForLaptop()
+            sendLateCode()
         } else {
             link.value = if (store.peer == null) LinkState.Unpaired else LinkState.Searching
+            // Its battery and player are not known any more.
+            laptopInfo.value = LaptopInfo()
+            listenForLaptop()
             edit {
                 recs.filter { it.item.state == ItemState.Moving }
                     .forEach { it.item = it.item.copy(state = ItemState.Waiting, bytesPerSecond = 0) }
@@ -875,7 +1094,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun saved(put: Put, mime: String, uri: Uri, name: String) {
         val rec = incoming(put, mime, ItemState.Done, put.size, uri = uri, name = name)
-        if (!front) notices.arrived(rec.item) {
+        if (!front && !quiet) notices.arrived(rec.item) {
             synchronized(lock) { recs.map { it.item }.filter { it.thing == rec.item.thing && it.state == ItemState.Done } }
         }
     }
@@ -886,37 +1105,95 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         if (!front) notices.failed(rec.item)
     }
 
-    override fun text(id: String, text: String, how: String, secret: Boolean) {
+    override fun text(id: String, text: String, how: String, secret: Boolean) = text(id, text, how, secret, old = false)
+
+    override fun text(id: String, text: String, how: String, secret: Boolean, old: Boolean) {
         if (store.finished(id) != null) return
+        // A note and a text that waited long stay off the clipboard. Quiet suppresses passive laptop copies.
         // A private one never comes by itself: somebody pasted it for this phone.
-        if (secret || prefs.value.clipboardFromLaptop) main.post {
-            val clip = ClipData.newPlainText("Trey", text)
-            if (secret) clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
-            onClipboard(clip)
+        val allowWrite = (secret || (prefs.value.clipboardFromLaptop && !(quiet && how == "copy")))
+        if (allowWrite && shouldWriteFromLaptop(text, secret, old, how, held = null, earHears = false)) {
+            val seq = clipSeq.incrementAndGet()
+            main.post { if (seq == clipSeq.get()) write(text, secret, old, how) }
         }
-        if (how != "share") return
+        if (!secret && !(quiet && how == "copy")) remember(text, fromLaptop = true)
+        if (how != "share" && how != "inbox") return
         val rec = Rec(textItem(id, text.take(MAX_TEXT), Direction.FromLaptop, ItemState.Done))
         add(rec)
         store.finish(id, "")
-        if (!front) notices.arrived(rec.item) { emptyList() }
+        if (!front && !quiet) notices.arrived(rec.item) { emptyList() }
     }
 
-    private fun onClipboard(clip: ClipData) {
-        ear.wrote()
-        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+    /** Not again while it is still there: every write makes keyboards offer it as new. */
+    private fun write(text: String, secret: Boolean, old: Boolean, how: String) {
+        if (!shouldWriteFromLaptop(text, secret, old, how, held, ear.hears)) return
+        val clip = ClipData.newPlainText("Trey", text)
+        if (secret) clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+        val written = onClipboard(clip)
+        held = text.takeIf { written && !secret }
     }
+
+    private fun onClipboard(clip: ClipData): Boolean {
+        ear.wrote()
+        return runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }.isSuccess
+    }
+
+    override fun linkOpen(id: String, url: String): Boolean {
+        if (!isValidWebUrl(url)) return false
+        if (store.finished(id) != null) return true
+        val uri = Uri.parse(url.trim()).normalizeScheme()
+        // On the bar like a link that was sent, under the host's name: a tap opens it.
+        val item = textItem(id, url.trim(), Direction.FromLaptop, ItemState.Done).copy(name = uri.host.orEmpty())
+        add(Rec(item))
+        store.finish(id, "")
+        main.post {
+            if (prefs.value.autoOpenLinks && inFront && !quiet) {
+                start(context, Intent(Intent.ACTION_VIEW, uri))
+            } else if (!front && !quiet) {
+                notices.arrived(item) { emptyList() }
+            }
+        }
+        return true
+    }
+
+    override fun quietSet(ms: Long) = setQuiet(ms)
+
+    override fun captureAsked(scan: Boolean) {
+        captureAsk.value = CaptureAsk(scan, System.currentTimeMillis())
+        if (!front && !quiet) notices.capture(scan)
+    }
+
+    override fun laptopStatus(status: LaptopStatus) {
+        laptopInfo.update {
+            it.copy(
+                battery = status.battery, charging = status.charging, media = status.media, playing = status.playing,
+                title = status.title, muted = status.muted, canControl = status.canControl,
+            )
+        }
+    }
+
+    override fun peerFeatures(features: Set<String>) = laptopInfo.update { it.copy(features = features) }
 
     override fun picture(data: ByteArray, mime: String) {
-        if (!prefs.value.clipboardFromLaptop) return
+        if (!prefs.value.clipboardFromLaptop || quiet) return
+        val seq = clipSeq.incrementAndGet()
         work.execute {
             runCatching {
                 val folder = File(context.cacheDir, "pasted").apply { mkdirs() }
                 // A new name each time, so no app shows the one before from its cache.
                 val file = File(folder, "${UUID.randomUUID()}.${if (mime == "image/png") "png" else "jpg"}")
                 file.writeBytes(data)
-                folder.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                // The ones before may still be pasted somewhere.
+                folder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(PASTED_KEPT)?.forEach { it.delete() }
                 val clip = ClipData.newUri(context.contentResolver, "Trey", outbox.uriOf(file))
-                main.post { onClipboard(clip) }
+                main.post {
+                    if (seq != clipSeq.get()) return@post
+                    onClipboard(clip)
+                    held = null
+                }
+                if (prefs.value.saveLaptopPictures) {
+                    toGallery(Uri.fromFile(file), "From laptop ${day(System.currentTimeMillis(), "yyyy-MM-dd HH.mm.ss")}.${file.extension}", mime)
+                }
             }.onFailure { log("picture: ${it.javaClass.simpleName}") }
         }
     }
@@ -997,6 +1274,15 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             override fun onLost(network: Network) = soon()
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = soon()
         }
+        // A hotspot and a cable are no networks of the phone's own, so Android tells of them like this.
+        val tethering = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                main.removeCallbacks(networkChanged)
+                main.postDelayed(networkChanged, 1500)
+            }
+        }
+        val states = IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED").apply { addAction("android.hardware.usb.action.USB_STATE") }
+        ContextCompat.registerReceiver(context, tethering, states, ContextCompat.RECEIVER_EXPORTED)
         // VPNs too: Tailscale is one of the lanes.
         val all = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
         runCatching { connectivity.registerNetworkCallback(all, callback) }
@@ -1018,6 +1304,16 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
             .mapNotNull { it.hostAddress }
     }.getOrNull()
 
+    private fun watchScreen() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) recentClips.value = emptyList() else expireQuiet()
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        context.registerReceiver(receiver, filter)
+    }
+
     // Last: the callbacks registered here may use anything above.
     init {
         restore()
@@ -1025,6 +1321,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         watchBattery()
         watchNetworks()
         watchSystem()
+        watchScreen()
+        // Quiet from before Trey was stopped.
+        if (quiet) main.postDelayed(quietOver, quietUntil.value - System.currentTimeMillis()) else expireQuiet()
+        listenForLaptop()
         away()
         // Before the first welcome: it says what is lacking.
         checkHealth()

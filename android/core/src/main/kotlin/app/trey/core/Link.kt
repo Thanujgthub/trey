@@ -2,11 +2,31 @@ package app.trey.core
 
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Semaphore
 
-/** The sending side of one link: everything is written by its one sender thread, in order. */
+private val FAST_TYPES = setOf(
+    "pong",
+    "code",
+    "call",
+    "cancel",
+    "link.open",
+    "quiet.set",
+    "capture.ask",
+    "laptop.cmd",
+)
+
+internal fun isFastFrame(json: JSONObject): Boolean {
+    val t = json.optString("t")
+    return t in FAST_TYPES || (t == "text" && json.optString("how") == "copy")
+}
+
+/** The sending side of one link: everything is written by its one sender thread, fastQueue strictly before queue. */
 internal class Link(val conn: Conn, private val log: (String) -> Unit) {
-    private val queue = LinkedBlockingQueue<() -> JSONObject?>()
+    internal val fastQueue = ConcurrentLinkedQueue<() -> JSONObject?>()
+    internal val queue = ConcurrentLinkedQueue<() -> JSONObject?>()
+    private val items = Semaphore(0)
+    private val sentCancels = HashSet<String>()
 
     @Volatile var ended = false
         private set
@@ -20,16 +40,42 @@ internal class Link(val conn: Conn, private val log: (String) -> Unit) {
     /** Camera roll queries and waiting offers, so a slow one does not delay `pong`. */
     val slow = serialExecutor("trey-shots")
 
-    fun send(json: JSONObject) = post { json }
+    /** Returns true the first time [id] is marked as sent on this link. */
+    @Synchronized
+    fun markCancelSent(id: String): Boolean = sentCancels.add(id)
+
+    fun send(json: JSONObject) {
+        if (isFastFrame(json)) postFast { json } else post { json }
+    }
+
+    fun sendFast(json: JSONObject) = postFast { json }
+
+    fun postFast(item: () -> JSONObject?) {
+        if (!ended) {
+            fastQueue.add(item)
+            items.release()
+        }
+    }
 
     fun post(item: () -> JSONObject?) {
-        if (!ended) queue.add(item)
+        if (!ended) {
+            queue.add(item)
+            items.release()
+        }
     }
+
+    internal fun pollNext(): (() -> JSONObject?)? = fastQueue.poll() ?: queue.poll()
 
     fun start() {
         daemon("trey-send") {
             while (!ended) {
-                val item = queue.take()
+                try {
+                    items.acquire()
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (ended) break
+                val item = pollNext() ?: continue
                 try {
                     val json = item() ?: continue
                     if (!ended && !conn.send(json)) log("frame too big, dropped")
@@ -45,6 +91,6 @@ internal class Link(val conn: Conn, private val log: (String) -> Unit) {
 
     fun end() {
         ended = true
-        queue.add { null }
+        items.release()
     }
 }

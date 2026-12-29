@@ -14,7 +14,7 @@ var received = Path.GetFullPath(After("--out") ?? Path.Combine(data, "received")
 var sayYes = args.Contains("--yes");
 Console.OutputEncoding = Console.InputEncoding = new UTF8Encoding(false);
 
-await using var trey = new TreyEngine(new TreyOptions(data, After("--name") ?? "FAKE-LAPTOP", "fake-1.0.0", received)
+await using var trey = new TreyEngine(new TreyOptions(data, After("--name") ?? "FAKE-LAPTOP", "1.3.0", received)
 {
     OnlyEndpoints = After("--only") is { } only ? [IPEndPoint.Parse(only)] : null,
     PhoneApk = After("--apk"),
@@ -49,14 +49,16 @@ void Item(BarItem i)
     Say("item", new
     {
         i.Id, Direction = i.Direction.ToString(), Kind = i.Kind.ToString(), State = i.State.ToString(), i.Name, i.Size, i.Done, i.BytesPerSecond, i.Why, i.Path, i.Text,
-        Thumb = i.Thumb?.Length ?? 0, i.Batch,
+        Thumb = i.Thumb?.Length ?? 0, i.Batch, i.Pinned,
         Sha256 = i is { State: ItemState.Done, Direction: Direction.FromPhone, Path: { } p } && File.Exists(p) ? Hash(p) : null,
     });
 }
 
-object PhoneNow() => new { State = trey.Phone.State.ToString(), trey.Phone.Name, trey.Phone.Battery, trey.Phone.Charging, Lane = trey.Phone.Lane.ToString(), trey.Phone.HasShots, trey.Phone.Trouble, trey.Phone.App, Lacks = trey.Phone.Lacks.ToString(), trey.Phone.Rings };
+object PhoneNow() => new { State = trey.Phone.State.ToString(), trey.Phone.Name, trey.Phone.Battery, trey.Phone.Charging, Lane = trey.Phone.Lane.ToString(), trey.Phone.HasShots, trey.Phone.Trouble, trey.Phone.App, Lacks = trey.Phone.Lacks.ToString(), trey.Phone.Rings, trey.Phone.Features, trey.Phone.QuietForMs, Calling = trey.Phone.Call is not null };
 
 trey.PhoneChanged += () => Say("phone", PhoneNow());
+trey.LinkArrived += url => Say("link", new { url });
+trey.PhoneCommandArrived += command => Say("command", new { command });
 trey.ItemChanged += Item;
 trey.ItemRemoved += id => Say("removed", new { id });
 trey.ClipboardArrived += (text, secret) => Say("clipboard", new { text, secret });
@@ -78,7 +80,7 @@ void RunSetup()
     }
     trey.Setup.Run();
 }
-trey.PictureArrived += p => Say("picture", new { path = p.Path, bytes = new FileInfo(p.Path).Length, screenshot = p.Screenshot });
+trey.PictureArrived += p => Say("picture", new { path = p.Path, bytes = new FileInfo(p.Path).Length, screenshot = p.Screenshot, capture = p.Capture, pdf = p.IsPdf });
 trey.CodeArrived += c => Say("code", new { code = c.Code, from = c.From, app = c.App });
 trey.Setup.Changed += () =>
 {
@@ -121,6 +123,13 @@ while (await Console.In.ReadLineAsync() is { } line)
         case "no": trey.AnswerPairing(false); break;
         case "send": trey.SendFiles(rest.Split('|', StringSplitOptions.TrimEntries)); break;
         case "text": trey.SendText(rest); break;
+        case "note": trey.SendNote(rest); break;
+        case "open": trey.OpenLinkOnPhone(rest); break;
+        case "quiet" when long.TryParse(rest, out var duration): trey.SetPhoneQuiet(duration); break;
+        case "capture": trey.RequestPhoneCapture(rest == "scan"); break;
+        case "pin": trey.Pin(rest, true); break;
+        case "unpin": trey.Pin(rest, false); break;
+        case "control": trey.Update(trey.Settings with { AllowPhoneControl = rest == "on" }); break;
         case "copy": trey.MirrorClipboard(rest); break;
         case "secret": trey.SendSecret(rest); break;
         case "shots": foreach (var s in trey.Shots) Say("shot", new { s.Id, s.Name, s.Mime, s.Size, taken = s.Taken, s.Width, s.Height, video = s.Length.TotalMilliseconds, thumb = s.Thumb.Length }); break;

@@ -11,7 +11,9 @@ internal sealed class Link(TreyEngine engine)
 {
     readonly SemaphoreSlim _wake = new(0, 1);
     readonly SemaphoreSlim _write = new(1, 1);
-    Session? _session;
+    volatile Session? _session;
+    sealed record Hint(Peer Peer, IPEndPoint Address);
+    volatile Hint? _hint;
     long _searchingSince = Environment.TickCount64;
     long _sweptAt = long.MinValue;
 
@@ -20,10 +22,13 @@ internal sealed class Link(TreyEngine engine)
         public readonly Conn Conn = conn;
         public readonly CancellationTokenSource Dead = new();
         public readonly long Born = Environment.TickCount64;
+        public long WritingUntil;
         public long LastSent = Environment.TickCount64, LastReceived = Environment.TickCount64;
     }
 
-    public bool Connected => _session is not null;
+    public bool Connected => _session is { } s && !s.Dead.IsCancellationRequested && s.Conn.Pin == engine.Peer?.Pin;
+    public CancellationToken Lifetime => _session?.Dead.Token ?? new CancellationToken(true);
+    public bool Fresh => _session is { } s && Connected && Environment.TickCount64 - s.LastReceived <= Options.PokeStale.TotalMilliseconds;
     public Target? Target => _session?.Conn.Target;
     TreyOptions Options => engine.Options;
 
@@ -32,21 +37,42 @@ internal sealed class Link(TreyEngine engine)
         try { _wake.Release(); } catch (SemaphoreFullException) { }
     }
 
-    public void NetworkChanged()
+    public void Heard(Peer peer, IPEndPoint address)
     {
-        _sweptAt = long.MinValue;
-        _searchingSince = Environment.TickCount64;
-        // Whatever came a moment ago came over the old network.
-        if (_session is { } s) engine.Run(() => PingAsync(s, Options.PokeWait));
+        if (Connected) return;
+        _hint = new Hint(peer, address);
         Wake();
     }
 
-    public void Drop() => _session?.Dead.Cancel();
-
-    /// <summary>The owner is doing something: make sure the link really is alive.</summary>
-    public void Poke()
+    public void ResetSearch()
     {
-        if (_session is { } s && Environment.TickCount64 - s.LastReceived > Options.PokeStale.TotalMilliseconds)
+        _sweptAt = long.MinValue;
+        _searchingSince = Environment.TickCount64;
+    }
+
+    public void NetworkChanged()
+    {
+        ResetSearch();
+        Probe(force: true);
+        Wake();
+    }
+
+    public void Drop()
+    {
+        _hint = null;
+        _session?.Dead.Cancel();
+    }
+
+    public void Poke() => Probe(force: false);
+
+    void Probe(bool force)
+    {
+        if (_session is not { } s || s.Dead.IsCancellationRequested) return;
+        var age = Environment.TickCount64 - s.LastReceived;
+        if (age > 62_000 || s.Conn.Target.Serial is null && s.Conn.LocalAddress is { } local &&
+            !IPAddress.IsLoopback(local) && !Net.Nics().Any(n => n.Address.Equals(local)))
+            s.Dead.Cancel();
+        else if (force || age > Options.PokeStale.TotalMilliseconds)
             engine.Run(() => PingAsync(s, Options.PokeWait));
     }
 
@@ -55,11 +81,13 @@ internal sealed class Link(TreyEngine engine)
         var asked = s.LastSent = Environment.TickCount64;
         if (!await WriteAsync(s, new JsonObject { ["t"] = "ping" })) return;
         await Task.Delay(wait, s.Dead.Token);
+        while (s.LastReceived < asked && Interlocked.Read(ref s.WritingUntil) > Environment.TickCount64)
+            await Task.Delay(wait, s.Dead.Token);
         if (s.LastReceived < asked) s.Dead.Cancel();
     }
 
-    public Task<bool> SendAsync(JsonObject message) =>
-        _session is { } s ? WriteAsync(s, message) : Task.FromResult(false);
+    public Task<bool> SendAsync(JsonObject message, CancellationToken? lifetime = null) =>
+        _session is { } s && s.Conn.Pin == engine.Peer?.Pin && (lifetime is null || lifetime == s.Dead.Token) ? WriteAsync(s, message) : Task.FromResult(false);
 
     async Task<bool> WriteAsync(Session s, JsonObject message)
     {
@@ -71,10 +99,18 @@ internal sealed class Link(TreyEngine engine)
             try
             {
                 // Enough for 20 KB/s.
-                limit.CancelAfter(TimeSpan.FromSeconds(10 + frame.Length / 20_000));
+                var timeout = TimeSpan.FromSeconds(10 + frame.Length / 20_000);
+                if (frame.Length > 64 << 10)
+                    Interlocked.Exchange(ref s.WritingUntil, Environment.TickCount64 + (long)timeout.TotalMilliseconds);
+                limit.CancelAfter(timeout);
                 await Wire.WriteAsync(s.Conn.Stream, frame, limit.Token);
             }
-            finally { _write.Release(); }
+            finally
+            {
+                if (frame.Length > 64 << 10)
+                    Interlocked.Exchange(ref s.WritingUntil, Environment.TickCount64 + (long)Options.PongWait.TotalMilliseconds);
+                _write.Release();
+            }
             s.LastSent = Environment.TickCount64;
             return true;
         }
@@ -121,6 +157,7 @@ internal sealed class Link(TreyEngine engine)
             hello.CancelAfter(TimeSpan.FromSeconds(10));
             await Wire.WriteAsync(conn.Stream, engine.Open("link"), hello.Token);
             var first = await Wire.ReadAsync(conn.Stream, hello.Token);
+            if (engine.Peer?.Pin != conn.Pin) return TimeSpan.Zero;
             if (first.Str("t") == "refuse")
             {
                 var why = first.Str("why");
@@ -129,11 +166,12 @@ internal sealed class Link(TreyEngine engine)
             }
             if (first.Str("t") != "welcome") return Options.RoundGap;
 
+            s.LastReceived = Environment.TickCount64;
             _session = s;
             // Forgotten while the phone was answering.
             if (engine.Peer?.Pin != conn.Pin) return TimeSpan.Zero;
             welcomed = true;
-            engine.OnWelcome(first, conn.Target);
+            engine.OnWelcome(first, conn.Target, conn.Pin);
             var keepAlive = KeepAliveAsync(s, cancel.Token);
             try
             {
@@ -141,7 +179,7 @@ internal sealed class Link(TreyEngine engine)
                 {
                     var message = await Wire.ReadAsync(conn.Stream, cancel.Token, () => s.LastReceived = Environment.TickCount64);
                     s.LastReceived = Environment.TickCount64;
-                    try { engine.OnMessage(message); }
+                    try { engine.OnMessage(message, conn.Pin); }
                     catch (Exception e) { engine.Store.Log("message", e); }
                 }
             }
@@ -153,10 +191,11 @@ internal sealed class Link(TreyEngine engine)
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or InvalidDataException or ObjectDisposedException && !stop.IsCancellationRequested)
         {
-            return welcomed && Environment.TickCount64 - s.Born > Options.RoundGap.TotalMilliseconds ? TimeSpan.Zero : Options.RoundGap;
+            return welcomed && Environment.TickCount64 - s.Born > Options.RoundGap.TotalMilliseconds ? TimeSpan.Zero : TimeSpan.FromMilliseconds(250);
         }
         finally
         {
+            s.Dead.Cancel();
             if (_session == s)
             {
                 _session = null;
@@ -183,8 +222,8 @@ internal sealed class Link(TreyEngine engine)
     /// <summary>One round: everything at once, the first pinned handshake wins.</summary>
     async Task<Conn?> RoundAsync(Peer peer, CancellationToken stop)
     {
-        using var round = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var winner = new TaskCompletionSource<Conn?>();
+        var round = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var winner = new TaskCompletionSource<Conn?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tried = new HashSet<Target>();
         var tasks = new List<Task>();
 
@@ -199,10 +238,12 @@ internal sealed class Link(TreyEngine engine)
             catch (Exception) { }
         }
 
+        var ports = Enumerable.Range(Net.FirstPort, Net.LastPort - Net.FirstPort + 1).Prepend(peer.Port).Distinct().ToArray();
+
         async Task Cable()
         {
             var serials = await engine.Net.AdbDevicesAsync(round.Token);
-            await Task.WhenAll(serials.Select(s => Try(Core.Target.Cable(s, peer.Port))));
+            await Task.WhenAll(serials.SelectMany(s => ports.Select(port => Try(Core.Target.Cable(s, port)))));
         }
 
         async Task Broadcast()
@@ -225,13 +266,10 @@ internal sealed class Link(TreyEngine engine)
             var all = new List<Task>();
             foreach (var nic in nics.Where(n => n.Gateways.Count > 0))
             {
-                var bytes = nic.Address.GetAddressBytes();
-                for (var last = 1; last < 255; last++)
+                foreach (var address in nic.Neighbors())
                 {
-                    var ip = new IPEndPoint(new IPAddress([bytes[0], bytes[1], bytes[2], (byte)last]), peer.Port);
-                    if (ip.Address.Equals(nic.Address)) continue;
                     await slots.WaitAsync(round.Token);
-                    all.Add(Quietly(ip));
+                    all.Add(Quietly(new IPEndPoint(address, peer.Port)));
                 }
             }
             await Task.WhenAll(all);
@@ -260,20 +298,29 @@ internal sealed class Link(TreyEngine engine)
         {
             var nics = Net.Nics();
             tasks.Add(Cable());
+            if (_hint is { } hint && hint.Peer == peer) tasks.Add(Try(Core.Target.Of(hint.Address)));
             foreach (var text in peer.Addresses.ToArray())
                 if (IPEndPoint.TryParse(text, out var ip)) tasks.Add(Try(Core.Target.Of(ip)));
             tasks.Add(Broadcast());
             foreach (var gateway in nics.SelectMany(n => n.Gateways).Distinct())
-                tasks.Add(Try(Core.Target.Of(new IPEndPoint(gateway, peer.Port))));
-            if (_sweptAt == long.MinValue || Environment.TickCount64 - _sweptAt > Options.SweepEvery.TotalMilliseconds) tasks.Add(Sweep(nics));
+                foreach (var port in ports) tasks.Add(Try(Core.Target.Of(new IPEndPoint(gateway, port))));
+            var sweepEvery = Away() ? TimeSpan.FromMinutes(10) : Options.SweepEvery;
+            if (_sweptAt == long.MinValue || Environment.TickCount64 - _sweptAt > sweepEvery.TotalMilliseconds) tasks.Add(Sweep(nics));
         }
 
         var all = Task.WhenAll(tasks);
         await Task.WhenAny(winner.Task, all);
         winner.TrySetResult(null);
-        await round.CancelAsync();
-        try { await all; } catch (Exception) { }
-        stop.ThrowIfCancellationRequested();
+        _ = Task.WhenAll(all, round.CancelAsync()).ContinueWith(t =>
+        {
+            _ = t.Exception;
+            round.Dispose();
+        }, TaskScheduler.Default);
+        if (stop.IsCancellationRequested)
+        {
+            if (await winner.Task is { } abandoned) await abandoned.Stream.DisposeAsync();
+            stop.ThrowIfCancellationRequested();
+        }
         return await winner.Task;
     }
 

@@ -21,13 +21,13 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     internal TimeSpan RoundGap { get; init; } = TimeSpan.FromSeconds(3);
     internal TimeSpan SlowGap { get; init; } = TimeSpan.FromSeconds(10);
     internal TimeSpan SlowAfter { get; init; } = TimeSpan.FromMinutes(2);
-    internal TimeSpan SweepEvery { get; init; } = TimeSpan.FromMinutes(10);
+    internal TimeSpan SweepEvery { get; init; } = TimeSpan.FromSeconds(30);
     internal TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(1.5);
     internal TimeSpan PingIdle { get; init; } = TimeSpan.FromSeconds(20);
-    internal TimeSpan PingAway { get; init; } = TimeSpan.FromSeconds(45);
+    internal TimeSpan PingAway { get; init; } = TimeSpan.FromSeconds(35);
     internal TimeSpan PongWait { get; init; } = TimeSpan.FromSeconds(8);
     internal TimeSpan PokeStale { get; init; } = TimeSpan.FromSeconds(5);
-    internal TimeSpan PokeWait { get; init; } = TimeSpan.FromSeconds(2);
+    internal TimeSpan PokeWait { get; init; } = TimeSpan.FromSeconds(3.5);
     internal TimeSpan VersionRetry { get; init; } = TimeSpan.FromSeconds(60);
     internal TimeSpan LaneTtl { get; init; } = TimeSpan.FromSeconds(10);
     internal TimeSpan LaneIdleTtl { get; init; } = TimeSpan.FromSeconds(60);
@@ -35,7 +35,7 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     internal TimeSpan PairTimeout { get; init; } = TimeSpan.FromSeconds(120);
     internal TimeSpan FindEvery { get; init; } = TimeSpan.FromSeconds(1.5);
     internal TimeSpan FoundTtl { get; init; } = TimeSpan.FromSeconds(6);
-    internal TimeSpan Debounce { get; init; } = TimeSpan.FromMilliseconds(700);
+    internal TimeSpan Debounce { get; init; } = TimeSpan.FromMilliseconds(150);
     internal TimeSpan RingFor { get; init; } = TimeSpan.FromSeconds(65);
     internal TimeSpan SetupEvery { get; init; } = TimeSpan.FromSeconds(1);
     internal TimeSpan PipeStall { get; init; } = TimeSpan.FromSeconds(30);

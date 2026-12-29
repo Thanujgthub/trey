@@ -30,6 +30,29 @@ data class BarItem(
     val batch: String? = null,
     /** How many things that move was about. */
     val of: Int = 1,
+    /** Held on the pinned shelf across scrolls and auto-close. */
+    val pinned: Boolean = false,
+)
+
+/** A non-secret text or link kept in RAM only for quick re-copying or sending. */
+data class ClipItem(
+    val id: String,
+    val text: String,
+    val isLink: Boolean,
+    val fromLaptop: Boolean,
+    val at: Long,
+)
+
+/** Latest battery, media, and remote-control capability state reported by the paired laptop. */
+data class LaptopInfo(
+    val battery: Int? = null,
+    val charging: Boolean = false,
+    val media: Boolean = false,
+    val playing: Boolean = false,
+    val title: String = "",
+    val muted: Boolean = false,
+    val canControl: Boolean = false,
+    val features: Set<String> = emptySet(),
 )
 
 /** A photo or video in this phone's camera roll. */
@@ -73,6 +96,12 @@ data class Prefs(
     /** Its centre, as a part of the screen's height. */
     val sideAt: Float = 0.4f,
     val sideSize: SideSize = SideSize.Medium,
+    /** Optional edge-swipe-to-open with a slim gesture exclusion (off by default so Android Back wins). */
+    val swipeOpen: Boolean = false,
+    /** Open incoming link.open URLs right away while Trey is in front and not quiet. */
+    val autoOpenLinks: Boolean = false,
+    /** Save incoming laptop clipboard pictures into Pictures/Trey automatically. */
+    val saveLaptopPictures: Boolean = false,
 )
 
 /** Whether Trey hears that something is copied in another app. */
@@ -127,11 +156,38 @@ interface TreyBar {
     /** This phone's local addresses, to type on the laptop when it does not find the phone by itself. */
     val addresses: StateFlow<List<String>>
 
+    /** Last 5 non-secret text/link clips in RAM only. Cleared on screen-off/lock and unpair. */
+    val recentClips: StateFlow<List<ClipItem>>
+
+    /** Epoch millis until timed quiet mode ends (0 when active). */
+    val quietUntil: StateFlow<Long>
+
+    /** Latest battery, media and capability state from the paired laptop. */
+    val laptopInfo: StateFlow<LaptopInfo>
+
     fun send(shots: List<Shot>)
 
     /** [taken] runs on the main thread once everything is read or copied. Until then the permission to read has to live. */
     fun send(uris: List<Uri>, mime: String? = null, taken: () -> Unit = {})
     fun sendText(text: String)
+
+    /** Send a note (`how:"inbox"`) straight to the laptop bar items without touching clipboards. */
+    fun sendNote(text: String)
+
+    /** Ask the paired laptop to open an HTTP(S) URL. False if invalid or unavailable. */
+    fun openLinkOnLaptop(url: String): Boolean
+
+    /** Pin or unpin an item/thing on the holding shelf (at most 4 pinned). */
+    fun pin(id: String, pinned: Boolean)
+
+    /** Timed quiet mode in ms (e.g. 900_000, 3_600_000, or 0 to resume). */
+    fun setQuiet(durationMs: Long)
+
+    /** Send a remote control command to the laptop: "play-pause", "next", "mute", "lock", "sleep". */
+    fun laptopCommand(cmd: String)
+
+    /** Save a received or clipboard image item into Pictures/Trey. */
+    fun saveToGallery(id: String, done: (String?) -> Unit = {})
 
     /** Text its app marks as private: only to the laptop's clipboard, never shown or kept. False when the laptop is away. */
     fun sendSecret(text: String): Boolean

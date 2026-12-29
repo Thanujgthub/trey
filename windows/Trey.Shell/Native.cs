@@ -7,6 +7,12 @@ internal static partial class Native
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MonitorInfo { public int Size; public Rect Monitor, Work; public uint Flags; }
+
+    [LibraryImport("user32", EntryPoint = "GetMonitorInfoW")] [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
     [LibraryImport("user32", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
     public static partial uint RegisterClipboardFormat(string name);
 
@@ -16,6 +22,20 @@ internal static partial class Native
     [LibraryImport("kernel32")] public static partial nuint GlobalSize(nint handle);
 
     [LibraryImport("gdi32")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DeleteObject(nint handle);
+
+    /// <summary>On a thread of its own that OLE and the shell can be used from.</summary>
+    public static Task<T> Sta<T>(Func<T> work)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { done.SetResult(work()); }
+            catch (Exception e) { done.SetException(e); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return done.Task;
+    }
 
     public static nint GlobalFrom(byte[] bytes)
     {

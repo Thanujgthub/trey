@@ -2,8 +2,10 @@ package app.trey.side
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import androidx.compose.animation.core.Animatable
@@ -58,6 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val WIDE = 304f
@@ -71,7 +74,14 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         /** The handle's shape right now: what the panel grows out of. */
         val shape: Shape
         val screenHeight: Int
+        val screenWidth: Int
         val safe: Pair<Int, Int>
+
+        /** The keyboard is open. */
+        val typing: Boolean
+
+        /** The panel was carried to [centre] pixels from the top, and is now at the [right] edge or not. */
+        fun moved(centre: Float, right: Boolean)
         fun centre(half: Float): Float
         fun layout(width: Int, height: Int): LayoutParams
 
@@ -117,6 +127,18 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private var moving: Job? = null
     private var leaving: Job? = null
     private var draggedOut = false
+    private var touching = false
+
+    // The handle is to go, and it has been asked to.
+    private var covering = false
+    private var covered = false
+
+    // Where a carry by the header started, and where the window was then.
+    private var downX = 0f
+    private var downY = 0f
+    private var downTop = 0
+    private var downRight = false
+    private var carried = false
 
     init {
         saved.performRestore(null)
@@ -138,7 +160,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         view.setContent { TreyTheme { Content() } }
     }
 
-    /** A finger came down on the handle: the window is added, unseen and untouchable, to be ready. */
+    /** The bar is being pulled or opened: the window is added, unseen and untouchable, to be ready. */
     fun prepare() {
         leaving?.cancel()
         asked++
@@ -150,6 +172,9 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val params = host.layout(((WIDE + 4) * density).roundToInt(), LayoutParams.WRAP_CONTENT)
         params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_TOUCHABLE
         params.title = "Trey open"
+        // Android 12 drops touches that go through a window more solid than this.
+        params.alpha = 0.8f
+        touching = false
         centre = host.centre(from.length / 2 * density)
         place(params, true)
         this.params = params
@@ -159,14 +184,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         opening++
     }
 
-    /** The finger left without pulling it open. */
-    fun forget() {
-        if (!isOpen && open.value == 0f) gone()
-    }
-
     private fun place(params: LayoutParams, centred: Boolean) {
         val (above, below) = host.safe
-        val wanted = if (centred) (centre - height / 2f).toInt() else top
+        // Out of the keyboard's way: as high as there is room.
+        val wanted = if (host.typing) above else if (centred) (centre - height / 2f).toInt() else top
         top = wanted.coerceIn(above, maxOf(above, host.screenHeight - below - height))
         params.y = top
     }
@@ -180,27 +201,41 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val params = params ?: return
         place(params, centred)
         if (added) view.post { if (added) runCatching { wm.updateViewLayout(view, params) } }
+        if (covering) cover()
     }
 
     private fun touchable(on: Boolean) {
         val view = view ?: return
         val params = params ?: return
+        touching = on
         params.flags = if (on) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
-        params.alpha = if (on || !draggedOut) 1f else 0f
+        // Untouchable and solid, it would swallow touches meant for the app under it.
+        params.alpha = if (on) 1f else if (draggedOut) 0f else 0.8f
         if (added) runCatching { wm.updateViewLayout(view, params) }
     }
 
     /** Two frames later the panel stands there and the handle can go. */
     private fun cover() {
-        if (drawn) return
         drawn = true
-        view?.postOnAnimation { view?.postOnAnimation { if (drawn) host.covering(true) } }
+        covering = true
+        // Not measured yet: it would leave no bar at all. Comes back here once it is.
+        if (covered || height == 0) return
+        covered = true
+        view?.postOnAnimation { view?.postOnAnimation { if (covered) host.covering(true) } }
+    }
+
+    private fun uncover() {
+        covering = false
+        covered = false
+        host.covering(false)
     }
 
     fun pull(p: Float) {
         if (!added) return
+        // Keeps a window that was on its way out.
+        asked++
         moving?.cancel()
-        if (!drawn) touchable(true)
+        if (!touching) touchable(true)
         cover()
         moving = scope.launch {
             open.snapTo(p)
@@ -211,6 +246,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     fun open() {
         if (!added) return
         isOpen = true
+        asked++
         leaving?.cancel()
         moving?.cancel()
         cover()
@@ -241,6 +277,8 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         if (!added) return
         isOpen = false
         moving?.cancel()
+        // At once: the app under it is the owner's again.
+        touchable(false)
         val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
         moving = scope.launch {
             if (reduced) {
@@ -259,18 +297,24 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     fun closeNow() {
         if (!added || draggedOut) return
         isOpen = false
+        asked++
         moving?.cancel()
         leaving?.cancel()
+        touchable(false)
+        uncover()
+        added = false
+        drawn = false
+        lifecycle.currentState = Lifecycle.State.CREATED
+        runCatching { wm.removeViewImmediate(view) }
         scope.launch {
             open.snapTo(0f)
             fade.snapTo(0f)
         }
-        gone()
     }
 
     private fun gone() {
         if (!added) return
-        host.covering(false)
+        uncover()
         val before = asked
         val remove = Runnable {
             // A finger that came back meanwhile keeps it.
@@ -291,7 +335,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         isOpen = false
         moving?.cancel()
         touchable(false)
-        host.covering(false)
+        uncover()
     }
 
     fun dragEnded() {
@@ -311,6 +355,44 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         viewModelStore.clear()
         recomposer.cancel()
         scope.cancel()
+    }
+
+    /** The header carries the whole panel. Screen coordinates: the window moves under the finger. */
+    @SuppressLint("RtlHardcoded")
+    private fun carry(event: MotionEvent): Boolean {
+        val view = view ?: return false
+        val params = params ?: return false
+        fun stand(y: Int, onRight: Boolean) {
+            val (above, below) = host.safe
+            top = y.coerceIn(above, maxOf(above, host.screenHeight - below - height))
+            right = onRight
+            params.y = top
+            params.gravity = Gravity.TOP or if (onRight) Gravity.RIGHT else Gravity.LEFT
+            if (added) runCatching { wm.updateViewLayout(view, params) }
+        }
+        val dx = event.rawX - downX
+        val dy = event.rawY - downY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                downTop = top
+                downRight = right
+                carried = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!carried && hypot(dx, dy) < ViewConfiguration.get(context).scaledTouchSlop) return true
+                carried = true
+                val far = host.screenWidth * 0.35f
+                stand(downTop + dy.toInt(), if (downRight) dx > -far else dx > far)
+            }
+            MotionEvent.ACTION_UP -> if (carried) {
+                centre = top + height / 2f
+                host.moved(centre, right)
+            }
+            MotionEvent.ACTION_CANCEL -> if (carried) stand(downTop, downRight)
+        }
+        return true
     }
 
     private fun sent() {
@@ -397,6 +479,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                         sent = ::sent,
                         takeBump = { scope.launch { bump.animateTo(4f, tween(90, easing = FastOutLinearInEasing)); bump.animateTo(0f, closeSpring()) } },
                         dragOut = ::dragOut,
+                        carry = ::carry,
                     )
                 }
             }

@@ -3,6 +3,7 @@ package app.trey
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import app.trey.core.Identity
+import java.security.GeneralSecurityException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -22,11 +23,17 @@ object Keys {
     fun identity(created: () -> Unit): Identity {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
         // The key store can fail for a moment, right after a restart for one. A new key would end the pairing.
+        var last: Exception? = null
         repeat(5) {
-            val read = runCatching { read(store) }
-            if (read.isSuccess) return read.getOrNull() ?: made(store, created)
-            Thread.sleep(1000)
+            try {
+                return read(store) ?: made(store, created)
+            } catch (e: Exception) {
+                last = e
+                Thread.sleep(1000)
+            }
         }
+        // Only a key that is really broken is replaced. Anything else may pass, and the next start tries again.
+        last?.takeIf { it !is GeneralSecurityException }?.let { throw it }
         runCatching { store.deleteEntry(ALIAS) }
         return made(store, created)
     }

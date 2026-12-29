@@ -27,8 +27,35 @@ static class Words
     public const string Shots = "Show phone photos", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
     public const string Autostart = "Start with Windows", AutostartSub = "Connects by itself after a restart";
     public const string Received = "Received files", Change = "Change", Forget = "Forget", Sure = "Sure?", Quit = "Quit";
-    public const string NothingToPaste = "Nothing to paste", CouldNotRead = "Could not read this", SaveFirst = "Save it as a file first", Gone = "Moved or deleted";
+    public const string NothingToPaste = "Nothing to paste", NothingSelected = "Nothing is selected", CouldNotRead = "Could not read this", SaveFirst = "Save it as a file first", Gone = "Moved or deleted";
     public const string CouldNotCopy = "Could not copy", ClipboardBusy = "Another app is using the clipboard";
+    public const string OpenOnPhone = "Open on phone", OpensOnPhone = "Opens on your phone", LinkFromPhone = "Link from your phone";
+    public const string PinHere = "Pin here", PinOnBar = "Pin on bar", Unpin = "Unpin", ShelfFull = "Four things are pinned already", UnpinOne = "Unpin one first";
+    public const string Clips = "Copied lately", NoClips = "What you copy shows up here", SendAsNote = "Send as note";
+    public const string WriteNote = "Write a note", NoteHint = "Write or dictate, Enter sends";
+    public const string TakePhoto = "Take photo on phone", ScanDocument = "Scan document on phone", WaitingCamera = "Waiting for phone camera", NoCamera = "The phone cannot do that now";
+    public const string Photo = "Photo", Scan = "Scan", ReadyAsFile = "Ready to paste as a file", PhotoFromPhone = "Photo from your phone", ScanFromPhone = "Scan from your phone";
+    public const string Quiet15 = "Quiet for 15 min", Quiet60 = "Quiet for 1 hour", EndQuiet = "End quiet";
+    public const string IncomingCall = "Incoming call", ChargeIt = "Time to charge it", BatteryFull = "The phone is fully charged", Unplug = "You can unplug it";
+    public const string CopySmaller = "Copy smaller", CouldNotShrink = "Could not make it smaller", GettingPhoto = "Getting the last photo";
+    public const string GoneOrLocked = "Moved, deleted or in use";
+    public const string AutoOpen = "Open links from the phone", AutoOpenSub = "In your browser, without asking first";
+    public const string PauseCalls = "Pause music for calls", PauseCallsSub = "It goes on after the call";
+    public const string Battery = "Battery of the phone", BatterySub = "Says when it is low or full";
+    public const string Follow = "Bar follows the pointer", FollowSub = "To the screen you are using";
+    public const string Shortcuts = "Shortcuts in every app", ShortcutsSub = "Alt+Shift with S send, P photo, T bar";
+    public const string ShortcutsTip = "Alt+Shift+S sends what is selected in Explorer, or what was copied\nAlt+Shift+P puts the phone's last photo on the clipboard\nAlt+Shift+T opens and closes the bar";
+    public const string Control = "Phone controls this laptop", ControlSub = "Music, sound, lock and sleep";
+
+    public static string LeftOut(int count) => count == 1 ? "1 file was left out" : $"{count} files were left out";
+    public static string BatteryLow(int percent) => $"The phone is at {percent}%";
+    public static string ShortcutsTaken(string letters) => $"Another app has Alt+Shift+{string.Join(" and ", letters.ToCharArray())}";
+    public static string ClipFrom(ClipItem clip) => (clip.From == Direction.FromPhone ? "On the phone, " : "Here, ") + Ago(clip.At);
+    public static string Caller(PhoneCall call) => string.Join(", ", new[] { call.From, call.App }.Where(s => s.Length > 0));
+
+    /// <summary>Of a web address, where it leads. In plain letters, so that no other alphabet can look like a name that is known.</summary>
+    public static string Site(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? Short(uri.IdnHost) : Link;
+
     public const string OnClipboard = "On the phone's clipboard", CouldNotSend = "Could not send this", Private = "••••••••";
 
     public const string OpenApp = "Open Trey", OpenTheWindow = "Open the window", ClipboardButton = "Clipboard", FilesButton = "Files";
@@ -166,7 +193,8 @@ static class Words
 
     public static string DropInfo(DropPeek p, LinkState link)
     {
-        var what = p.IsLink ? Link : p.IsText ? Text
+        var what = p.IsLink ? p.IsText ? Link : "Link or picture" : p.IsText ? Text
+            : p.Count == 0 ? "Files"
             : p.IsFolder ? p.Count == 1 ? "1 folder" : $"{p.Count} folders"
             : p.Bytes is long b ? $"{Files(p.Count)}, {Size(b)}"
             : p.Count == 1 ? Files(1) : $"{p.Count} things";
@@ -186,6 +214,9 @@ static class Words
     public static string Part(double part) => part.ToString("0%", CultureInfo.InvariantCulture);
     public static string Video(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     public static string Code(string code) => code.Length is 4 or 6 or 8 ? code.Insert(code.Length / 2, " ") : code;
+
+    /// <summary>For when Windows does not keep the bar out of a shared screen.</summary>
+    public static string Dots(string code) => string.Concat(Code(code).Select(c => c == ' ' ? ' ' : '•'));
 
     public static string Why(string? why, Direction direction) => why switch
     {

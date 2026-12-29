@@ -14,22 +14,30 @@ internal sealed record Target(IPEndPoint? Ip, string? Serial, int Port)
     public static Target Cable(string serial, int port) => new(null, serial, port);
 }
 
-internal sealed record Conn(SslStream Stream, CorkedStream Cork, Target Target, string Pin);
+internal sealed record Conn(SslStream Stream, CorkedStream Cork, Target Target, string Pin, Socket Socket, IPAddress? LocalAddress);
 
-internal sealed record Nic(IPAddress Address, IPAddress Mask, bool Wired, IReadOnlyList<IPAddress> Gateways)
+internal sealed record Nic(IPAddress Address, IPAddress Mask, bool Wired, IReadOnlyList<IPAddress> Gateways, bool Physical = false)
 {
-    static uint Bits(IPAddress a) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(a.GetAddressBytes());
-    public bool Holds(IPAddress other) => other.AddressFamily == AddressFamily.InterNetwork && (Bits(other) & Bits(Mask)) == (Bits(Address) & Bits(Mask));
+    internal static uint Bits(IPAddress a) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(a.GetAddressBytes());
+    public bool Holds(IPAddress other) => Bits(Mask) != 0 && other.AddressFamily == AddressFamily.InterNetwork && (Bits(other) & Bits(Mask)) == (Bits(Address) & Bits(Mask));
+    public IEnumerable<IPAddress> Neighbors()
+    {
+        var mask = Bits(Mask) | 0xFFFF_FC00u; // At most the local /22.
+        var mine = Bits(Address);
+        for (var ip = (mine & mask) + 1L; ip < (mine | ~mask); ip++)
+            if (ip != mine) yield return new IPAddress(IPAddress.HostToNetworkOrder((int)ip) & uint.MaxValue);
+    }
+
     public IPAddress Broadcast => new([.. Address.GetAddressBytes().Zip(Mask.GetAddressBytes(), (a, m) => (byte)(a | ~m))]);
 }
 
 /// <summary>Sockets: pinned TLS, the adb server, the interfaces.</summary>
-internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTimeout)
+internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTimeout, bool emulators = false)
 {
     public const int FirstPort = 28739, LastPort = 28747;
 
     /// <param name="pin">Required pin; null only while pairing or looking for a phone to pair.</param>
-    public async Task<Conn> ConnectAsync(Target target, string? pin, CancellationToken cancel)
+    public async Task<Conn> ConnectAsync(Target target, string? pin, CancellationToken cancel, bool probe = false)
     {
         var socket = target.Serial is null
             ? await TcpAsync(target.Ip!, connectTimeout, cancel)
@@ -39,7 +47,7 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            limit.CancelAfter(TimeSpan.FromSeconds(5));
+            limit.CancelAfter(TimeSpan.FromSeconds(probe ? 2.5 : 5));
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = "Trey",
@@ -49,7 +57,7 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
             }, limit.Token);
             var theirs = Identity.PinOf(tls.RemoteCertificate ?? throw new AuthenticationException("no certificate"));
             if (pin is not null && theirs != pin) throw new AuthenticationException("wrong pin");
-            return new Conn(tls, cork, target, theirs);
+            return new Conn(tls, cork, target, theirs, socket, (socket.LocalEndPoint as IPEndPoint)?.Address);
         }
         catch
         {
@@ -65,6 +73,10 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             limit.CancelAfter(timeout);
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
             await socket.ConnectAsync(to, limit.Token);
             return socket;
         }
@@ -113,12 +125,12 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
 
     /// <summary>Serials of devices on a cable.</summary>
     public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel) =>
-        [.. (await AdbListAsync(cancel)).Where(d => d.State == "device").Select(d => d.Serial)];
+        [.. (await AdbListAsync(cancel)).Where(d => d.State == "device" && (emulators || !d.Serial.StartsWith("emulator-", StringComparison.Ordinal))).Select(d => d.Serial)];
 
     /// <summary>What the adb server has on a cable, in whatever state.</summary>
     public async Task<IReadOnlyList<(string Serial, string State)>> AdbListAsync(CancellationToken cancel)
     {
-        if (!adb.Ready()) return [];
+        if (!await adb.ReadyAsync(cancel)) return [];
         try
         {
             using var socket = await AdbServerAsync(cancel);
@@ -173,14 +185,17 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp or (NetworkInterfaceType)53) continue;
                 var properties = nic.GetIPProperties();
                 var gateways = properties.GatewayAddresses.Select(g => g.Address)
                     .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any)).ToArray();
                 var wired = nic.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet;
+                var physical = (wired || nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
+                    && !nic.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
+                    && !nic.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
                 foreach (var u in properties.UnicastAddresses)
-                    if (u.Address.AddressFamily == AddressFamily.InterNetwork)
-                        list.Add(new Nic(u.Address, u.IPv4Mask, wired, gateways));
+                    if (u.Address.AddressFamily == AddressFamily.InterNetwork && !u.IPv4Mask.Equals(IPAddress.Any))
+                        list.Add(new Nic(u.Address, u.IPv4Mask, wired, gateways, physical));
             }
         }
         catch (NetworkInformationException) { }
@@ -191,7 +206,8 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
     {
         if (target.Serial is not null) return Lane.Cable;
         if (IPAddress.IsLoopback(target.Ip!.Address)) return Lane.Wifi;
-        var nic = nics.Where(n => n.Holds(target.Ip.Address)).OrderByDescending(n => n.Wired).FirstOrDefault();
+        var cgnat = (Nic.Bits(target.Ip.Address) & 0xFFC0_0000) == 0x6440_0000;
+        var nic = nics.Where(n => (!cgnat || n.Physical) && n.Holds(target.Ip.Address)).OrderByDescending(n => n.Wired).FirstOrDefault();
         return nic is null ? Lane.Remote : nic.Wired ? Lane.Wired : Lane.Wifi;
     }
 }

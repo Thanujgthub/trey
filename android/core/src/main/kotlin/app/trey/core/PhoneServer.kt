@@ -18,6 +18,12 @@ private const val MAX_UNOPENED = 16
 private const val MAX_PIPES = 8 // the laptop uses 4; broken ones may linger beside them
 private const val SHOTS_PER_FRAME = 10
 private const val MAX_PICTURE = 3_000_000
+private const val MAX_INBOX_BYTES = 16 shl 10
+private const val MAX_RECENT_CANCELS = 100
+private const val MAX_OFFER_BATCHES = 4096
+private const val LINK_DEDUPE_NS = 5L * 60L * 1_000_000_000L
+private val ALLOWED_QUIET_MS = setOf(0L, 900_000L, 3_600_000L)
+private val ALLOWED_LAPTOP_CMDS = setOf("play-pause", "next", "mute", "lock", "sleep")
 private val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 private val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
 
@@ -28,7 +34,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     private class Run(val server: ServerSocket) {
         val sockets = HashSet<Socket>()
         val unopened = LinkedHashSet<Socket>()
-        var pipes = 0
+        val pipeConns = HashSet<Conn>()
         var discovery: Discovery? = null
         var stopped = false
     }
@@ -43,16 +49,25 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
 
     private val context = identity.tlsContext()
     private val timer = timerExecutor()
+    private val control = serialExecutor("trey-ctrl")
     private val transfers = Transfers()
     private val pairing = Pairing(host, identity, timer, ::newPeer)
     private val seenTexts = LinkedHashSet<String>()
+    private val recentCancels = LinkedHashSet<String>()
+    private val offerBatches = LinkedHashMap<String, String>()
+    private val openedLinks = HashMap<String, Long>()
 
-    // Guards `link` and `reported`, and keeps linkChanged calls in order.
+    // Guards `link` and `reported`, and keeps linkChanged / peerFeatures / laptopStatus calls in order.
     private val linkLock = Any()
 
     @Volatile private var link: Link? = null
     @Volatile private var reported = false
     @Volatile private var run: Run? = null
+
+    internal var writeTimeoutMs: Long = DEFAULT_WRITE_TIMEOUT_MS
+    internal var nanoClock: () -> Long = System::nanoTime
+    internal val udpPort: Int get() = run?.discovery?.boundPort ?: 0
+    internal val activePipeCount: Int get() = run?.let { synchronized(it) { it.pipeConns.size } } ?: 0
 
     val boundPort: Int get() = run?.server?.localPort ?: 0
     val connected: Boolean get() = run != null && reported
@@ -81,7 +96,9 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             stopping.stopped = true
             close(stopping.server)
             stopping.sockets.forEach { close(it) }
+            stopping.pipeConns.clear()
         }
+        transfers.stopAll()
         pairing.closeScreen()
         dropCopy()
     }
@@ -103,19 +120,48 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     }
 
     fun offer(offer: Offer) {
+        rememberBatch(offer)
         link?.post { offerFrame(offer) }
     }
 
     fun text(text: OutText) {
-        link?.send(textFrame(text.id, text.text, "share"))
+        link?.send(outTextFrame(text))
     }
 
     /** False when there is no link: what is copied is never queued. */
     fun copy(text: String, secret: Boolean = false): Boolean {
         dropCopy()
         val current = link ?: return false
-        current.send(textFrame("c-${UUID.randomUUID()}", text, "copy", secret))
+        current.sendFast(textFrame("c-${UUID.randomUUID()}", text, "copy", secret))
         return true
+    }
+
+    /** Ask the paired laptop to open a validated HTTP(S) URL. */
+    fun openLink(url: String): Boolean = openLink("l-${UUID.randomUUID()}", url)
+
+    /** Ask the paired laptop to open a validated HTTP(S) URL under [id]. */
+    fun openLink(id: String, url: String): Boolean {
+        if (!isValidId(id) || !isValidWebUrl(url)) return false
+        val current = link ?: return false
+        current.sendFast(frame("link.open").put("id", id).put("url", url))
+        return true
+    }
+
+    /** Ephemeral incoming/ongoing call state: sent on fastQueue, never stored or logged. */
+    fun call(on: Boolean, from: String, app: String, active: Boolean = on) {
+        link?.sendFast(
+            frame("call")
+                .put("on", on)
+                .put("active", on || active)
+                .put("from", from.take(120))
+                .put("app", app.take(60)),
+        )
+    }
+
+    /** Remote media or lock/sleep command for the laptop (`play-pause`, `next`, `mute`, `lock`, `sleep`). */
+    fun laptopCmd(cmd: String) {
+        if (cmd !in ALLOWED_LAPTOP_CMDS) return
+        link?.sendFast(frame("laptop.cmd").put("do", cmd))
     }
 
     /**
@@ -154,7 +200,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     /** False when the laptop does not want codes now. [from] and [app] are cut to 60 characters. */
     fun code(code: String, from: String, app: String): Boolean {
         val current = link?.takeIf { it.wantsCodes } ?: return false
-        current.send(
+        current.sendFast(
             frame("code").put("id", "c-${UUID.randomUUID()}").put("code", code)
                 .put("from", from.take(60)).put("app", app.take(60)),
         )
@@ -191,13 +237,16 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     }
 
     fun cancel(id: String) {
+        rememberCancel(id)
         val current = link
         if (current == null) {
             timer.execute { transfers.stop(id) }
             return
         }
-        current.send(frame("cancel").put("id", id))
-        current.post {
+        if (current.markCancelSent(id)) {
+            current.sendFast(frame("cancel").put("id", id))
+        }
+        current.postFast {
             transfers.stop(id)
             null
         }
@@ -223,6 +272,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         val current = link
         host.forgetPeer()
         dropCopy()
+        clearPeerState()
         if (current != null) {
             current.send(frame("forget"))
             current.post {
@@ -232,6 +282,53 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             timer.schedule({ current.conn.kill() }, 1, TimeUnit.SECONDS)
         }
         timer.execute { transfers.stopAll() }
+    }
+
+    private fun clearPeerState() {
+        synchronized(recentCancels) { recentCancels.clear() }
+        synchronized(offerBatches) { offerBatches.clear() }
+        synchronized(openedLinks) { openedLinks.clear() }
+        synchronized(seenTexts) { seenTexts.clear() }
+    }
+
+    private fun rememberCancel(id: String) {
+        synchronized(recentCancels) {
+            recentCancels.remove(id)
+            recentCancels.add(id)
+            while (recentCancels.size > MAX_RECENT_CANCELS) {
+                recentCancels.remove(recentCancels.first())
+            }
+        }
+    }
+
+    private fun replayCancels(to: Link) {
+        val cancels = synchronized(recentCancels) { recentCancels.toList() }
+        for (id in cancels) {
+            if (to.markCancelSent(id)) {
+                to.sendFast(frame("cancel").put("id", id))
+            }
+        }
+    }
+
+    private fun rememberBatch(offer: Offer) {
+        val batchId = offer.batch?.id ?: return
+        synchronized(offerBatches) {
+            offerBatches[offer.id] = batchId
+            if (offerBatches.size > MAX_OFFER_BATCHES) {
+                offerBatches.remove(offerBatches.keys.first())
+            }
+        }
+    }
+
+    private fun forgetBatch(id: String) {
+        synchronized(offerBatches) { offerBatches.remove(id) }
+    }
+
+    private fun batchOf(id: String): String? = synchronized(offerBatches) { offerBatches[id] }
+
+    private fun outTextFrame(text: OutText): JSONObject {
+        val how = if (text.how == "inbox") "inbox" else "share"
+        return textFrame(text.id, text.text, how, old = text.old)
     }
 
     private fun bind(): ServerSocket {
@@ -321,7 +418,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                 !pairing.isPaired(conn.peerPin) -> refuse(conn, "unpaired")
                 else -> {
                     conn.trusted = true
-                    if (role == "link") serveLink(conn) else servePipe(current, conn)
+                    if (role == "link") serveLink(current, conn, hello) else servePipe(current, conn)
                 }
             }
         } catch (e: Throwable) {
@@ -340,15 +437,34 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         conn.send(frame("refuse").put("why", why))
     }
 
+    private fun takePipes(current: Run): List<Conn> {
+        val orphaned = synchronized(current) {
+            current.pipeConns.toList().also { current.pipeConns.clear() }
+        }
+        transfers.stopAll()
+        return orphaned
+    }
+
     private fun servePipe(current: Run, conn: Conn) {
         synchronized(current) {
-            if (current.pipes >= MAX_PIPES) return refuse(conn, "busy")
-            current.pipes++
+            if (current.stopped) return
+            if (current.pipeConns.size >= MAX_PIPES) return refuse(conn, "busy")
+            current.pipeConns.add(conn)
         }
         try {
-            Pipe(conn, host, transfers, { pairing.isPaired(conn.peerPin) }, ::open, ::failedAndWait).serve()
+            Pipe(
+                conn = conn,
+                host = host,
+                transfers = transfers,
+                timer = timer,
+                paired = { pairing.isPaired(conn.peerPin) },
+                open = ::open,
+                failed = ::failedAndWait,
+                batchOf = ::batchOf,
+                writeTimeoutMs = writeTimeoutMs,
+            ).serve()
         } finally {
-            synchronized(current) { current.pipes-- }
+            synchronized(current) { current.pipeConns.remove(conn) }
         }
     }
 
@@ -368,18 +484,34 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         link?.takeIf { it.conn.peerPin != pin }?.conn?.kill()
     }
 
-    private fun serveLink(conn: Conn) {
-        val mine = Link(conn, host::log)
-        synchronized(linkLock) {
-            link?.conn?.kill()
-            link = mine
+    private fun parseFeatures(hello: JSONObject): Set<String> {
+        val array = hello.optJSONArray("features") ?: return emptySet()
+        val features = LinkedHashSet<String>()
+        for (i in 0 until minOf(array.length(), 64)) {
+            val item = array.opt(i) as? String ?: continue
+            if (item.isNotEmpty() && item.length <= 64) features.add(item)
         }
+        return features
+    }
+
+    private fun serveLink(current: Run, conn: Conn, hello: JSONObject) {
+        val features = parseFeatures(hello)
+        val mine = Link(conn, host::log)
+        val (old, orphaned) = synchronized(linkLock) {
+            val prev = link
+            link = mine
+            prev to if (prev != null) takePipes(current) else emptyList()
+        }
+        old?.conn?.kill()
+        orphaned.forEach { it.kill() }
         try {
             val status = host.status()
             mine.lastStatus = status
             conn.send(statusFrame("welcome", status, boundPort).put("v", 1).put("name", host.name).put("app", host.app))
             synchronized(linkLock) {
                 if (link !== mine) return
+                host.laptopStatus(LaptopStatus())
+                host.peerFeatures(features)
                 if (!reported) {
                     reported = true
                     host.linkChanged(true)
@@ -387,43 +519,79 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             }
             // The sender starts only now, so nothing queued meanwhile can overtake `welcome`.
             mine.start()
-            host.waitingTexts().forEach { mine.send(textFrame(it.id, it.text, "share")) }
+            replayCancels(mine)
+            host.waitingTexts().forEach { mine.send(outTextFrame(it)) }
             mine.slow.execute { sendWaiting(mine) }
             conn.timeout = 60_000
             while (handle(mine, conn.read())) Unit
         } finally {
             mine.end()
-            synchronized(linkLock) {
+            val lostPipes = synchronized(linkLock) {
                 if (link === mine) {
                     link = null
+                    host.peerFeatures(emptySet())
+                    host.laptopStatus(LaptopStatus())
                     if (reported) {
                         reported = false
                         host.linkChanged(false)
                     }
+                    takePipes(current)
+                } else {
+                    emptyList()
                 }
             }
+            lostPipes.forEach { it.kill() }
         }
     }
 
     /** False closes the link. */
     private fun handle(from: Link, message: JSONObject): Boolean {
         when (message.str("t")) {
-            "ping" -> from.send(frame("pong"))
-            "got" -> message.id().let { if (!dropCopy(it)) host.delivered(it) }
+            "ping" -> from.sendFast(frame("pong"))
+            "got" -> message.id().let { id ->
+                forgetBatch(id)
+                if (!dropCopy(id)) host.delivered(id)
+            }
             "failed" -> {
                 val id = message.id()
                 val why = message.str("why").take(32)
+                forgetBatch(id)
                 if (!dropCopy(id)) host.failed(id, why)
             }
             "cancel" -> {
                 val id = message.id()
-                transfers.stopAndWait(id)
-                if (!dropCopy(id)) host.cancelled(id)
+                val stopped = transfers.stop(id)
+                if (!dropCopy(id)) {
+                    control.execute {
+                        for (transfer in stopped) {
+                            transfer.done.await(5, TimeUnit.SECONDS)
+                        }
+                        try {
+                            host.cancelled(id)
+                        } catch (e: Throwable) {
+                            host.log("cancel: ${e.javaClass.simpleName}")
+                        }
+                    }
+                }
             }
             "picture" -> incomingPicture(message)
             "want" -> from.wantsCodes = message.optBoolean("codes")
             "ring" -> host.ring(message.optBoolean("on"))
-            "text" -> incomingText(from, message.id(), message.str("text"), message.str("how"), message.optBoolean("secret"))
+            "text" -> incomingText(
+                from,
+                message.id(),
+                message.str("text"),
+                message.str("how"),
+                message.optBoolean("secret"),
+                message.optBoolean("old"),
+            )
+            "link.open" -> incomingLinkOpen(from, message)
+            "quiet.set" -> incomingQuietSet(from, message)
+            "capture.ask" -> {
+                if (message.has("id")) message.id()
+                host.captureAsked(message.optBoolean("scan"))
+            }
+            "laptop.status" -> incomingLaptopStatus(from, message)
             "photos" -> {
                 val before = if (message.isNull("before")) null else message.num("before")
                 val limit = message.num("limit")
@@ -432,6 +600,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             }
             "forget" -> {
                 dropCopy()
+                clearPeerState()
                 host.forgetPeer()
                 transfers.stopAll()
                 return false
@@ -446,7 +615,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         if (data.length > (MAX_PICTURE + 2) / 3 * 4) return
         val bytes = try {
             Base64.getDecoder().decode(data)
-        } catch (e: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             return
         }
         if (bytes.size > MAX_PICTURE) return
@@ -458,23 +627,100 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         host.picture(bytes, mime)
     }
 
-    private fun incomingText(from: Link, id: String, text: String, how: String, secret: Boolean) {
-        if (how != "copy" && how != "share") throw BadFrame("how")
+    private fun incomingText(from: Link, id: String, text: String, how: String, secret: Boolean, old: Boolean) {
+        if (how != "copy" && how != "share" && how != "inbox") throw BadFrame("how")
+        if ((how != "copy" && secret) || (how == "inbox" && text.toByteArray(Charsets.UTF_8).size > MAX_INBOX_BYTES)) {
+            from.send(frame("failed").put("id", id).put("why", "bad"))
+            return
+        }
         val repeat = synchronized(seenTexts) { id in seenTexts }
         if (!repeat) {
-            host.text(id, text, how, secret)
+            host.text(id, text, how, secret, old)
             synchronized(seenTexts) {
                 seenTexts.add(id)
                 if (seenTexts.size > 500) seenTexts.remove(seenTexts.first())
             }
         }
-        if (how == "share") from.send(frame("got").put("id", id))
+        if (how == "share" || how == "inbox") from.send(frame("got").put("id", id))
+    }
+
+    private fun incomingLinkOpen(from: Link, message: JSONObject) {
+        val id = message.id()
+        val url = message.opt("url") as? String
+        if (url == null || !isValidWebUrl(url)) {
+            from.send(frame("failed").put("id", id).put("why", "bad"))
+            return
+        }
+        val now = nanoClock()
+        val duplicate = synchronized(openedLinks) {
+            val iter = openedLinks.entries.iterator()
+            while (iter.hasNext()) {
+                if (now - iter.next().value >= LINK_DEDUPE_NS) iter.remove()
+            }
+            id in openedLinks
+        }
+        if (duplicate) {
+            from.send(frame("got").put("id", id))
+            return
+        }
+        if (!host.linkOpen(id, url)) {
+            from.send(frame("failed").put("id", id).put("why", "bad"))
+            return
+        }
+        synchronized(openedLinks) {
+            if (openedLinks.size >= 512) {
+                openedLinks.minByOrNull { it.value }?.key?.let(openedLinks::remove)
+            }
+            openedLinks[id] = now
+        }
+        from.send(frame("got").put("id", id))
+    }
+
+    private fun incomingQuietSet(from: Link, message: JSONObject) {
+        val id = message.id()
+        val ms = when (val v = message.opt("ms")) {
+            is Int -> v.toLong()
+            is Long -> v
+            else -> -1L
+        }
+        if (ms !in ALLOWED_QUIET_MS) {
+            from.send(frame("failed").put("id", id).put("why", "bad"))
+            return
+        }
+        host.quietSet(ms)
+        from.post {
+            val status = host.status()
+            from.lastStatus = status
+            statusFrame("status", status, boundPort)
+        }
+        from.send(frame("got").put("id", id))
+    }
+
+    private fun incomingLaptopStatus(from: Link, message: JSONObject) {
+        val battery = if (message.isNull("battery")) {
+            null
+        } else {
+            (message.opt("battery") as? Number)?.toInt()?.coerceIn(0, 100)
+        }
+        val status = LaptopStatus(
+            battery = battery,
+            charging = message.optBoolean("charging"),
+            media = message.optBoolean("media"),
+            playing = message.optBoolean("playing"),
+            title = (message.opt("title") as? String).orEmpty().take(200),
+            muted = message.optBoolean("muted"),
+            canControl = message.optBoolean("canControl"),
+        )
+        synchronized(linkLock) {
+            if (link === from) host.laptopStatus(status)
+        }
     }
 
     private fun sendWaiting(to: Link) {
         try {
             for (offer in host.waitingOffers()) {
                 if (to.ended) return
+                rememberBatch(offer)
                 to.post { offerFrame(offer) }
             }
         } catch (e: Throwable) {

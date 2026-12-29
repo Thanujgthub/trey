@@ -1,22 +1,29 @@
-using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Trey.Shell;
+using Monitor = Trey.Shell.Monitor;
 
 namespace Trey;
 
-/// <summary>One window of one size at the top of the primary screen; the bar is drawn inside it.</summary>
+/// <summary>One window of one size at the top of a screen, the primary one unless it follows the pointer; the bar is drawn inside it.</summary>
 sealed class IslandWindow : Window
 {
     public Island Island { get; }
+    readonly ITrey trey;
     FrontWatcher? front;
-    (double Scale, double Zoom, double Width) fitted = (0, 1, 0);
+    Laptop? laptop;
+    Monitor screen = Monitors.First;
+    (double Scale, double Zoom, double Width) fitted = (1, 1, 0);
 
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    readonly DispatcherTimer follow = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    nint towards;
+    long since;
 
     public IslandWindow(ITrey trey)
     {
+        this.trey = trey;
         Title = "Trey";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -29,10 +36,12 @@ sealed class IslandWindow : Window
         Height = Island.CanvasHeight;
         Top = 0;
         Ui.Scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        // Before the bar hears of it: its settings say which shortcuts are taken.
+        trey.SettingsChanged += () => Os.Hotkeys?.On = trey.Settings.GlobalHotkeys;
         Island = new Island(trey, SystemParameters.PrimaryScreenWidth);
         Content = Island;
         Left = Island.WindowLeft;
-        Island.Moved += () => Left = Island.WindowLeft * fitted.Zoom;
+        Island.Moved += () => Left = screen.Left / fitted.Scale + Island.WindowLeft * fitted.Zoom;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Island.SetOpen(false); };
         Deactivated += (_, _) => Island.KeysGone();
         SourceInitialized += (_, _) =>
@@ -40,7 +49,13 @@ sealed class IslandWindow : Window
             ((HwndSource)PresentationSource.FromVisual(this)).AddHook(Sideways);
             Fit();
         };
-        Island.Secret += on => Os.Guard(() => BarWindow.HideFromCapture(this, on));
+        Island.Hide = on =>
+        {
+            bool hidden = false;
+            Os.Guard(() => hidden = BarWindow.HideFromCapture(this, on));
+            return hidden;
+        };
+        follow.Tick += (_, _) => Follow();
         trey.SettingsChanged += Fit;
         SystemEvents.DisplaySettingsChanged += ScreenChanged;
         SystemEvents.UserPreferenceChanged += ScreenChanged;
@@ -51,6 +66,9 @@ sealed class IslandWindow : Window
             Os.Clipboard?.Dispose();
             front?.Dispose();
             Os.Wake?.Dispose();
+            Os.Hotkeys?.Dispose();
+            laptop?.Dispose();
+            follow.Stop();
         };
         if (Os.Demo) return;
 
@@ -60,14 +78,19 @@ sealed class IslandWindow : Window
             Os.Guard(() =>
             {
                 Os.Clipboard = new ClipboardWatcher();
-                Os.Clipboard.TextCopied += trey.MirrorClipboard;
+                Os.Clipboard.TextCopied += text =>
+                {
+                    trey.RecordLocalClip(text);
+                    trey.MirrorClipboard(text);
+                };
                 Os.Clipboard.PictureCopied += trey.MirrorPicture;
                 Os.Clipboard.PictureRoom = () => trey.PictureRoom;
-                Os.Clipboard.Copied += () => Os.OwnerCopied = Environment.TickCount64;
+                Os.Clipboard.Copied += at => Os.OwnerCopied = Math.Max(Os.OwnerCopied, at);
             });
             Os.Guard(() =>
             {
-                front = new FrontWatcher { Place = Island.RestPlace };
+                front = new FrontWatcher();
+                WatchFront();
                 front.Changed += f => { Island.SetFront(f); Os.Guard(() => BarWindow.Raise(this)); };
                 Island.SetFront(front.Front);
             });
@@ -75,13 +98,54 @@ sealed class IslandWindow : Window
             {
                 Os.Wake = new WakeWatcher();
                 Os.Wake.Woke += () => Dispatcher.BeginInvoke(trey.Nudge);
-                Os.Wake.LockChanged += () => Dispatcher.BeginInvoke(() => Island.Locked(Os.Wake.Locked));
+                Os.Wake.LockChanged += locked => Dispatcher.BeginInvoke(() => Island.Locked(locked));
                 if (Os.Wake.Locked) Island.Locked(true);
             });
+            Os.Guard(() =>
+            {
+                Os.Hotkeys = new Hotkeys { On = trey.Settings.GlobalHotkeys };
+                Os.Hotkeys.Pressed += Island.Shortcut;
+            });
+            laptop = new Laptop(trey);
         };
     }
 
-    void ScreenChanged(object? s, EventArgs e) => Dispatcher.BeginInvoke(Fit);
+    int stale;
+
+    /// <summary>Windows tells of one change many times, and not on this thread.</summary>
+    void ScreenChanged(object? s, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref stale, 1) == 1) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            stale = 0;
+            Fit();
+            front?.Refresh();
+        });
+    }
+
+    /// <summary>To the screen the pointer has been on for a moment.</summary>
+    void Follow()
+    {
+        var under = Monitors.UnderPointer;
+        long now = Environment.TickCount64;
+        if (under == 0 || under == screen.Handle || !Island.Idle) towards = 0;
+        else if (under != towards) (towards, since) = (under, now);
+        else if (now - since >= 250 && Monitors.Of(under) is { } next)
+        {
+            towards = 0;
+            screen = next;
+            // In pixels, so that Windows gives the window the scale of that screen first.
+            BarWindow.Move(this, next.Left, next.Top);
+            Fit();
+        }
+    }
+
+    void WatchFront()
+    {
+        var (left, right) = Island.RestPlace;
+        front?.Watch(screen.Handle, (screen.Left + left, screen.Left + right));
+    }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
@@ -93,7 +157,10 @@ sealed class IslandWindow : Window
     /// <summary>The bar in the size of this screen and of Windows' text, at its place on the top edge.</summary>
     void Fit()
     {
-        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX, width = GetSystemMetrics(0) / scale, height = GetSystemMetrics(1) / scale;
+        bool follows = trey.Settings.FollowPointer;
+        screen = follows && Monitors.Of(screen.Handle) is { } same ? same : Monitors.First;
+        follow.IsEnabled = follows && !Os.Demo && Monitors.Several;
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX, width = screen.Width / scale, height = screen.Height / scale;
         double zoom = Math.Min(Os.TextSize, Math.Min(width / Island.CanvasWidth, height / Island.CanvasHeight));
         if (fitted != (scale, zoom, width))
         {
@@ -106,9 +173,9 @@ sealed class IslandWindow : Window
         // Windows moves the window, too, when a screen comes or goes.
         Width = Island.CanvasWidth * zoom;
         Height = Island.CanvasHeight * zoom;
-        Top = 0;
-        Left = Island.WindowLeft * zoom;
-        front?.Place = Island.RestPlace;
+        Top = screen.Top / scale;
+        Left = screen.Left / scale + Island.WindowLeft * zoom;
+        WatchFront();
     }
 
     /// <summary>True while a sideways wheel is told as an upright one.</summary>

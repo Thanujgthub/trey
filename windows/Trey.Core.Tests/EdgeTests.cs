@@ -58,7 +58,7 @@ public class EdgeTests
         await rig.Connected();
         rig.Phone.CutGetAfter = 7_000_000;
         rig.Phone.Offer("s-1", "big.bin", Bytes(20_000_000));
-        var part = new FileInfo(Path.Combine(rig.Received, ".partial", "s-1"));
+        var part = new FileInfo(Path.Combine(rig.Received, ".trey-partial", "s-1.part"));
         await Until(() => { part.Refresh(); return part is { Exists: true, Length: > 0 }; });
         rig.Phone.Files.Clear();
         await Until(() => Is(rig, ItemState.Failed));

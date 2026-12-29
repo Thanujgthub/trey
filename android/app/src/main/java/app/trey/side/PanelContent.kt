@@ -3,6 +3,7 @@ package app.trey.side
 import android.content.Context
 import android.content.Intent
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -12,12 +13,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,10 +28,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,21 +47,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -66,16 +75,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.BarItem
+import app.trey.ClipItem
 import app.trey.Copying
 import app.trey.Direction
 import app.trey.ItemState
 import app.trey.Kind
+import app.trey.LaptopInfo
 import app.trey.LinkState
 import app.trey.MainActivity
 import app.trey.PhotoAccess
 import app.trey.R
 import app.trey.Shot
 import app.trey.TreyBar
+import app.trey.core.isValidWebUrl
 import app.trey.ui.Badge
 import app.trey.ui.Fill1
 import app.trey.ui.Fill2
@@ -84,10 +96,13 @@ import app.trey.ui.Status
 import app.trey.ui.Thumb
 import app.trey.ui.Thumbs
 import app.trey.ui.allowBackground
+import app.trey.ui.capture
+import app.trey.ui.copyText
 import app.trey.ui.day
 import app.trey.ui.icon
 import app.trey.ui.length
 import app.trey.ui.openItem
+import app.trey.ui.share
 import app.trey.ui.start
 import app.trey.ui.status
 import app.trey.ui.thing
@@ -98,7 +113,7 @@ import kotlinx.coroutines.launch
 
 private fun openApp(context: Context) = start(context, Intent(context, MainActivity::class.java))
 
-/** The open bar, top to bottom. */
+/** The open bar, top to bottom. [carry] takes the touches on the header, which move the whole panel. */
 @Composable
 fun PanelContent(
     bar: TreyBar,
@@ -108,6 +123,7 @@ fun PanelContent(
     sent: () -> Unit,
     takeBump: () -> Unit,
     dragOut: () -> Unit,
+    carry: (MotionEvent) -> Boolean,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -116,6 +132,9 @@ fun PanelContent(
     val items by bar.items.collectAsStateWithLifecycle()
     val health by bar.health.collectAsStateWithLifecycle()
     val prefs by bar.prefs.collectAsStateWithLifecycle()
+    val info by bar.laptopInfo.collectAsStateWithLifecycle()
+    val clips by bar.recentClips.collectAsStateWithLifecycle()
+    var copies by remember { mutableStateOf(false) }
     val connected = link == LinkState.Connected
 
     var line by remember { mutableStateOf<String?>(null) }
@@ -127,22 +146,59 @@ fun PanelContent(
     }
     val say: (String) -> Unit = { line = it }
 
+    val sets = remember(items) { things(items) }
+    val pinned = sets.filter { set -> set.any { it.pinned } }
+    // The newest link copied or sent here.
+    val url = (clips.firstOrNull()?.takeIf { it.isLink && !it.fromLaptop }?.text
+        ?: items.firstOrNull { it.kind == Kind.Link && it.direction == Direction.ToLaptop }?.text)
+        ?.trim()?.takeIf { connected && "link-open" in info.features && isValidWebUrl(it) }
+    val dragSet: (List<BarItem>, android.graphics.Bitmap?) -> Unit = { set, picture ->
+        val clip = clipOf(set)
+        if (clip != null && drag(view, clip, picture, set.title())) dragOut()
+    }
+    val open: (BarItem) -> Unit = { openItem(context, it)?.let(say) ?: close() }
+
     Column {
-        Header(laptop ?: "your laptop", connected, line) {
+        val battery = info.battery?.takeIf { connected }
+        Header(
+            laptop ?: "your laptop",
+            line ?: if (!connected) "Looking for it" else if (battery == null) "Connected" else "Connected · laptop $battery%",
+            connected, line != null, carry,
+        ) {
             openApp(context)
             close()
         }
         when {
             !health.mayRunInBackground -> Off("Trey may be stopped in the background") { allowBackground(context); close() }
-            prefs.clipboardToLaptop && health.copying == Copying.Ask -> Off("Copying is off") { bar.askCopying(); close() }
+            (prefs.clipboardToLaptop || prefs.sideBar) && health.copying == Copying.Ask ->
+                Off(if (prefs.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off") { bar.askCopying(); close() }
         }
+        if (pinned.isNotEmpty()) Pinned(pinned, open, dragSet)
+        if (connected && info.canControl) LaptopStrip(info, bar::laptopCommand)
         Photos(bar, items, right, say, openApp = { openApp(context); close() }, claim, sent, takeBump) { shot, picture ->
             if (drag(view, clipOf(shot.name, listOf(shot.mime), listOf(shot.uri)), picture, shot.name)) dragOut()
         }
-        Things(items, connected, open = { openItem(context, it)?.let(say) ?: close() }, Modifier.weight(1f, fill = false)) { set, picture ->
-            val clip = clipOf(set)
-            if (clip != null && drag(view, clip, picture, set.title())) dragOut()
+        val middle = Modifier.weight(1f, fill = false)
+        if (copies) {
+            Copies(clips, middle, copy = { copyText(context, it)?.let(say) }) {
+                claim()
+                bar.sendNote(it)
+                say(if (connected) "On your laptop" else "Goes when the laptop is back")
+            }
+        } else {
+            Things(bar, sets, connected, say, close, open, middle, dragSet)
         }
+        More(
+            url?.let { { say(if (bar.openLinkOnLaptop(it)) "Opened on the laptop" else "Not sent, the laptop is away") } },
+            camera = { capture(context, false)?.let(say) ?: close() },
+            scan = { capture(context, true)?.let(say) ?: close() },
+            copies = { copies = !copies },
+            copiesShown = copies,
+            quiet = {
+                bar.setQuiet(it)
+                close()
+            },
+        )
         Buttons(
             clipboard = {
                 claim()
@@ -159,26 +215,146 @@ fun PanelContent(
     }
 }
 
+/** Carries the panel wherever it is taken hold of; only the button at its end does something else. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Header(laptop: String, connected: Boolean, line: String?, open: () -> Unit) = Row(
-    Modifier
-        .fillMaxWidth()
-        .clickable(onClickLabel = "Open Trey", onClick = open)
-        .heightIn(min = 60.dp)
-        .padding(horizontal = 16.dp, vertical = 8.dp),
+private fun Header(
+    laptop: String,
+    state: String,
+    connected: Boolean,
+    news: Boolean,
+    carry: (MotionEvent) -> Boolean,
+    open: () -> Unit,
+) = Box(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().pointerInteropFilter(onTouchEvent = carry), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.padding(top = 6.dp).size(width = 32.dp, height = 4.dp).background(Fill2, CircleShape))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 60.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(painterResource(if (connected) R.drawable.ic_mark else R.drawable.ic_mark_off), null, Modifier.size(24.dp))
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(laptop, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    state,
+                    Modifier.semantics { if (news) liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink2,
+                    maxLines = 2,
+                )
+            }
+        }
+    }
+    IconButton(open, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(48.dp)) {
+        Icon(painterResource(R.drawable.ic_sliders_horizontal), "Open Trey", Modifier.size(20.dp))
+    }
+}
+
+/** At most four, always in the same place. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Pinned(sets: List<List<BarItem>>, open: (BarItem) -> Unit, drag: (List<BarItem>, android.graphics.Bitmap?) -> Unit) {
+    val px = with(LocalDensity.current) { 40.dp.roundToPx() }
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (set in sets.take(4)) {
+            val item = set.last()
+            val whole = set.filter { it.direction == Direction.ToLaptop || it.state == ItemState.Done }
+            val picture = item.uri.takeIf { item in whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Fill1)
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = if (item.kind == Kind.Text) "Copy" else "Open",
+                        onLongClickLabel = "Drag",
+                        onLongClick = {
+                            if (whole.isNotEmpty()) drag(whole, picture?.let { Thumbs.cached(Thumbs.key(it, px)) }?.asAndroidBitmap())
+                        },
+                        onClick = { if (whole.isNotEmpty()) open(whole.last()) },
+                    )
+                    .semantics { contentDescription = "Pinned, ${set.title()}" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Thumb(picture, px, Modifier.matchParentSize()) {
+                    Icon(painterResource(item.kind.icon), null, Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaptopStrip(info: LaptopInfo, command: (String) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Image(painterResource(if (connected) R.drawable.ic_mark else R.drawable.ic_mark_off), null, Modifier.size(24.dp))
-    Column(Modifier.padding(start = 12.dp)) {
-        Text(laptop, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            line ?: if (connected) "Connected" else "Looking for it",
-            Modifier.semantics { if (line != null) liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodySmall,
-            color = Ink2,
-            maxLines = 2,
-        )
+    Text(
+        info.title.takeIf { info.media && it.isNotBlank() } ?: "Laptop",
+        Modifier.weight(1f),
+        style = MaterialTheme.typography.bodySmall,
+        color = Ink2,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Action(if (info.playing) R.drawable.ic_pause else R.drawable.ic_play, "Play or pause") { command("play-pause") }
+    Action(R.drawable.ic_skip_forward, "Next") { command("next") }
+    Action(if (info.muted) R.drawable.ic_volume_x else R.drawable.ic_volume_2, if (info.muted) "Unmute" else "Mute") { command("mute") }
+    Action(R.drawable.ic_lock, "Lock the laptop") { command("lock") }
+}
+
+@Composable
+private fun Action(icon: Int, label: String, click: () -> Unit) = IconButton(click, Modifier.size(width = 36.dp, height = 48.dp)) {
+    Icon(painterResource(icon), label, Modifier.size(20.dp), tint = Ink2)
+}
+
+@Composable
+private fun Copies(clips: List<ClipItem>, modifier: Modifier, copy: (String) -> Unit, send: (String) -> Unit) {
+    if (clips.isEmpty()) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
+            Text("Nothing copied yet", style = MaterialTheme.typography.bodyMedium, color = Ink2)
+        }
+        return
     }
+    LazyColumn(modifier) {
+        items(clips, key = { it.id }) { clip ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = "Copy", role = Role.Button) { copy(clip.text) }
+                    .heightIn(min = 48.dp)
+                    .padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(clip.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                TextButton({ send(clip.text) }, Modifier.heightIn(min = 48.dp)) { Text("Send") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun More(
+    openLink: (() -> Unit)?,
+    camera: () -> Unit,
+    scan: () -> Unit,
+    copies: () -> Unit,
+    copiesShown: Boolean,
+    quiet: (Long) -> Unit,
+) = Row(
+    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    if (openLink != null) PanelButton("Open on laptop", R.drawable.ic_external_link, Modifier, openLink)
+    PanelButton("Camera", R.drawable.ic_camera, Modifier, camera)
+    PanelButton("Scan", R.drawable.ic_scan_line, Modifier, scan)
+    PanelButton(if (copiesShown) "Back" else "Copies", R.drawable.ic_clipboard_list, Modifier, copies)
+    PanelButton("Quiet 15 min", R.drawable.ic_moon, Modifier) { quiet(15 * 60_000L) }
+    PanelButton("Quiet 1 h", R.drawable.ic_moon, Modifier) { quiet(3_600_000L) }
 }
 
 @Composable
@@ -307,15 +483,18 @@ private const val WIDTH = 304
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Things(
-    items: List<BarItem>,
+    bar: TreyBar,
+    sets: List<List<BarItem>>,
     connected: Boolean,
+    say: (String) -> Unit,
+    close: () -> Unit,
     open: (BarItem) -> Unit,
     modifier: Modifier,
     drag: (List<BarItem>, android.graphics.Bitmap?) -> Unit,
 ) {
-    val sets = remember(items) { things(items) }
+    val context = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(items) {
+    LaunchedEffect(sets) {
         while (true) {
             now = System.currentTimeMillis()
             delay(20_000)
@@ -342,6 +521,13 @@ private fun Things(
             // A file still coming from the laptop is not whole yet.
             val whole = set.filter { it.direction == Direction.ToLaptop || it.state == ItemState.Done }
             val picture = item.uri.takeIf { item in whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
+            val pinned = set.any { it.pinned }
+            val pin = {
+                if (!pinned && sets.count { other -> other.any { it.pinned } } >= 4) say("Only 4 can be pinned")
+                else bar.pin(set.first().thing, !pinned)
+            }
+            // What came from the laptop can go on from here.
+            val arrived = whole.lastOrNull()?.takeIf { it.direction == Direction.FromLaptop && it.uri != null }
             Row(
                 Modifier
                     .animateItem()
@@ -355,18 +541,27 @@ private fun Things(
                         },
                         onClick = { if (whole.isNotEmpty()) open(whole.last()) },
                     )
+                    .semantics {
+                        customActions = listOf(CustomAccessibilityAction(if (pinned) "Unpin" else "Pin") { pin(); true })
+                    }
                     .heightIn(min = 56.dp)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Thumb(picture, px, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) {
                     Icon(painterResource(item.kind.icon), null, Modifier.size(20.dp))
                 }
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(set.title(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Status(set, connected, now)
                 }
+                if (arrived != null) {
+                    Action(R.drawable.ic_share_2, "Share") { share(context, whole)?.let(say) ?: close() }
+                    if (arrived.kind == Kind.Photo) {
+                        Action(R.drawable.ic_download, "Save to Gallery") { bar.saveToGallery(arrived.id) { it?.let(say) } }
+                    }
+                }
+                Action(if (pinned) R.drawable.ic_pin_off else R.drawable.ic_pin, if (pinned) "Unpin" else "Pin", pin)
             }
         }
     }

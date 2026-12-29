@@ -43,6 +43,20 @@ class FindsTest {
         for (name in listOf(
             "com.phonepe.app", "com.bankofbaroda.mconnect", "in.org.npci.upiapp", "com.x.upi", "com.x.bhimupi",
             "com.IndianBank.IndOASIS", "com.Version1",
+            "com.google.android.apps.walletnfcrel",
+            "com.epifi.paisa",
+            "org.altruist.BajajExperia",
+            "com.enstage.wibmo.hdfc",
+            "com.dreamplug.androidapp",
+            "com.mobikwik_new",
+            "com.freecharge.android",
+            "com.slice",
+            "com.jupiter",
+            "com.naviapp",
+            "com.csam.icici.bank.imobile",
+            "com.sbi.lotusintouch",
+            "com.axis.mobile",
+            "com.kotak.bank.mobile",
         )) {
             assertEquals(name, true, paymentApp(name))
         }

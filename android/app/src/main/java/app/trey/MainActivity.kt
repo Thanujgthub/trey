@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity() {
     // The set-up by cable starts Trey with `ask`: Android's question comes once this screen has the focus.
     private var ask = false
 
+    // The service may not have started from the background.
+    override fun onResume() {
+        super.onResume()
+        (application as TreyApp).live.startLink()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         wants(intent)

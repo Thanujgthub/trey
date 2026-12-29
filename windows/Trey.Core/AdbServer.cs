@@ -16,6 +16,7 @@ internal sealed class AdbServer(int port, string? exe) : IDisposable
     readonly Lock _gate = new();
     Process? _mine;
     long _next;
+    volatile Task? _starting;
 
     public int Port => port;
 
@@ -24,7 +25,17 @@ internal sealed class AdbServer(int port, string? exe) : IDisposable
 
     static bool PhonePluggedIn => InterfaceListSize(out var length, ref _phone, 0, 0) == 0 && length > 1;
 
-    /// <summary>Whether to ask it now. Never waits: a server started here answers the next time.</summary>
+    // Even enumerating listeners or starting adb can stall on a cold machine.
+    public async Task<bool> ReadyAsync(CancellationToken cancel)
+    {
+        if (port <= 0) return false;
+        if (await Task.Run(Ready, cancel)) return true;
+        if (_starting is not { IsCompleted: false } starting) return false;
+        try { await starting.WaitAsync(TimeSpan.FromMilliseconds(300), cancel); }
+        catch (TimeoutException) { }
+        return true;
+    }
+
     public bool Ready()
     {
         if (port <= 0) return false;
@@ -44,6 +55,19 @@ internal sealed class AdbServer(int port, string? exe) : IDisposable
         {
             if (Environment.TickCount64 < _next) return;
             _next = Environment.TickCount64 + 30_000;
+            _starting = Task.Run(async () =>
+            {
+                Launch(exe);
+                await Task.Delay(300);
+            });
+        }
+    }
+
+    void Launch(string exe)
+    {
+        lock (_gate)
+        {
+            if (_next == long.MaxValue) return;
             try
             {
                 _mine = Process.Start(new ProcessStartInfo(exe, $"-P {port} nodaemon server")

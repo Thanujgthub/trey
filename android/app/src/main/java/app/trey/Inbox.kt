@@ -86,8 +86,14 @@ class Inbox(private val context: Context, private val store: Store, private val 
                 new to open(new)
             }
             val out = FileOutputStream(descriptor.fileDescriptor)
-            out.channel.position(offset)
-            arrival.started(put, mime, offset)
+            try {
+                out.channel.position(offset)
+                arrival.started(put, mime, offset)
+            } catch (e: Exception) {
+                runCatching { descriptor.close() }
+                drop(put.id)
+                throw e
+            }
             Receive.Go(offset, sink(put, mime, uri, out) { descriptor.close() })
         } catch (e: Exception) {
             arrival.broken(put, mime, "unwritable")

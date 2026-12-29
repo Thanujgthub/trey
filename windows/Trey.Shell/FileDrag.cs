@@ -12,21 +12,22 @@ namespace Trey.Shell;
 
 public static partial class FileDrag
 {
-    private const int CopyEffect = 1, Dropped = 0x00040100;
+    private const int CopyEffect = 1;
 
-    /// <summary>System drag of real files into any app. Copy only, never move. Returns after the drop or cancel; true when something took them.</summary>
-    public static bool Start(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
+    /// <summary>System drag of real files into any app. Copy only, never move. Returns after the drop or cancel; how many of them are gone and stayed behind.</summary>
+    public static int Start(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
     {
         var existing = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(Path.GetFullPath).ToArray();
-        if (existing.Length == 0) return false;
+        var gone = paths.Count - existing.Length;
+        if (existing.Length == 0) return gone;
         var data = CreateData(existing);
         try
         {
             if (picture is not null) SetPicture(data, picture);
             var window = (PresentationSource.FromDependencyObject(source) as HwndSource)?.Handle ?? 0;
             System.Windows.Input.Mouse.Capture(null);
-            var result = SHDoDragDrop(window, data, 0, CopyEffect, out var effect);
-            return result == Dropped && effect != 0;
+            SHDoDragDrop(window, data, 0, CopyEffect, out _);
+            return gone;
         }
         finally { Marshal.ReleaseComObject(data); }
     }

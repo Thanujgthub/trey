@@ -71,7 +71,7 @@ class Wire(port: Int, identity: Identity = laptopIdentity) : Closeable {
     override fun close() = socket.close()
 }
 
-class TestHost(paired: Boolean = true) : PhoneHost {
+open class TestHost(paired: Boolean = true) : PhoneHost {
     override val name = "Test phone"
     override val app = "1.0.0"
 

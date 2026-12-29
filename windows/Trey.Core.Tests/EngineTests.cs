@@ -172,7 +172,7 @@ public class EngineTests(ITestOutputHelper output)
         Assert.Equal(Hash(data), Hash(File.ReadAllBytes(item.Path!)));
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000).UtcDateTime, File.GetLastWriteTimeUtc(item.Path!));
         Assert.Contains("ZoneId=3", File.ReadAllText(item.Path + ":Zone.Identifier"));
-        Assert.True(new DirectoryInfo(Path.Combine(rig.Received, ".partial")).Attributes.HasFlag(FileAttributes.Hidden));
+        Assert.True(new DirectoryInfo(Path.Combine(rig.Received, ".trey-partial")).Attributes.HasFlag(FileAttributes.Hidden));
 
         rig.Phone.Offer("s-1", "badname.jpg", data);
         await Until(() => rig.Phone.Of("got").Count() == 2);

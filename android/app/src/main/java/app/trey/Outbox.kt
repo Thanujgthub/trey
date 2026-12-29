@@ -118,6 +118,14 @@ class Outbox(private val context: Context) {
         }
     }
 
+    /** Moves a file Trey made itself into the outbox. */
+    fun adopt(id: String, file: File, name: String, mime: String): Taken {
+        val target = File(File(root, id), name)
+        target.parentFile?.mkdirs()
+        if (!file.renameTo(target)) return Taken(null, name, mime, 0, 0, why = "unreadable")
+        return Taken(uriOf(target), name, mime, target.length(), target.lastModified(), copy = target)
+    }
+
     private fun broken(held: Pending, why: String) = Taken(null, held.name, held.mime, 0, 0, why = why)
 
     fun uriOf(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)

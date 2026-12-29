@@ -2,4 +2,5 @@
 <paths>
     <files-path name="outbox" path="outbox/" />
     <cache-path name="pasted" path="pasted/" />
+    <cache-path name="captures" path="captures/" />
 </paths>

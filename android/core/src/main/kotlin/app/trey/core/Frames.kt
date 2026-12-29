@@ -15,6 +15,8 @@ private const val MAX_STRANGER_FRAME = 4 shl 10
 private const val MAX_NUMBER = 1L shl 50
 private val ID = Regex("[A-Za-z0-9-]{1,64}")
 
+internal fun isValidId(value: String): Boolean = ID.matches(value)
+
 internal class BadFrame(what: String) : IOException("bad frame: $what")
 
 /** One accepted TLS connection; frames and raw bytes share its one buffered stream. */

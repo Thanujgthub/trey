@@ -15,6 +15,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     readonly List<byte[]> thumbs = [];
     readonly List<BarItem> items = [];
     readonly List<Shot> shots = [];
+    readonly List<ClipItem> clips = [];
     DispatcherTimer? ticking;
 
     public DemoTrey(string scene)
@@ -29,7 +30,14 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             : new PhoneInfo(LinkState.Connected, scene.StartsWith("long", StringComparison.Ordinal) ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess")
             {
                 App = App.Version, Lacks = scene == "lacks" ? Lacks.Bar | Lacks.Copy | Lacks.Codes : Lacks.Nothing, Rings = scene == "ring",
+                Features = new HashSet<string>(["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"], StringComparer.Ordinal),
+                Charging = scene == "charging", QuietForMs = scene == "quiet" ? 900_000 : 0,
             };
+        if (scene == "low") Phone = Phone with { Battery = 12 };
+        clips.Add(new ClipItem("2", "Room 214, block C", false, Direction.FromPhone, DateTimeOffset.Now.AddMinutes(-4)));
+        clips.Add(new ClipItem("3", "Can you send me the poster before the meeting starts?\nThanks", false, Direction.ToPhone, DateTimeOffset.Now.AddMinutes(-31)));
+        // The button for a link shows only when it was copied last.
+        clips.Insert(scene == "link" ? 0 : 1, new ClipItem("1", "https://example.com/design", true, Direction.ToPhone, DateTimeOffset.Now.AddMinutes(scene == "link" ? 0 : -12)));
         if (scene is "found" or "again") Found = [new FoundPhone("1", "realme GT 6T", "192.168.1.23", 28740)];
         if (scene == "compare") Pairing = new PairingState(PairStep.Compare, "realme GT 6T", "482913");
 
@@ -58,6 +66,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             items.Add(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 2));
             items.Add(Item("example.com/design", ItemKind.Link, Direction.FromPhone, 5, text: "https://example.com/design"));
             items.Add(Item("Room 214, block C", ItemKind.Text, Direction.ToPhone, 60, text: "Room 214, block C"));
+            if (scene == "pinned") items[^1] = items[^1] with { Pinned = true };
         }
     }
 
@@ -98,9 +107,14 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         switch (scene)
         {
             case "tucked": island.SetFront(Front.Maximized); break;
-            case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again": island.SetOpen(true); break;
+            case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again" or "link" or "pinned": island.SetOpen(true); break;
             case "settings" or "lacks" or "longsettings": island.ShowSettings(true); break;
-            case "ring": break;
+            case "clips" or "note":
+                island.SetOpen(true);
+                Pictures.Wait(0.2);
+                First<OpenView>(island)?.ShowRow(scene == "note" ? OpenView.Row.Note : OpenView.Row.Clips);
+                break;
+            case "ring" or "charging" or "low" or "quiet": break;
             case "codecopied":
                 Code("482913", "Demo Bank", "Messages");
                 Pictures.Wait(0.1);
@@ -155,6 +169,19 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             case "code8": Code("12345678", "State Bank of India and its subsidiaries", "Messages by Google"); break;
             case "longcode": Code("48291375", "Alexandra's extraordinarily long bank name, the second one", "Messages"); break;
             case "copiedpicture": Picture(false); break;
+            case "linkcame": LinkArrived?.Invoke("https://www.example.com/design"); break;
+            case "photo": Picture(false, true); break;
+            case "scan": PictureArrived?.Invoke(new PhonePicture("Scan.pdf", [], false, Environment.TickCount64, Capture: true, IsPdf: true)); break;
+            case "call":
+                Phone = Phone with { Call = new PhoneCall("Asha Rao", "Phone", DateTimeOffset.Now) };
+                PhoneChanged?.Invoke();
+                break;
+            case "goeslow":
+                Phone = Phone with { Battery = 16 };
+                PhoneChanged?.Invoke();
+                Phone = Phone with { Battery = 15 };
+                PhoneChanged?.Invoke();
+                break;
             case "screenshot": Picture(true); break;
             case "moving": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, ItemState.Moving, 7, size, size * 62 / 100, 18L << 20)); break;
             case "arrived": Put(Item(photo, ItemKind.Photo, Direction.FromPhone, 0, thumb: 7)); break;
@@ -179,8 +206,8 @@ sealed class DemoTrey : ITrey, IPhoneSetup
 
     void Code(string code, string from, string app) => CodeArrived?.Invoke(new PhoneCode(code, from, app, DateTimeOffset.Now));
 
-    void Picture(bool screenshot) =>
-        PictureArrived?.Invoke(new PhonePicture(files.Length > 0 ? files[0] : "", thumbs.Count > 0 ? thumbs[0] : [], screenshot, Environment.TickCount64));
+    void Picture(bool screenshot, bool capture = false) =>
+        PictureArrived?.Invoke(new PhonePicture(files.Length > 0 ? files[0] : "", thumbs.Count > 0 ? thumbs[0] : [], screenshot, Environment.TickCount64, capture));
 
     // ---- the set-up by cable, one scene per step and failure: "setup", "setup-allow", "setup-signer" ----
 
@@ -272,6 +299,29 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         items.RemoveAll(i => i.Id == itemId);
         ItemRemoved?.Invoke(itemId);
     }
+    public IReadOnlyList<ClipItem> RecentClips => [.. clips];
+    public event Action? ClipsChanged;
+    public void RecordLocalClip(string text)
+    {
+        clips.RemoveAll(c => c.Text == text);
+        clips.Insert(0, new ClipItem(Guid.NewGuid().ToString("N"), text, text.StartsWith("http", StringComparison.Ordinal), Direction.ToPhone, DateTimeOffset.Now));
+        ClipsChanged?.Invoke();
+    }
+    public void SendNote(string text) => Put(Item(text, ItemKind.Text, Direction.ToPhone, 0, text: text));
+    public bool OpenLinkOnPhone(string url) => Phone.State == LinkState.Connected;
+    public event Action<string>? LinkArrived;
+    public void Pin(string itemOrThingId, bool pinned)
+    {
+        foreach (var item in items.Where(i => i.Id == itemOrThingId || i.Thing == itemOrThingId).ToList()) Put(item with { Pinned = pinned });
+    }
+    public void SetPhoneQuiet(long durationMs)
+    {
+        Phone = Phone with { QuietForMs = durationMs };
+        PhoneChanged?.Invoke();
+    }
+    public bool RequestPhoneCapture(bool scan) => Phone.State == LinkState.Connected;
+    public void ReportLaptopState(int? battery, bool charging, bool mediaActive, bool playing, string? mediaTitle, bool muted) { }
+    public event Action<string>? PhoneCommandArrived { add { } remove { } }
     public void LoadMoreShots() { }
     public Task<string> FetchAsync(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default)
     {

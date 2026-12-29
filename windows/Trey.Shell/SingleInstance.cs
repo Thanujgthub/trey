@@ -27,7 +27,7 @@ public sealed partial class SingleInstance : IDisposable
         _server = Create();
     }
 
-    /// <summary>Arguments from a later start. Comes on the thread pool.</summary>
+    /// <summary>Arguments from a later start. Comes on the thread pool, and the caller waits for it to return.</summary>
     public event Action<string[]>? Called
     {
         add
@@ -96,11 +96,13 @@ public sealed partial class SingleInstance : IDisposable
                 {
                     var body = new byte[length];
                     await server.ReadExactlyAsync(body, limit.Token);
-                    await server.WriteAsync(new byte[] { 1 }, limit.Token);
-                    var args = Encoding.UTF8.GetString(body).Split('\0')[..^1];
-                    ThreadPool.QueueUserWorkItem(_ => _called?.Invoke(args));
-                    // let the caller read the answer and hang up before the pipe goes
-                    _ = await server.ReadAsync(header, limit.Token);
+                    // Only what was taken is answered.
+                    if (Taken(Encoding.UTF8.GetString(body).Split('\0')[..^1]))
+                    {
+                        await server.WriteAsync(new byte[] { 1 }, limit.Token);
+                        // let the caller read the answer and hang up before the pipe goes
+                        _ = await server.ReadAsync(header, limit.Token);
+                    }
                 }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or UnauthorizedAccessException)
@@ -109,6 +111,22 @@ public sealed partial class SingleInstance : IDisposable
             }
             _server?.Dispose();
             _server = null;
+        }
+    }
+
+    private bool Taken(string[] args)
+    {
+        if (_called is not { } called) return false;
+        try
+        {
+            called(args);
+            return true;
+        }
+        catch (Exception e)
+        {
+            // whatever went wrong there, the next start must still be heard
+            Trace.WriteLine(e);
+            return false;
         }
     }
 

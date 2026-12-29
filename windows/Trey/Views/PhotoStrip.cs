@@ -139,7 +139,7 @@ sealed class PhotoTile : Button
         Ui.Draggable(this, async () =>
         {
             dragged = true;
-            var path = await Keep();
+            var path = !shot.IsVideo && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? await Small() : await Keep();
             if (path is null || !IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed) return;
             ReleaseMouseCapture();
             bar.DragOut(this, [path], picture);
@@ -147,6 +147,7 @@ sealed class PhotoTile : Button
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item(Words.Open, async () => { if (await Keep() is string path) Os.Open(path); }));
         menu.Items.Add(Ui.Item(Words.Copy, async () => { if (await Keep() is string path) _ = Os.SetFiles([path]); }));
+        if (!shot.IsVideo) menu.Items.Add(Ui.Item(Words.CopySmaller, async () => { if (await Keep(false) is string path) Shows.CopySmaller(bar, path); }));
         menu.Items.Add(Ui.Item(Words.Show, async () => { if (await Keep() is string path) Os.ShowInFolder(path); }));
         bar.Menu(this, menu);
     }
@@ -188,7 +189,17 @@ sealed class PhotoTile : Button
         }
     }
 
-    async Task<string?> Keep()
+    /// <summary>For a drag with Shift: a smaller copy, and nothing in the received folder.</summary>
+    async Task<string?> Small()
+    {
+        if (await Keep(false) is not string path) return null;
+        var small = await Os.Smaller(path, bar.Trey.TempFolder);
+        if (small is null) bar.Say(Words.CouldNotShrink, null, true);
+        return small;
+    }
+
+    /// <summary>Its file: in the received folder, or only fetched.</summary>
+    async Task<string?> Keep(bool lasting = true)
     {
         Asked = true;
         var fetch = Fetch();
@@ -202,7 +213,7 @@ sealed class PhotoTile : Button
         Asked = false;
         // The phone went away in between: a viewer that opens minutes later only startles.
         if (!IsLoaded) return null;
-        try { if (why is null) return await bar.Trey.KeepAsync(shot); }
+        try { if (why is null) return await (lasting ? bar.Trey.KeepAsync(shot) : bar.Trey.FetchAsync(shot)); }
         catch (Exception e)
         {
             App.Log(e);

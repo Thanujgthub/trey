@@ -25,7 +25,7 @@ sealed class WindowView : UserControl, IShow
     readonly Grid home = new(), first = new(), setting = new(), setUp = new();
     readonly Mark logo = new() { Height = 36, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock name = Ui.Text("", 20, FontWeights.SemiBold), status = Ui.Text("", 12.5, FontWeights.Normal, "Ink2");
-    readonly Button start, paste, add, folder, gear, gearFirst;
+    readonly Button start, link, paste, add, folder, gear, gearFirst;
     readonly Decorator firstPair = new(), askPair = new();
 
     readonly Viewbox ask = new() { StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(0, Home, 0, 0) };
@@ -70,13 +70,15 @@ sealed class WindowView : UserControl, IShow
         start = Labelled(null, Words.SetUp, Words.SetUpPhone, () => ShowSetup(true));
         start.Style = Ui.Res<Style>("Primary");
         start.Margin = new Thickness(0, 0, 12, 0);
+        link = Labelled("Smartphone", Words.OpenOnPhone, Words.OpenOnPhone, () => Shows.OpenOnPhone(this));
+        link.Margin = new Thickness(0, 0, 12, 0);
         paste = Labelled("ClipboardPaste", Words.ClipboardButton, Words.Paste, () => Shows.Paste(this));
         add = Labelled("Plus", Words.FilesButton, Words.Add, () => Shows.AddFiles(this, this));
         folder = Round("Folder", Words.Folder, () => Shows.OpenReceived(this));
         gear = Round("SlidersHorizontal", Words.Settings, () => ShowSettings(true));
         gearFirst = Round("SlidersHorizontal", Words.Settings, () => ShowSettings(true));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var b in new[] { start, paste, add, folder, gear }) buttons.Children.Add(b);
+        foreach (var b in new[] { start, link, paste, add, folder, gear }) buttons.Children.Add(b);
         gear.Margin = folder.Margin = new Thickness(12, 0, 0, 0);
         add.Margin = new Thickness(12, 0, 0, 0);
         name.FontFamily = Ui.Res<FontFamily>("Display");
@@ -155,7 +157,7 @@ sealed class WindowView : UserControl, IShow
         Drop += (_, e) =>
         {
             dragGone.Stop();
-            Shows.Drop(this, e, Dispatcher, () => drop.Visibility = Visibility.Collapsed);
+            Shows.Drop(e, this, Send, () => drop.Visibility = Visibility.Collapsed);
         };
         dragGone.Tick += (_, _) => { dragGone.Stop(); drop.Visibility = Visibility.Collapsed; };
         minute.Tick += (_, _) => chips.ShowItems();
@@ -171,6 +173,7 @@ sealed class WindowView : UserControl, IShow
         trey.FoundChanged += Changed;
         trey.PairingChanged += PairingChanged;
         trey.SettingsChanged += PhoneChanged;
+        trey.ClipsChanged += Changed;
 
         pair.Opened();
         chips.ShowItems();
@@ -188,6 +191,7 @@ sealed class WindowView : UserControl, IShow
         Trey.FoundChanged -= Changed;
         Trey.PairingChanged -= PairingChanged;
         Trey.SettingsChanged -= PhoneChanged;
+        Trey.ClipsChanged -= Changed;
         Trey.Setup.Changed -= SetupChanged;
         WantSetup(false);
         minute.Stop();
@@ -251,6 +255,7 @@ sealed class WindowView : UserControl, IShow
         status.Text = Note?.Line ?? Words.Header(p, Trey.Settings.ShowShots);
         status.Foreground = Ui.Brush((Note?.Fail ?? p.Trouble is not null) ? "Fail" : "Ink2");
         start.Visibility = Words.NeedsSetUp(p) ? Visibility.Visible : Visibility.Collapsed;
+        this.link.Visibility = Shows.Link(Trey) is not null ? Visibility.Visible : Visibility.Collapsed;
         paste.Visibility = link == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
         add.Margin = new Thickness(link == LinkState.Connected ? 12 : 0, 0, 0, 0);
 
@@ -407,7 +412,7 @@ sealed class WindowView : UserControl, IShow
         if (fill is not null) owner.ContextMenuOpening += (_, _) => fill(context);
     }
 
-    public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture) => Shows.Drag(source, paths, picture);
+    public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture) => Shows.Drag(this, source, paths, picture);
 
     public void Modal(Action dialog) => dialog();
 

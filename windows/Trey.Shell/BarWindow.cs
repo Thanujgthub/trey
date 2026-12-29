@@ -22,6 +22,10 @@ public static partial class BarWindow
     public static void Raise(Window window) =>
         SetWindowPos(new WindowInteropHelper(window).Handle, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x13 /* no size, move, activate */);
 
+    /// <summary>Its top left corner, in pixels. Windows tells it there which scale that monitor has.</summary>
+    public static void Move(Window window, int x, int y) =>
+        SetWindowPos(new WindowInteropHelper(window).Handle, 0, x, y, 0, 0, 0x15 /* no size, z-order, activate */);
+
     /// <summary>Leaves the window out of screenshots, recordings and shared screens, or lets it be seen again. False when Windows refused.</summary>
     public static bool HideFromCapture(Window window, bool hide) =>
         SetWindowDisplayAffinity(new WindowInteropHelper(window).Handle, hide ? 0x11u /* WDA_EXCLUDEFROMCAPTURE */ : 0);

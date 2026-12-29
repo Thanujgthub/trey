@@ -15,6 +15,12 @@ public enum ItemState { Waiting, Moving, Done, Failed }
 [Flags]
 public enum Lacks { Nothing = 0, Bar = 1, Copy = 2, Codes = 4 }
 
+/// <summary>An active incoming call reported by the phone. Ephemeral, never written to disk.</summary>
+public sealed record PhoneCall(string From, string App, DateTimeOffset At);
+
+/// <summary>A non-secret text or link kept in RAM only for quick re-copying or sending.</summary>
+public sealed record ClipItem(string Id, string Text, bool IsLink, Direction From, DateTimeOffset At);
+
 /// <summary>The phone as the bar shows it. Battery is null until the phone said it.</summary>
 public sealed record PhoneInfo(LinkState State, string? Name, int? Battery, bool Charging, Lane Lane, bool HasShots)
 {
@@ -28,6 +34,21 @@ public sealed record PhoneInfo(LinkState State, string? Name, int? Battery, bool
 
     /// <summary>It makes a noise because this laptop is looking for it.</summary>
     public bool Rings { get; init; }
+
+    /// <summary>Optional v1 capabilities advertised by the phone on the current link.</summary>
+    public IReadOnlySet<string> Features { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>Remaining timed quiet mode on the phone, in milliseconds (0 when active).</summary>
+    public long QuietForMs { get; init; }
+
+    /// <summary>Currently ringing incoming call on the phone, or null.</summary>
+    public PhoneCall? Call { get; init; }
+
+    /// <summary>True while a call is ringing or in progress on the phone.</summary>
+    public bool InCall { get; init; }
+
+    public bool IsQuiet => QuietForMs > 0;
+    public bool Supports(string feature) => Features.Contains(feature);
 
     /// <summary>An older Trey on the phone does not know how.</summary>
     public bool CanRing => State == LinkState.Connected && Version.TryParse(App, out var has) && has >= new Version(1, 2);
@@ -64,6 +85,12 @@ public sealed record BarItem
     /// <summary>How many things that move was about. The phone tells them one by one.</summary>
     public int BatchOf { get; init; } = 1;
 
+    /// <summary>Kept on the bar holding shelf across scrolls, new transfers and auto-close.</summary>
+    public bool Pinned { get; init; }
+
+    /// <summary>Pin of the phone this item belongs to, for isolating queues across Forget/re-pair.</summary>
+    public string? PeerPin { get; init; }
+
     /// <summary>More than three files sent together are one thing on the bar. This is its id: the batch or the item itself.</summary>
     [JsonIgnore]
     public string Thing => BatchOf > 3 && Batch is not null ? Batch : Id;
@@ -78,9 +105,9 @@ public sealed record Shot(string Id, string Name, string Mime, long Size, DateTi
 /// <summary>A one-time code out of a message that just arrived on the phone. Digits only. Never written anywhere.</summary>
 public sealed record PhoneCode(string Code, string From, string App, DateTimeOffset At);
 
-/// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, or a screenshot just taken there.
-/// Offered is Environment.TickCount64 of when the phone told of it: fetching it takes a while.</summary>
-public sealed record PhonePicture(string Path, byte[] Thumb, bool Screenshot, long Offered);
+    /// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, captured on purpose, or a screenshot just taken there.
+    /// Offered is Environment.TickCount64 of when the phone told of it: fetching it takes a while.</summary>
+    public sealed record PhonePicture(string Path, byte[] Thumb, bool Screenshot, long Offered, bool Capture = false, bool IsPdf = false);
 
 public sealed record FoundPhone(string Id, string Name, string Address, int Port);
 
@@ -102,6 +129,24 @@ public sealed record TreySettings
     /// <summary>So does a new screenshot there.</summary>
     public bool TakeScreenshots { get; init; } = true;
     public bool ShowCodes { get; init; } = true;
+
+    /// <summary>Automatically open incoming link.open URLs when Trey is already active and not quiet.</summary>
+    public bool AutoOpenLinks { get; init; }
+
+    /// <summary>Pause laptop media during incoming phone calls and resume after the call if Trey paused it.</summary>
+    public bool PauseOnCalls { get; init; } = true;
+
+    /// <summary>One-shot alerts when phone battery reaches 15% or 100%.</summary>
+    public bool BatteryAlerts { get; init; } = true;
+
+    /// <summary>Move the laptop bar to whichever monitor holds the pointer when idle.</summary>
+    public bool FollowPointer { get; init; }
+
+    /// <summary>Register Alt+Shift+S / P / T global shortcuts on Windows.</summary>
+    public bool GlobalHotkeys { get; init; } = true;
+
+    /// <summary>Allow the paired phone to control laptop media, volume mute, lock, or sleep.</summary>
+    public bool AllowPhoneControl { get; init; }
 
     /// <summary>Place of the bar along the top edge, 0 left to 1 right.</summary>
     public double BarPosition { get; init; } = 0.5;
@@ -165,6 +210,33 @@ public interface ITrey : IAsyncDisposable
     void Cancel(string id);
     void Retry(string itemId);
     void Remove(string itemId);
+
+    /// <summary>Last 5 non-secret text/link clips kept in RAM only. Cleared on lock, unpair and exit.</summary>
+    IReadOnlyList<ClipItem> RecentClips { get; }
+    event Action? ClipsChanged;
+    void RecordLocalClip(string text);
+
+    /// <summary>Send a note (`how:"inbox"`) straight to the phone's bar items without touching either clipboard.</summary>
+    void SendNote(string text);
+
+    /// <summary>Ask the paired phone to open an HTTP(S) URL. False if invalid or peer cannot handle it.</summary>
+    bool OpenLinkOnPhone(string url);
+    event Action<string>? LinkArrived;
+
+    /// <summary>Pin or unpin an item/thing on the holding shelf (at most 4 pinned).</summary>
+    void Pin(string itemOrThingId, bool pinned);
+
+    /// <summary>Set timed quiet mode on the phone (e.g. 900_000, 3_600_000, or 0 to resume).</summary>
+    void SetPhoneQuiet(long durationMs);
+
+    /// <summary>Ask the phone to capture a photo or document scan for this laptop's clipboard.</summary>
+    bool RequestPhoneCapture(bool scan);
+
+    /// <summary>Report laptop battery and active media state to the phone.</summary>
+    void ReportLaptopState(int? battery, bool charging, bool mediaActive, bool playing, string? mediaTitle, bool muted);
+
+    /// <summary>Remote command from the paired phone: "play-pause", "next", "mute", "lock", or "sleep". Only raised when AllowPhoneControl is true.</summary>
+    event Action<string>? PhoneCommandArrived;
 
     /// <summary>The phone's camera roll, newest first, as far as loaded.</summary>
     IReadOnlyList<Shot> Shots { get; }

@@ -12,6 +12,9 @@ internal sealed class Peer
 
     /// <summary>"ip:port", newest first.</summary>
     public List<string> Addresses { get; set; } = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public System.Net.IPEndPoint[] LiveAddresses { get; set; } = [];
 }
 
 /// <summary>Files under the data folder: atomic json, done ids, the log.</summary>
@@ -22,6 +25,22 @@ internal sealed class Store
     const int DoneKept = 500;
     readonly Lock _gate = new();
     readonly List<string> _done;
+    Task _settings = Task.CompletedTask;
+
+    // Enqueued under the engine lock, always written in order.
+    public void SaveSettings(TreySettings settings) =>
+        _settings = _settings.ContinueWith(_ => Save("settings.json", settings), TaskScheduler.Default);
+
+    public void FlushSettings() => _settings.GetAwaiter().GetResult();
+
+    public void ClearDone()
+    {
+        lock (_gate)
+        {
+            _done.Clear();
+            Delete("done.json");
+        }
+    }
 
     public Store(string root)
     {
@@ -137,9 +156,14 @@ internal sealed class Store
         try
         {
             var settled = DateTime.UtcNow.AddHours(-1);
-            if (Directory.Exists(partials))
-                foreach (var file in new DirectoryInfo(partials).GetFiles())
-                    if (file.LastWriteTimeUtc < settled && Wire.IsId(file.Name) && !unfinished(file.Name)) TryDelete(file.FullName);
+            var parts = new DirectoryInfo(partials);
+            if (parts.Name == ".trey-partial" && parts.Exists && !parts.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                foreach (var file in parts.GetFiles("*.part"))
+                {
+                    var id = Path.GetFileNameWithoutExtension(file.Name);
+                    if (file.Extension == ".part" && Wire.IsId(id) && file.LastWriteTimeUtc < settled && !unfinished(id))
+                        TryDelete(file.FullName);
+                }
 
             foreach (var file in new DirectoryInfo(Temp).GetFiles("*", SearchOption.AllDirectories))
                 if (file.CreationTimeUtc < settled && !kept.Contains(file.FullName)) TryDelete(file.FullName);
@@ -148,6 +172,7 @@ internal sealed class Store
             var old = DateTime.UtcNow.AddDays(-7);
             foreach (var file in new DirectoryInfo(Cache).GetFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.CreationTimeUtc))
             {
+                if (kept.Contains(file.FullName)) continue;
                 total += file.Length;
                 // Never within the first hour: it may be on the clipboard right now.
                 if (file.CreationTimeUtc < old || total > 2L << 30 && file.CreationTimeUtc < settled) TryDelete(file.FullName);

@@ -17,7 +17,7 @@ public static class DataReader
     private static readonly string[] ImageFormats = ["PNG", DibV5, DataFormats.Dib, DataFormats.Bitmap];
     private static readonly ConditionalWeakTable<IDataObject, object> Peeked = [];
 
-    /// <summary>Cheap look while the pointer is moving. Never extracts anything, never blocks.</summary>
+    /// <summary>Cheap look while the pointer is moving: which formats there are, never what is in them.</summary>
     public static DropPeek Peek(IDataObject data)
     {
         if (Peeked.TryGetValue(data, out var cached)) return (DropPeek)cached;
@@ -30,44 +30,48 @@ public static class DataReader
 
     private static DropPeek Look(IDataObject data)
     {
-        var paths = DroppedPaths(data);
-        if (paths.Length > 0)
-        {
-            long? bytes = 0;
-            foreach (var path in paths)
-            {
-                var file = new FileInfo(path);
-                if (!file.Exists) { bytes = null; break; }
-                bytes += file.Length;
-            }
-            return new(true, paths.Length, bytes, false, IsFolder: paths.All(Directory.Exists));
-        }
-        if (data.GetDataPresent(Descriptor))
-        {
-            // a link drag also offers a .url "file"; only the names tell it apart from a picture
-            if (data.GetDataPresent(Url) && VirtualFiles.List(data) is { } list && VirtualFiles.IsOnlyLinks(list))
-                return new(true, 1, null, true, IsLink: true);
-            return new(true, 1, null, false);
-        }
+        if (data.GetDataPresent(DataFormats.FileDrop)) return new(true, 0, null, false);
+        // A link drag also offers a .url "file", and a picture out of a browser also its address. Only their content would tell them apart.
+        if (data.GetDataPresent(Descriptor)) return new(true, 1, null, false, IsLink: data.GetDataPresent(Url));
         if (ImageFormats.Any(f => data.GetDataPresent(f))) return new(true, 1, null, false);
         if (data.GetDataPresent(Url)) return new(true, 1, null, true, IsLink: true);
         if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text)) return new(true, 1, null, true);
         return default;
     }
 
-    /// <summary>Full read. Things without a path (browser images, mail attachments, bitmaps) are written to tempFolder first.</summary>
-    public static Incoming Read(IDataObject data, string tempFolder)
+    /// <summary>For a drop: takes at once what the source app may clear away when the drop is over. Files that stay where they are
+    /// are only looked at later: a network drive can take its time.</summary>
+    public static Task<Incoming> Take(IDataObject data, string tempFolder)
     {
         try
         {
-            var paths = DroppedPaths(data);
-            if (paths.Length > 0) return new(Keep(paths, tempFolder), null);
+            if (!data.GetDataPresent(Descriptor) && data.GetDataPresent(DataFormats.FileDrop)
+                && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } all && !all.Any(IsVolatile))
+                return Task.Run(() => Keep(all, tempFolder));
+        }
+        catch (Exception) { /* Read says what there is */ }
+        return Task.FromResult(Read(data, tempFolder));
+    }
+
+    /// <summary>Full read. Things without a path (browser images, mail attachments, bitmaps) are written to tempFolder first.</summary>
+    public static Incoming Read(IDataObject data, string tempFolder)
+    {
+        var skipped = 0;
+        try
+        {
+            if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } all)
+            {
+                var kept = Keep(all, tempFolder);
+                if (!kept.IsEmpty) return kept;
+                skipped = kept.Skipped;
+            }
 
             if (data.GetDataPresent(Descriptor) && VirtualFiles.List(data) is { } list
                 && !(data.GetDataPresent(Url) && VirtualFiles.IsOnlyLinks(list)))
             {
-                var files = VirtualFiles.Extract(data, list, tempFolder);
-                if (files.Count > 0) return new(files, null);
+                var (files, lost) = VirtualFiles.Extract(data, list, tempFolder);
+                if (files.Count > 0) return new(files, null, Skipped: lost);
+                skipped = Math.Max(skipped, lost);
             }
 
             // Copied cells also come as a picture of themselves; the text is what is wanted.
@@ -87,9 +91,9 @@ public static class DataReader
                 text = data.GetData(DataFormats.UnicodeText) as string;
             if (string.IsNullOrEmpty(text) && data.GetDataPresent(DataFormats.Text))
                 text = data.GetData(DataFormats.Text) as string;
-            return string.IsNullOrEmpty(text) ? Incoming.Nothing : new([], text, IsPrivate(data));
+            return string.IsNullOrEmpty(text) ? Incoming.Nothing with { Skipped = skipped } : new([], text, IsPrivate(data) || ClipboardWatcher.IsKnownSecret(text));
         }
-        catch (Exception) { return Incoming.Nothing; }
+        catch (Exception) { return Incoming.Nothing with { Skipped = skipped }; }
     }
 
     /// <summary>Same for whatever is on the clipboard now.</summary>
@@ -102,7 +106,7 @@ public static class DataReader
                 if (Clipboard.GetDataObject() is not { } data) break;
                 var result = Read(data, tempFolder);
                 // Read turns "another app holds the clipboard" into Nothing, so content that gave nothing is tried again
-                if (!result.IsEmpty || data.GetFormats().Length == 0) return result;
+                if (!result.IsEmpty || result.Skipped > 0 || data.GetFormats().Length == 0) return result;
             }
             catch (ExternalException) { }
             Thread.Sleep(30);
@@ -117,11 +121,6 @@ public static class DataReader
     private static bool IsPrivate(IDataObject data) =>
         data.GetDataPresent(Unwatched) || data.GetDataPresent(Ignore)
         || new[] { History, Cloud }.Any(f => data.GetDataPresent(f) && Bytes(data, f) is { Length: >= 4 } b && BitConverter.ToInt32(b, 0) == 0);
-
-    private static string[] DroppedPaths(IDataObject data) =>
-        data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] all
-            ? all.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray()
-            : [];
 
     private static byte[]? Bytes(IDataObject data, string format) => data.GetData(format, false) switch
     {
@@ -159,18 +158,42 @@ public static class DataReader
         }.Any(f => IsUnder(full, f));
     }
 
-    private static List<string> Keep(string[] paths, string tempFolder)
+    private static Incoming Keep(string[] paths, string tempFolder)
     {
         string? folder = null;
-        return paths.Select(path =>
+        var kept = new List<string>();
+        foreach (var path in paths)
         {
-            if (!IsVolatile(path) || IsUnder(Path.GetFullPath(path), tempFolder)) return path;
-            folder ??= NewFolder(tempFolder);
-            var target = Unused(Path.Combine(folder, Path.GetFileName(Path.TrimEndingDirectorySeparator(path))));
-            if (Directory.Exists(path)) CopyFolder(new DirectoryInfo(path), target);
-            else File.Copy(path, target);
-            return target;
-        }).ToList();
+            var isFolder = Directory.Exists(path);
+            if (!isFolder && !File.Exists(path)) continue;
+            if (!IsVolatile(path) || IsUnder(Path.GetFullPath(path), tempFolder))
+            {
+                kept.Add(path);
+                continue;
+            }
+            var target = "";
+            try
+            {
+                folder ??= NewFolder(tempFolder);
+                target = Unused(Path.Combine(folder, Path.GetFileName(Path.TrimEndingDirectorySeparator(path))));
+                if (isFolder) CopyFolder(new DirectoryInfo(path), target);
+                else File.Copy(path, target);
+                kept.Add(target);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Discard(target); }
+        }
+        return new(kept, null, Skipped: paths.Length - kept.Count);
+    }
+
+    /// <summary>Half a file is worse than none.</summary>
+    internal static void Discard(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            else if (path.Length > 0) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the temp folder is cleaned anyway */ }
     }
 
     private static void CopyFolder(DirectoryInfo from, string to)
@@ -217,18 +240,28 @@ public static class DataReader
         return BitmapSource.Create(width, height, 96, 96, hasAlpha ? PixelFormats.Bgra32 : PixelFormats.Bgr32, null, pixels, width * 4);
     }
 
-    internal static BitmapSource? FromDib(byte[] dib)
+    /// <summary>Where the pixels of a bitmap without a file header start. 0 when it is none.</summary>
+    internal static int PixelsAt(ReadOnlySpan<byte> dib)
     {
-        if (dib.Length < 40) return null;
-        int header = BitConverter.ToInt32(dib, 0), width = BitConverter.ToInt32(dib, 4), height = BitConverter.ToInt32(dib, 8);
-        int bits = BitConverter.ToUInt16(dib, 14), compression = BitConverter.ToInt32(dib, 16), used = BitConverter.ToInt32(dib, 32);
-        if (header < 40 || header > dib.Length || width <= 0 || height == 0 || height == int.MinValue) return null;
-        var rows = Math.Abs(height);
+        if (dib.Length < 40) return 0;
+        int header = BitConverter.ToInt32(dib), width = BitConverter.ToInt32(dib[4..]), height = BitConverter.ToInt32(dib[8..]);
+        int bits = BitConverter.ToUInt16(dib[14..]), compression = BitConverter.ToInt32(dib[16..]), used = BitConverter.ToInt32(dib[32..]);
+        if (header < 40 || header > dib.Length || width <= 0 || height == 0 || height == int.MinValue) return 0;
         var stride = ((long)width * bits + 31) / 32 * 4;
         long offset = header + (compression == 3 && header == 40 ? 12 : 0) + 4L * (used != 0 ? used : bits <= 8 ? 1 << bits : 0);
         // some V5 producers repeat the three colour masks after the header
-        if (compression == 3 && header > 40 && dib.Length - offset - stride * rows == 12) offset += 12;
-        if (offset < header || offset > dib.Length) return null;
+        if (compression == 3 && header > 40 && dib.Length - offset - stride * Math.Abs(height) == 12) offset += 12;
+        return offset < header || offset > dib.Length ? 0 : (int)offset;
+    }
+
+    internal static BitmapSource? FromDib(byte[] dib)
+    {
+        var offset = PixelsAt(dib);
+        if (offset == 0) return null;
+        int width = BitConverter.ToInt32(dib, 4), height = BitConverter.ToInt32(dib, 8);
+        int bits = BitConverter.ToUInt16(dib, 14), compression = BitConverter.ToInt32(dib, 16);
+        var rows = Math.Abs(height);
+        var stride = ((long)width * bits + 31) / 32 * 4;
 
         var standardMasks = compression == 0 || (compression == 3 && dib.Length >= 52
             && BitConverter.ToUInt32(dib, 40) == 0xFF0000 && BitConverter.ToUInt32(dib, 44) == 0xFF00 && BitConverter.ToUInt32(dib, 48) == 0xFF);
@@ -246,7 +279,7 @@ public static class DataReader
         bmp[0] = (byte)'B';
         bmp[1] = (byte)'M';
         BitConverter.GetBytes(bmp.Length).CopyTo(bmp, 2);
-        BitConverter.GetBytes((int)(14 + offset)).CopyTo(bmp, 10);
+        BitConverter.GetBytes(14 + offset).CopyTo(bmp, 10);
         dib.CopyTo(bmp, 14);
         return BitmapFrame.Create(new MemoryStream(bmp), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
     }

@@ -53,7 +53,7 @@ Sizes in DIP, width x height, corner radius, shoulder (the concave curve where t
 | find | 420 x 138 | 28 | 12 | pairing, looking (182 with one phone, 56 more for each other). Also when the phone forgot this laptop, or the known one is away and one that does not know this laptop is found |
 | compare | 420 x 186 | 28 | 12 | pairing, same number |
 | code | 348 x 64 | 24 | 10 | live, with a one-time code from the phone |
-| settings | 652 x 304 | 28 | 12 | settings page, two columns |
+| settings | 652 x 436 | 28 | 12 | settings page, two columns (bar canvas 720 x 460) |
 
 Behaviour:
 
@@ -63,7 +63,8 @@ Behaviour:
 - Never takes the keyboard by itself, only for typing an address and for a file dialog. It stays open as long as it has the keyboard, Escape closes it, and the app the owner was working in gets the keyboard back.
 - Grows with Windows' text size, as far as the screen has room.
 - Right-click anywhere on the bar gives Open Trey (the window), Settings and Quit, also while no phone is paired, and `Ring the phone` while it is connected.
-- Goes to **drop** the moment something is dragged over it, whatever state it was in.
+- Goes to **drop** the moment something is dragged over it, whatever state it was in: `Drop to send` on the left, `Pin here` on the right.
+- Global shortcuts (toggleable): `Alt+Shift+S` sends the active Explorer selection (or clipboard), `Alt+Shift+P` copies the newest phone photo, `Alt+Shift+T` opens the bar with keyboard focus. `Shift+Drag` on a photo tile (or `Copy smaller`) exports a clean <= 1600 px JPEG stripped of EXIF/GPS metadata.
 - Goes to **live** by itself when a transfer starts while the bar is closed. Files sent together are one thing there, from the first to the last. Finished: stays 5 s for something that arrived (it can be dragged from there) or failed, 2 s for something that left.
 - What is put on it while the phone is away shows in **live** for 5 s, with when it goes.
 - A failure waits to be seen: dot and tucked line stay in fail until the bar is opened.
@@ -76,9 +77,9 @@ Behaviour:
 
 Open bar, top to bottom:
 
-1. Header, 48 high: dot, phone name, secondary text (`82%, Wi-Fi`), then icon buttons 32 round: paste to phone, add files, received folder, open the window, settings. Every icon button has a tooltip.
-2. Photo strip: phone photos, newest first, tiles 92 x 92, gap 8, side padding 18, so a seventh peeks in; scrolls sideways with the wheel, the touchpad or a finger, more load as it scrolls. Video shows its length bottom right. Click opens, drag takes it into any app, right-click gives Open, Copy, Show in folder. When that takes longer than 250 ms, the tile goes under 45% black with the percentage on it, 13 semibold.
-3. Chips, 48 high: things that crossed, newest first, both directions. Icon well 34 (thumbnail when there is one), name (a long file name is cut in the middle: `Final final real…27 (1).pdf`), one status line with a small arrow or tick. Click opens (text: copies again), drag works, right-click gives Open, Copy, Show in folder, Try again, Remove.
+1. Header, 48 high: dot, phone name, secondary text (`82%, Wi-Fi`), optional `Open on phone` URL pill, then icon buttons 32 round: recent clips (RAM-only last 5, hidden from capture), quick note/dictation box (`Enter` sends without touching clipboard), camera/scan request, paste to phone, add files, received folder, open the window, settings. Every icon button has a tooltip.
+2. Photo strip: phone photos, newest first, tiles 92 x 92, gap 8, side padding 18, so a seventh peeks in; scrolls sideways with the wheel, the touchpad or a finger, more load as it scrolls. Video shows its length bottom right. Click opens, drag takes it into any app (`Shift+Drag` for a smaller EXIF-free JPEG), right-click gives Open, Copy, Copy smaller, Show in folder. When that takes longer than 250 ms, the tile goes under 45% black with the percentage on it, 13 semibold.
+3. Chips, 48 high: pinned items first (up to 4, kept across scrolls and auto-close), then things that crossed, newest first, both directions. Icon well 34 (thumbnail when there is one), name (a long file name is cut in the middle: `Final final real…27 (1).pdf`), one status line with a small arrow or tick. Click opens (text: copies again), drag works, right-click gives Open, Copy, Copy smaller, Pin/Unpin, Show in folder, Try again, Remove.
    More than three files sent in one move are one chip: `24 photos`, `7 of 24, 18 MB/s`, `3 of 24 failed`. Dragging or copying it takes all of them, cancelling it cancels the rest.
 4. Nothing crossed yet: `Drop anything here. It lands on your phone.` in ink2, centred in the chip row.
 
@@ -90,7 +91,7 @@ Settings, rows 46 high, two columns of the same width with 32 between them. A ro
 | `Copy on phone, paste here` / `Text and pictures you copy on the phone` | `Received files` / the folder; `Change` |
 | `Phone screenshots` / `A new one is ready to paste here` | `Set up the phone` / `By cable, only once`; `Open` |
 | `Codes from messages` / `Shown here when one arrives. Click copies it` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
-| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Trey 1.2.0`; `Quit` |
+| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Trey 1.3.0`; `Quit` |
 
 ## The window on Windows
 
@@ -128,7 +129,7 @@ A page like the settings, 652 wide, two columns. Opens from `Set up` in the head
 
 - Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
-- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.2.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.3.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
@@ -149,11 +150,12 @@ The laptop's bar, turned by a quarter: it hangs from the left edge over every ap
 
 Behaviour:
 
-- Default place: left edge, its centre at 40% of the height. The part that feels the finger is 14 wider and 24 higher than what is seen; there the system's back swipe does not start.
-- **Tap or swipe inwards** opens it; while swiping it follows the finger, and letting go early lets it fall back. Closes on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off. It never takes the keyboard or the back gesture from the app under it.
-- **Hold it** for 400 ms: a tick under the finger, it gets thicker and follows along the edge, and to the other edge once the finger crosses the middle. Its place is remembered as part of the height.
-- **Drop.** The moment something is dragged in any app it grows into its drop state, and more when the finger is over it, with a tick. What is let go there shrinks and leaves through the edge. With larger text the shape grows. While the laptop is away it says `Goes when the laptop is back`.
-- **Live** comes out of the edge for 4 s when something arrived from the laptop, for 2 s when something dropped on it reached the laptop, and for 4 s when something failed. Tap opens what arrived, holding drags it into the app under it.
+- Default place: left edge, its centre at 40% of the height. System Back gesture wins by default (no gesture exclusion unless the optional `Swipe to open` toggle is enabled, which excludes only `16 dp` by the bar length).
+- **Double-tap** opens it (first tap gives a 4 dp nudge; TalkBack click opens immediately). With `Swipe to open` on, pulling inwards past 72 dp (or 24 dp at >= 400 dp/s) also opens it. Closes on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off.
+- **Move from anywhere.** Direct vertical slide along the edge (`>= 16 dp`, committed after `180 ms`) OR a forgiving `260 ms` hold (drift up to `2×` touch slop) moves it immediately, preserving grab offset with `40/60%` side-flip hysteresis; `ACTION_CANCEL` reverts without saving. Once open, dragging the top grip / header moves the panel vertically and flips Left/Right live (`35%` travel); a dedicated settings icon opens Trey instead of hijacking the whole header.
+- **Zero app interruption.** While the keyboard (`ime()`) is open, the bar glides above the keyboard (`min(saved, 30%)`), shrinks to `3 × 48 dp` at `45%` opacity, ignores text-only drags, and holds non-ringing arrival notes until typing ends (max 30 s). After 5 s idle in rest, the mint line dims to `45%`. Outward flick on the handle snoozes it for 10 min; outward swipe on a live note dismisses it (twice in 10 s mutes notes for 15 min).
+- **Drag.** Any system drag starts as a slim `10 × 92 dp` peek; it grows to `104 × 160 dp` only after `150 ms` hover. What is let go shrinks and leaves through the edge.
+- **Live** comes out of the edge for 3 s when something arrived from the laptop or failed, for 1.2 s when something dropped on it reached the laptop, and for 5 s for `Copying is off`. Tap opens what arrived (ignored for the first 350 ms), outward swipe dismisses (twice in 10 s mutes notes for 15 min), holding drags it into the app under it.
 - While something moves, the line fills with ink from top to bottom, on ink3.
 - What is copied on the phone and went to the laptop runs once along the line as a short light, 400 ms.
 - **Stays away** while a full-screen app or a game is in front, in landscape, over payment and bank apps (which one is in front Trey knows only while copying is allowed), on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.

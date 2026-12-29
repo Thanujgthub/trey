@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.AtomicFile
 import app.trey.core.Peer
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -29,6 +30,10 @@ class Store(context: Context) {
     private var savedPeer: Peer? = null
     private var savedPrefs = Prefs()
     private var hidden = false
+    private var quiet = 0L
+
+    // The file is there and would not be read: it is left alone rather than written over.
+    private var unreadable = false
     private val partials = HashMap<String, String>()
     private val done = LinkedHashMap<String, String>()
     private val cancels = LinkedHashSet<String>()
@@ -43,9 +48,27 @@ class Store(context: Context) {
     }
 
     private fun read() {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".new").exists()) return
+        val bak = File(file.baseFile.path + ".bak")
+        if (!file.baseFile.exists() && !bak.exists()) {
+            File(file.baseFile.path + ".new").delete()
+            return
+        }
+        var text: String? = null
+        for (attempt in 1..5) {
+            try {
+                text = String(file.readFully(), Charsets.UTF_8)
+                break
+            } catch (_: IOException) {
+                Thread.sleep(100)
+            }
+        }
+        // shortcut: nothing is saved until the next start then; read again before each write if this is ever seen.
+        if (text == null) {
+            unreadable = true
+            return
+        }
         try {
-            val json = JSONObject(String(file.readFully(), Charsets.UTF_8))
+            val json = JSONObject(text)
             json.optJSONObject("peer")?.let { savedPeer = Peer(it.getString("pin"), it.getString("name")) }
             val default = Prefs()
             savedPrefs = Prefs(
@@ -54,17 +77,20 @@ class Store(context: Context) {
                 if (json.optString("side") == "right") Side.Right else Side.Left,
                 json.optDouble("sideAt", default.sideAt.toDouble()).toFloat().coerceIn(0f, 1f),
                 SideSize.entries.firstOrNull { it.name.equals(json.optString("size"), true) } ?: default.sideSize,
+                json.optBoolean("swipeOpen"), json.optBoolean("autoOpenLinks"), json.optBoolean("savePictures"),
             )
             hidden = json.optBoolean("hidden")
+            quiet = json.optLong("quietUntil")
             json.optJSONArray("items")?.let { saved -> items = { saved } }
             json.optJSONObject("partials")?.let { o -> o.keys().forEach { partials[it] = o.getString(it) } }
             json.optJSONArray("cancels")?.let { a -> for (i in 0 until a.length()) cancels.add(a.getString(i)) }
-        } catch (e: Exception) {
+        } catch (e: JSONException) {
             // Set aside, start clean.
             file.baseFile.renameTo(File(file.baseFile.path + ".broken"))
             savedPeer = null
             savedPrefs = Prefs()
             hidden = false
+            quiet = 0
             items = { JSONArray() }
             partials.clear()
             cancels.clear()
@@ -108,6 +134,13 @@ class Store(context: Context) {
         @Synchronized get() = hidden
         set(value) {
             synchronized(this) { hidden = value }
+            changed()
+        }
+
+    var quietUntil: Long
+        @Synchronized get() = quiet
+        set(value) {
+            synchronized(this) { quiet = value }
             changed()
         }
 
@@ -174,7 +207,8 @@ class Store(context: Context) {
     }
 
     /** At once, for what must outlive Trey being killed right after. */
-    fun write() = synchronized(writing) {
+    fun write(): Unit = synchronized(writing) {
+        if (unreadable) return@synchronized
         val began = SystemClock.elapsedRealtime()
         val list = items()
         val json = synchronized(this) {
@@ -188,7 +222,11 @@ class Store(context: Context) {
                 .put("side", savedPrefs.side.name.lowercase())
                 .put("sideAt", savedPrefs.sideAt.toDouble())
                 .put("size", savedPrefs.sideSize.name.lowercase())
+                .put("swipeOpen", savedPrefs.swipeOpen)
+                .put("autoOpenLinks", savedPrefs.autoOpenLinks)
+                .put("savePictures", savedPrefs.saveLaptopPictures)
                 .put("hidden", hidden)
+                .put("quietUntil", quiet)
                 .put("items", list)
                 .put("partials", JSONObject(partials as Map<*, *>))
                 .put("cancels", JSONArray().also { a -> cancels.forEach { a.put(it) } })

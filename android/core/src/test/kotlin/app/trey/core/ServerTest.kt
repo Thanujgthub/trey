@@ -286,7 +286,7 @@ class ServerTest {
         )
         assertFalse(offer("s-0"))
         var link = link(server, host)
-        val pipe = pipe(server)
+        var pipe = pipe(server)
         fun readable(id: String): Boolean {
             pipe.send(msg("get", "id" to id, "offset" to 0))
             return pipe.expect("no").getString("why") == "unreadable"
@@ -313,10 +313,12 @@ class ServerTest {
         link.expect("offer")
         assertEquals(listOf("s-0", "s-1", "s-2", "s-3", "s-4"), synchronized(gone) { gone.toList() })
 
-        // Not repeated after a welcome.
+        // Not repeated after a welcome; orphaned pipes from the old link are closed.
         link.close()
         host.expect("link false")
+        assertTrue(pipe.closed())
         link = link(server, host)
+        pipe = pipe(server)
         ping(link)
         assertTrue(readable("s-5"))
         assertTrue(host.events.toString(), host.events.isEmpty())

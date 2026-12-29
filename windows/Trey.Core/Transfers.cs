@@ -44,6 +44,8 @@ internal sealed class Transfers(TreyEngine engine)
     readonly Dictionary<string, Job> _jobs = [];
     int _workers;
     Pipe? _spare;
+    long _spareAt;
+    CancellationTokenSource _linkAlive = new();
     bool _warming;
     Lane _best;
 
@@ -74,81 +76,108 @@ internal sealed class Transfers(TreyEngine engine)
         lock (_gate) if (_jobs.TryGetValue(id, out var job)) job.Cancel.Cancel();
     }
 
-    /// <summary>A better way appeared: big transfers move over to it.</summary>
     public void LaneIs(Lane lane)
     {
-        bool worse;
         lock (_gate)
         {
             _best = lane;
             foreach (var job in _jobs.Values)
-                if (job.Pipe is { } pipe && Lanes.Rank(lane) < Lanes.Rank(pipe.Lane) && job.Remaining > Big)
+                if (job.Pipe is { } pipe && (Lanes.Rank(lane) > Lanes.Rank(pipe.Lane) && !pipe.MovingNow ||
+                    Lanes.Rank(lane) < Lanes.Rank(pipe.Lane) && job.Remaining > Big))
                     pipe.Abort();
-            worse = _spare is { } spare && Lanes.Rank(lane) < Lanes.Rank(spare.Lane);
+            if (_spare is { } spare && spare.Lane != lane) DropSpare();
         }
-        if (worse) DropSpare();
+    }
+
+    public void AddressesChanged(Peer peer)
+    {
+        bool Gone(Pipe pipe) => pipe.Target.Ip is { } ip && !peer.LiveAddresses.Any(a => a.Address.Equals(ip.Address));
+        lock (_gate)
+        {
+            foreach (var job in _jobs.Values)
+                if (job.Pipe is { } pipe && Gone(pipe)) pipe.Abort();
+            if (_spare is { } spare && Gone(spare)) DropSpare();
+        }
     }
 
     /// <summary>The owner is about to use the bar: have a pipe ready, so the first photo needs no handshake.</summary>
     public void Warm()
     {
+        CancellationTokenSource opening;
         lock (_gate)
         {
             if (_warming || _workers > 0 || _spare is not null || !engine.Link.Connected) return;
             _warming = true;
+            opening = CancellationTokenSource.CreateLinkedTokenSource(engine.Stopping, _linkAlive.Token);
         }
         engine.Run(async () =>
         {
-            try { await ParkAsync(await Pipe.OpenAsync(engine, engine.Stopping)); }
+            using var _ = opening;
+            try { await ParkAsync(await Pipe.OpenAsync(engine, opening.Token)); }
             catch (IOException e) { engine.Store.Log("warm", e); }
             finally { lock (_gate) _warming = false; }
         });
     }
 
     /// <summary>Keeps one idle pipe for a while. The phone would close it after 60 s.</summary>
-    async Task ParkAsync(Pipe pipe)
+    internal async Task ParkAsync(Pipe pipe)
     {
-        bool kept;
-        lock (_gate)
-            if (kept = _spare is null && !pipe.Broken && engine.Link.Connected && !engine.Stopping.IsCancellationRequested) _spare = pipe;
-        if (!kept) { await pipe.DisposeAsync(); return; }
         pipe.Rest();
+        long parked;
+        lock (_gate)
+        {
+            if (_spare is null && !pipe.IsDead() && engine.Link.Connected && !engine.Stopping.IsCancellationRequested
+                && (_best == Lane.None || pipe.Lane == _best))
+            {
+                parked = _spareAt = Environment.TickCount64;
+                _spare = pipe;
+            }
+            else parked = -1;
+        }
+        if (parked < 0) { await pipe.DisposeAsync(); return; }
         engine.Run(async () =>
         {
             await Task.Delay(engine.Options.SpareTtl, engine.Stopping);
             lock (_gate)
             {
-                if (_spare != pipe) return;
+                if (_spare != pipe || parked != _spareAt) return;
                 _spare = null;
             }
             await pipe.DisposeAsync();
         });
     }
 
-    Pipe? TakeSpare()
+    internal Pipe? TakeSpare()
     {
         lock (_gate)
         {
             var pipe = _spare;
             _spare = null;
-            return pipe;
+            if (pipe is null || Environment.TickCount64 - _spareAt < engine.Options.SpareTtl.TotalMilliseconds && !pipe.IsDead()) return pipe;
+            _ = pipe.DisposeAsync().AsTask().Observe();
+            return null;
         }
     }
 
     public void DropSpare()
     {
-        if (TakeSpare() is { } pipe) _ = pipe.DisposeAsync().AsTask();
+        if (TakeSpare() is { } pipe) _ = pipe.DisposeAsync().AsTask().Observe();
     }
 
     /// <summary>The way is probably dead: a pipe on it would hang for half a minute. Everything goes on where it was once the link is back.</summary>
     public void LinkDown()
     {
-        DropSpare();
+        CancellationTokenSource old;
         lock (_gate)
         {
+            DropSpare();
+            old = _linkAlive;
+            _linkAlive = new();
             _best = Lane.None;
             foreach (var job in _jobs.Values) job.Pipe?.Abort();
         }
+        old.Cancel();
+        old.Dispose();
     }
 
     (Job Job, Fetch? Fetch, Entry? Entry)? Take()
@@ -159,7 +188,7 @@ internal sealed class Transfers(TreyEngine engine)
             {
                 foreach (var fetch in engine.ShotRoll.WaitingFetches())
                     if (!_jobs.ContainsKey(fetch.Key))
-                        return (_jobs[fetch.Key] = new Job(fetch.Key, fetch.Cancel.Token) { Remaining = fetch.Size }, fetch, null);
+                        return (_jobs[fetch.Key] = new Job(fetch.Key, fetch.Token) { Remaining = fetch.Size }, fetch, null);
                 // The last pipe is for small things: a photo does not wait behind four films.
                 var smallOnly = _jobs.Values.Count(j => j.Remaining > Big) >= MaxPipes - 1;
                 if (Items.Next(e => NeedsPipe(e) && !_jobs.ContainsKey(e.Item.Id) && !(smallOnly && e.Item.Size - e.Item.Done > Big)) is { } entry)
@@ -199,21 +228,31 @@ internal sealed class Transfers(TreyEngine engine)
     /// <summary>Retries until done, final, cancelled or the link is gone. Returns the pipe if it can be used again.</summary>
     async Task<Pipe?> RunAsync(Job job, Fetch? fetch, Entry? entry, Pipe? pipe)
     {
-        var cancel = job.Cancel.Token;
+        CancellationTokenSource linked;
+        lock (_gate) linked = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token, _linkAlive.Token);
+        using var lifetime = linked;
+        var cancel = linked.Token;
+        var session = engine.Link.Lifetime;
+        if (pipe is not null && (pipe.IsDead() || _best != Lane.None && pipe.Lane != _best))
+        {
+            await pipe.DisposeAsync();
+            pipe = null;
+        }
         var (delay, blocked) = (100, 0);
         while (!cancel.IsCancellationRequested && engine.Link.Connected)
         {
             try
             {
-                pipe ??= TakeSpare() ?? await Pipe.OpenAsync(engine, engine.Stopping);
-                job.Pipe = pipe;
+                pipe ??= TakeSpare() ?? await Pipe.OpenAsync(engine, cancel);
+                lock (_gate) job.Pipe = pipe;
+                cancel.ThrowIfCancellationRequested();
                 using var abort = cancel.UnsafeRegister(p => ((Pipe)p!).Abort(), pipe);
                 if (fetch is not null) await FetchAsync(job, fetch, pipe);
                 else if (entry!.Item.Direction == Direction.ToPhone) await PutAsync(job, entry, pipe);
                 else await GetAsync(job, entry, pipe);
                 job.Pipe = null;
                 // The next thing takes the better way, if one appeared meanwhile.
-                if (!pipe.Broken && Lanes.Rank(pipe.Lane) <= Lanes.Rank(_best)) return pipe;
+                if (!pipe.Broken && (_best == Lane.None || pipe.Lane == _best)) return pipe;
                 await pipe.DisposeAsync();
                 return null;
             }
@@ -228,7 +267,7 @@ internal sealed class Transfers(TreyEngine engine)
                     // Gives back the space it took.
                     if (why == "full") entry!.DeletePartial(engine.Store);
                     Items.Update(job.Id, i => i with { State = ItemState.Failed, Why = why, BytesPerSecond = 0 });
-                    await engine.Link.SendAsync(new JsonObject { ["t"] = "failed", ["id"] = job.Id, ["why"] = why });
+                    await engine.Link.SendAsync(new JsonObject { ["t"] = "failed", ["id"] = job.Id, ["why"] = why }, session);
                 }
                 return null;
             }
@@ -247,7 +286,7 @@ internal sealed class Transfers(TreyEngine engine)
         Items.Update(job.Id, i => i.State == ItemState.Moving ? i with { State = ItemState.Waiting, BytesPerSecond = 0 } : i);
         // Cancelled for good: a partial created after the cancel would otherwise stay behind.
         if (cancel.IsCancellationRequested && entry is { PartFolder: { } folder, Item.Direction: Direction.FromPhone } && Items.Find(job.Id) is null)
-            engine.Store.TryDelete(Path.Combine(PartialFolder(folder), job.Id));
+            engine.Store.TryDelete(Path.Combine(PartialFolder(folder), job.Id + ".part"));
         return pipe;
 
         async Task Drop()
@@ -357,15 +396,13 @@ internal sealed class Transfers(TreyEngine engine)
     /// <summary>The source is not what was queued any more: a new thing under a new id, so no stale partial is continued.</summary>
     async Task AgainAsync(Entry entry, long size, long mtime)
     {
-        var old = entry.Item.Id;
-        if (Items.Remove(old) is null) return;
-        Items.Owe(old);
-        await engine.SendCancelAsync(old);
-        Items.Add(new Entry
+        var lifetime = engine.Link.Lifetime;
+        var next = new Entry
         {
             Item = entry.Item with { Id = TreyEngine.NewId("p"), Size = size, Done = 0, State = ItemState.Waiting, BytesPerSecond = 0 },
             Mime = entry.Mime, Dir = entry.Dir, Mtime = mtime, BatchN = entry.BatchN, Changes = entry.Changes, Fresh = true,
-        });
+        };
+        if (Items.Replace(entry, next)) await engine.SendCancelAsync(entry.Item.Id, lifetime);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -418,7 +455,7 @@ internal sealed class Transfers(TreyEngine engine)
             await pipe.ReceiveAsync(file, size - offset, meter(size, offset));
     }
 
-    public static string PartialFolder(string received) => Path.Combine(received, ".partial");
+    public static string PartialFolder(string received) => Path.Combine(received, ".trey-partial");
 
     async Task GetAsync(Job job, Entry entry, Pipe pipe)
     {
@@ -428,7 +465,7 @@ internal sealed class Transfers(TreyEngine engine)
         {
             var folder = Directory.CreateDirectory(PartialFolder(received));
             if (!folder.Attributes.HasFlag(FileAttributes.Hidden)) folder.Attributes |= FileAttributes.Hidden;
-            partial = Path.Combine(folder.FullName, job.Id);
+            partial = Path.Combine(folder.FullName, job.Id + ".part");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
 
@@ -451,7 +488,8 @@ internal sealed class Transfers(TreyEngine engine)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
         engine.Store.MarkDone(job.Id);
         Items.Update(job.Id, i => i with { State = ItemState.Done, Done = i.Size, BytesPerSecond = 0, Path = target, Name = Path.GetFileName(target) });
-        await engine.Link.SendAsync(new JsonObject { ["t"] = "got", ["id"] = job.Id });
+        engine.CaptureReady(entry, target);
+        await engine.Link.SendAsync(new JsonObject { ["t"] = "got", ["id"] = job.Id }, pipe.Lifetime);
     }
 
     async Task FetchAsync(Job job, Fetch fetch, Pipe pipe)
@@ -462,6 +500,7 @@ internal sealed class Transfers(TreyEngine engine)
         await DownloadAsync(pipe, fetch.Shot.Id, partial, () => (fetch.Size, fetch.Mtime),
             (size, mtime) => (fetch.Size, fetch.Mtime) = (size, mtime),
             (size, from) => Meter(job, size, from, done => fetch.Report(size == 0 ? 1 : (double)done / size)));
+        job.Cancel.Token.ThrowIfCancellationRequested();
         try
         {
             if (fetch.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(fetch.Mtime, 253402300799999)).UtcDateTime);

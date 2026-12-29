@@ -1,18 +1,24 @@
 <UserControl x:Class="Trey.Views.OpenView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:t="clr-namespace:Trey" Width="652">
   <Canvas>
     <Ellipse x:Name="Dot" Canvas.Left="18" Canvas.Top="23.5" Width="7" Height="7" StrokeThickness="1.2"/>
-    <Grid Canvas.Left="34" Canvas.Top="11" MaxWidth="400" Height="32">
-      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <TextBlock x:Name="PhoneName" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="250" TextTrimming="CharacterEllipsis"/>
-      <TextBlock x:Name="PhoneStatus" Grid.Column="1" FontSize="11.5" Margin="9,1,0,0" VerticalAlignment="Center" MaxWidth="330" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
-    </Grid>
-    <StackPanel Canvas.Right="11" Canvas.Top="11" Orientation="Horizontal">
-      <Button x:Name="Paste" Style="{StaticResource IconButton}"><t:Icon Data="{StaticResource Icon.ClipboardPaste}"/></Button>
-      <Button x:Name="Add" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.Plus}"/></Button>
-      <Button x:Name="Folder" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.Folder}"/></Button>
-      <Button x:Name="Full" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.Maximize2}"/></Button>
-      <Button x:Name="Gear" Style="{StaticResource IconButton}" Margin="9,0,0,0"><t:Icon Data="{StaticResource Icon.SlidersHorizontal}"/></Button>
-    </StackPanel>
+    <DockPanel Canvas.Left="34" Canvas.Top="11" Width="607" Height="32">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+        <Button x:Name="Act" Style="{StaticResource Pill}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+        <Button x:Name="Photo" Style="{StaticResource IconButton}"><t:Icon Data="{StaticResource Icon.Camera}"/></Button>
+        <Button x:Name="Write" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.PenLine}"/></Button>
+        <Button x:Name="Clips" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.ClipboardList}"/></Button>
+        <Button x:Name="Paste" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.ClipboardPaste}"/></Button>
+        <Button x:Name="Add" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.Plus}"/></Button>
+        <Button x:Name="Folder" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.Folder}"/></Button>
+        <Button x:Name="Full" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.Maximize2}"/></Button>
+        <Button x:Name="Gear" Style="{StaticResource IconButton}" Margin="4,0,0,0"><t:Icon Data="{StaticResource Icon.SlidersHorizontal}"/></Button>
+      </StackPanel>
+      <Grid HorizontalAlignment="Left">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="PhoneName" FontSize="13" FontWeight="SemiBold" Margin="0,0,9,0" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="PhoneStatus" Grid.Column="1" FontSize="11.5" Margin="0,1,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+      </Grid>
+    </DockPanel>
     <ContentControl x:Name="StripHost" Canvas.Top="52" Width="652" Height="92" Focusable="False"/>
     <ContentControl x:Name="RowHost" Canvas.Top="158" Width="652" Height="48" Focusable="False"/>
   </Canvas>

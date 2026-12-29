@@ -35,8 +35,10 @@ Raw file bytes follow certain frames on a pipe (section 7), never on a link.
 The laptop speaks first on every connection:
 
 ```json
-{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.0.0"}
+{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.3.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock"]}
 ```
+
+Optional `features` keeps `v:1` backward compatible with 1.2.x peers: an extension is enabled only when both sides advertise it on the current link.
 
 `as` is `link`, `pipe` or `pair`. The phone may answer on any of them:
 
@@ -60,9 +62,11 @@ One per pair, kept open all the time. A new link from the same pin replaces the 
 Phone answers `open` with:
 
 ```json
-{"t":"welcome","v":1,"name":"realme GT 6T","app":"1.2.0",
+{"t":"welcome","v":1,"name":"realme GT 6T","app":"1.3.0",
  "battery":82,"charging":false,"photos":true,"port":28739,
- "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"]}
+ "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"],
+ "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock"],
+ "quietForMs":0}
 ```
 
 - `addrs`: IPv4 addresses of every interface that is up, except loopback and mobile data. The laptop stores them and tries them later.
@@ -76,11 +80,17 @@ Messages on the link, any time, either direction unless marked:
 |---|---|---|---|
 | `ping` / `pong` | L→P / P→L | | see below |
 | `status` | P→L | as in welcome | something changed |
-| `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` `how?` | the phone put a file on the bar, fetch it. With `how:"copy"` it is a picture that was copied there: see below |
+| `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` `how?` `paste?` | the phone put a file on the bar, fetch it. `how:"copy"` is a copied picture; `how:"capture"` with optional `paste:true` is a fresh photo or PDF scan requested for the laptop clipboard |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
-| `text` | both | `id text how` `secret?` | `how` is `copy` (put on the clipboard) or `share` (same, and show it as an item). `secret:true` comes with `copy` only: its app marked it as private, so the receiver marks it too, never shows it and keeps it nowhere else |
+| `text` | both | `id text how` `secret?` `old?` | `how` is `copy` (put on the clipboard), `share` (same, and show it as an item), or `inbox` (bar item only, ≤ 16 KiB UTF-8, leaves both clipboards untouched). `old:true` marks a queued `share` replay older than 60 s so the receiver keeps it in history without overwriting the clipboard. `secret:true` comes with `copy` only |
+| `link.open` | both | `id url` | ask the other device to open an absolute `http`/`https` URL (≤ 4096 bytes, no credentials/control chars). Acked with `got` or `failed` (`why:"bad"`). Never writes clipboards; 5-min in-memory ID dedupe |
+| `quiet.set` | L→P | `id ms` | set phone timed quiet mode (`900000`, `3600000`, or `0` to resume). Phone emits updated `status` (`quietForMs`) and acks `got` |
+| `capture.ask` | L→P | `id scan` | ask the phone to show a camera photo (`scan:false`) or document scan (`scan:true`) prompt |
+| `call` | P→L | `on active? from app` | ephemeral call state detected via notifications (`active:true` stays set while an answered call continues; never stored or logged) |
+| `laptop.status` | L→P | `battery? charging media playing title muted canControl` | laptop battery and active media state; `canControl` mirrors the laptop's opt-in remote control switch |
+| `laptop.cmd` | P→L | `do` | `play-pause`, `next`, `mute`, `lock`, or `sleep`; honored only when the laptop enabled `canControl` |
 | `picture` | L→P | `id mime data` | a picture copied on the laptop, for the phone's clipboard. `data` is base64 of a PNG or JPEG of at most 3 000 000 bytes, 500 000 when the link was made over a remote lane |
 | `photos` | L→P | `before` (ms or null) `limit` (1 to 60) | send me camera roll entries older than `before`; all that share the last one's `taken` come along, even beyond `limit` |
 | `shots` | P→L | `items end` | answer, 10 items at most per frame, last frame has `end:true`; fewer than `limit` in all means there are no older ones |
@@ -91,7 +101,7 @@ Messages on the link, any time, either direction unless marked:
 | `ring` | both | `on` | L→P: ring until found, for 60 s at most, or stop. P→L: `on:false` when it stopped, whoever stopped it |
 | `forget` | both | | unpair: both sides delete the other's pin and close, and the laptop the pictures it kept from that phone |
 
-**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 45 s while nobody is using the laptop, so a phone in a pocket sleeps longer. If nothing at all arrives within 8 s of a ping, not even a part of a frame, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 2 s only. It does the same whenever its network changes.
+**Keepalive.** The laptop sends `ping` when it has sent nothing for 20 s, or for 35 s while nobody is using the laptop, so a phone in a pocket sleeps longer while keeping a comfortable cushion under the phone's 60 s cutoff. If nothing at all arrives within 8 s of a ping, not even a part of a frame, the link is dead: close and dial again. The phone closes a link that has been silent for 60 s. When the owner does something and the last frame received is older than 5 s, the laptop pings at once and waits 3.5 s (immediately closing if suspended > 62 s or if its local IP vanished). Large outgoing frames postpone the ping timeout so a picture never self-kills a healthy link.
 
 **A shot**: `{"id":"m-1234","name":"IMG_1.jpg","mime":"image/jpeg","size":4181234,"taken":1798400000000,"w":4000,"h":3000,"ms":0,"thumb":"<base64 jpeg, longest side 320>"}`. `ms` is video length. `screen:true` marks a screenshot less than two minutes old: the laptop puts it on its clipboard, and an older one that only now came into sight is no news. Newest first.
 

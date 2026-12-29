@@ -16,7 +16,7 @@ enum BarState { Hidden, Tucked, Rest, Live, Drop, Open, Find, Compare, Settings 
 /// <summary>The bar itself: decides its state in one place, moves the shape, shows the right view.</summary>
 sealed class Island : Grid, IShow
 {
-    public const double CanvasWidth = 720, CanvasHeight = 420;
+    public const double CanvasWidth = 720, CanvasHeight = 460;
 
     public ITrey Trey { get; }
     public BarState State { get; private set; } = BarState.Hidden;
@@ -38,6 +38,7 @@ sealed class Island : Grid, IShow
     readonly Ellipse restDot = new() { Width = 7, Height = 7, StrokeThickness = 1.2 };
     readonly Icon restPhone = Ui.Icon("Smartphone", 14);
     readonly TextBlock restBattery = Ui.Text("", 12.5, FontWeights.SemiBold);
+    readonly Icon restZap = Ui.Icon("Zap", 11);
     readonly StackPanel restRow = new() { Orientation = Orientation.Horizontal };
     readonly OpenView open;
     readonly DropView drop = new();
@@ -66,12 +67,12 @@ sealed class Island : Grid, IShow
     /// <summary>The one-time code on the bar, or waiting for it: until codeUntil.</summary>
     PhoneCode? code;
     DateTime codeUntil;
-    bool codeShown, codeCopied, codeFailed, excluded;
+    bool codeShown, codeCopied, codeFailed, excluded, refused;
     int arrivals;
     /// <summary>"Open Trey" was asked for, with true on its set-up page.</summary>
     public event Action<bool>? OpenAsked;
-    /// <summary>True while a code can be seen: the bar stays out of screenshots then.</summary>
-    public event Action<bool>? Secret;
+    /// <summary>Keeps the bar out of screenshots and shared screens. False when Windows does not do it.</summary>
+    public Func<bool, bool>? Hide;
     /// <summary>What was copied on the phone, so the window can say it too.</summary>
     public event Action<string, string?, bool, double>? Heard;
     bool windowInFront;
@@ -91,7 +92,7 @@ sealed class Island : Grid, IShow
     readonly DispatcherTimer holdTimer = new();
     readonly DispatcherTimer dragGone = new() { Interval = TimeSpan.FromMilliseconds(80) };
     readonly DispatcherTimer minute = new() { Interval = TimeSpan.FromSeconds(30) };
-    readonly DispatcherTimer menuWatch = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    readonly DispatcherTimer menuWatch = new() { Interval = TimeSpan.FromMilliseconds(30) };
 
     public Island(ITrey trey, double screenWidth)
     {
@@ -127,6 +128,10 @@ sealed class Island : Grid, IShow
         restRow.Children.Add(restDot);
         restRow.Children.Add(restPhone);
         restRow.Children.Add(restBattery);
+        restZap.Brush = Ui.Brush("Live");
+        restZap.Margin = new Thickness(4, 0, 0, 0);
+        restZap.VerticalAlignment = VerticalAlignment.Center;
+        restRow.Children.Add(restZap);
         restRow.Height = 28;
         restRow.HorizontalAlignment = HorizontalAlignment.Center;
         var restBox = new Grid { Width = 104, Height = 28 };
@@ -161,7 +166,7 @@ sealed class Island : Grid, IShow
         minute.Tick += (_, _) => open.ShowItems();
         menuWatch.Tick += (_, _) => WatchMenu();
 
-        trey.PhoneChanged += () => { open.ShowPhone(); settings.Show(); ShowItems(); };
+        trey.PhoneChanged += () => { PhoneSays(); open.ShowPhone(); settings.Show(); ShowItems(); };
         trey.ShotsChanged += () => { open.ShowShots(); Update(); };
         trey.ItemChanged += OnItem;
         trey.ItemRemoved += id => { seen.Remove(id); missed.Remove(id); ShowItems(); };
@@ -169,8 +174,10 @@ sealed class Island : Grid, IShow
         trey.PairingChanged += () => { again &= trey.Pairing.Step != PairStep.Done; Update(); };
         trey.SettingsChanged += () => { settings.Show(); open.ShowPhone(); Update(); };
         trey.ClipboardArrived += (text, secret) => Copy(text, secret, 2);
-        trey.PictureArrived += picture => Arrived(picture, picture.Screenshot ? 5 : 2);
+        trey.PictureArrived += picture => Arrived(picture, picture.Screenshot || picture.Capture ? 5 : 2);
         trey.CodeArrived += OnCode;
+        trey.LinkArrived += url => LinkCame(url);
+        trey.ClipsChanged += open.ShowClips;
 
         MouseEnter += (_, _) => Pointer(true);
         MouseLeave += (_, _) => Pointer(false);
@@ -187,13 +194,25 @@ sealed class Island : Grid, IShow
         own.Items.Add(Ui.Item(Words.OpenApp, () => AskOpen()));
         var ring = Ui.Item(Words.RingPhone, () => trey.Ring(!trey.Phone.Rings));
         own.Items.Add(ring);
+        var photo = Ui.Item(Words.TakePhoto, () => Capture(false));
+        var scan = Ui.Item(Words.ScanDocument, () => Capture(true));
+        var quiet15 = Ui.Item(Words.Quiet15, () => trey.SetPhoneQuiet(900_000));
+        var quiet60 = Ui.Item(Words.Quiet60, () => trey.SetPhoneQuiet(3_600_000));
+        var endQuiet = Ui.Item(Words.EndQuiet, () => trey.SetPhoneQuiet(0));
+        foreach (var item in new[] { photo, scan, quiet15, quiet60, endQuiet }) own.Items.Add(item);
         own.Items.Add(Ui.Item(Words.Settings, () => ShowSettings(true)));
         own.Items.Add(Ui.Item(Words.Quit, Application.Current.Shutdown));
         Menu(this, own);
         ContextMenuOpening += (_, _) =>
         {
             ring.Header = trey.Phone.Rings ? Words.StopRinging : Words.RingPhone;
-            ring.Visibility = trey.Phone.CanRing ? Visibility.Visible : Visibility.Collapsed;
+            static Visibility If(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+            var phone = trey.Phone;
+            bool on = phone.State == LinkState.Connected, quiets = on && phone.Supports("phone-quiet");
+            ring.Visibility = If(phone.CanRing);
+            photo.Visibility = scan.Visibility = If(on && phone.Supports("capture-clipboard"));
+            quiet15.Visibility = quiet60.Visibility = If(quiets && !phone.IsQuiet);
+            endQuiet.Visibility = If(quiets && phone.IsQuiet);
             bool small = State is BarState.Tucked or BarState.Rest;
             ContextMenuService.SetPlacement(this, small ? PlacementMode.Relative : PlacementMode.MousePoint);
             ContextMenuService.SetHorizontalOffset(this, small ? cx.Value - 80 : 0);
@@ -232,7 +251,7 @@ sealed class Island : Grid, IShow
         // The pointer resting on a finished one keeps it, so it can be dragged away.
         bool held = DateTime.UtcNow < holdUntil || IsMouseOver && State == BarState.Live || dragOut && State == BarState.Live;
         if (!running && !held && Note is null) crossing.Clear();
-        return code is not null || Note is not null || Trey.Phone.Rings || crossed.Count > 0 && (running || held);
+        return code is not null || Calling is not null || Note is not null || Trey.Phone.Rings || crossed.Count > 0 && (running || held);
     }
 
     public void Update()
@@ -288,6 +307,8 @@ sealed class Island : Grid, IShow
         restDot.Stroke = fail || on ? null : Ui.Brush("Ink3");
         restPhone.Brush = Ui.Brush(on ? "Ink" : "Ink3");
         restBattery.Text = on && p.Battery is int b ? $"{b}%" : "";
+        restBattery.Foreground = Ui.Brush(!p.Charging && p.Battery <= Low ? "Fail" : "Ink");
+        restZap.Visibility = on && p.Charging ? Visibility.Visible : Visibility.Collapsed;
         restBattery.Visibility = restBattery.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         FrameworkElement? view = state switch
@@ -303,7 +324,11 @@ sealed class Island : Grid, IShow
         };
         if (state == BarState.Live)
         {
-            if (code is null) live.Show(crossed, running, Note, p.Rings);
+            var said = Calling ?? Note;
+            // Before it is drawn: digits that Windows would show to others are not even written.
+            bool secret = code is null ? said?.Hidden == true : !codeCopied;
+            live.Masked = secret && !Protect(true);
+            if (code is null) live.Show(crossed, running, said, p.Rings);
             else if (codeCopied) live.Show(crossed, false, new Note(Words.Copied, Words.PasteIt, false), false);
             else live.ShowCode(code, codeFailed);
         }
@@ -436,8 +461,7 @@ sealed class Island : Grid, IShow
             hair.Data = Notch.Build(cx.Value, w.Value, h.Value, r.Value, s.Value, false, 0.4);
         }
         // Before the first frame that has it, and until the last one that has it has faded.
-        bool secret = live.Hidden && (shown == live || alpha[live] > 0);
-        if (secret != excluded) Secret?.Invoke(excluded = secret);
+        Protect(live.Hidden && (shown == live || alpha[live] > 0) || open.Hidden && (shown == open || alpha[open] > 0));
         shownFor += dt;
         live.Lift = lift.Value;
         foreach (var view in alpha.Keys.ToList())
@@ -454,6 +478,18 @@ sealed class Island : Grid, IShow
             move.X = Snapped(cx.Value - view.Width / 2);
             move.Y = view == shown && !Reduced ? Snapped(6 * (1 - eased)) : 0;
         }
+    }
+
+    /// <summary>False when what is on the bar can be seen on a shared screen although it should not.</summary>
+    public bool Protect(bool on)
+    {
+        if (on != excluded)
+        {
+            excluded = on;
+            refused = on && Hide?.Invoke(on) == false;
+            if (!on) Hide?.Invoke(on);
+        }
+        return !refused;
     }
 
     // ---- leaving through the edge ----
@@ -492,7 +528,8 @@ sealed class Island : Grid, IShow
 
     void OnItem(BarItem item)
     {
-        bool same = seen.TryGetValue(item.Id, out var before) && before == item.State;
+        bool known = seen.TryGetValue(item.Id, out var before), same = known && before == item.State;
+        if (!known) PinDropped(item);
         seen[item.Id] = item.State;
         if (item.State == ItemState.Moving) crossing.Add(item.Thing);
         if (!same)
@@ -543,45 +580,185 @@ sealed class Island : Grid, IShow
         Update();
     }
 
-    /// <summary>What came while the laptop was locked.</summary>
+    /// <summary>What came while the laptop was locked, or a link waiting for unlock or quiet to end.</summary>
     Action? late;
+    string? waitingLink;
+    bool wasQuiet;
+
+    static bool IsLocked => Os.Wake?.Locked == true;
+
+    /// <summary>The phone is quiet: what comes by itself is still ready to paste, but nothing pops up for it.</summary>
+    bool Quiet => Trey.Phone.IsQuiet;
 
     /// <summary>What was copied on the phone. A locked laptop has no clipboard, so there it waits for the owner.</summary>
-    void Copy(string text, bool secret, double seconds)
+    async void Copy(string text, bool secret, double seconds)
     {
-        late = Os.Wake?.Locked == true ? () => Copy(text, secret, 5) : null;
+        int mine = ++arrivals;
+        await Os.Settled;
+        if (mine != arrivals) return;
+        late = IsLocked ? () => Copy(text, secret, 5) : null;
         if (late is not null) return;
-        arrivals++;
         var (title, sub, fail) = Os.SetText(text, secret, fromPhone: true)
             ? (Words.CopiedFromPhone, secret ? Words.Private : Words.Line(text), false)
             : (Words.CouldNotCopy, Words.ClipboardBusy, true);
-        Show(new Note(title, sub, fail) { Hidden = true }, fail ? 3 : seconds);
+        if (fail || !Quiet) Show(new Note(title, sub, fail) { Hidden = true }, fail ? 3 : seconds);
     }
 
-    /// <summary>A picture copied there, or a screenshot. It leaves alone what the owner copied here since, a screenshot also what was copied just before.</summary>
-    void Arrived(PhonePicture picture, double seconds)
+    /// <summary>A picture copied or taken there, or a screenshot. It leaves alone what the owner copied here since, or just before when it was not copied on purpose.</summary>
+    async void Arrived(PhonePicture picture, double seconds)
     {
-        late = Os.Wake?.Locked == true ? () => Arrived(picture, 5) : null;
+        int mine = ++arrivals;
+        await Os.Settled;
+        if (mine != arrivals) return;
+        late = IsLocked ? () => Arrived(picture, 5) : null;
         if (late is not null) return;
-        if (Os.OwnerCopied > picture.Offered || picture.Screenshot && Environment.TickCount64 - Os.OwnerCopied < 120_000) Ask(picture);
+        int guarded = picture.Capture ? 30_000 : picture.Screenshot ? 120_000 : 0;
+        if (Os.OwnerCopied > picture.Offered || Environment.TickCount64 - Os.OwnerCopied < guarded) Ask(picture);
+        else if (picture.IsPdf) Put(picture, Words.Scan, Words.ReadyAsFile, seconds, true);
+        else if (picture.Capture) Put(picture, Words.Photo, Words.ReadyToPaste, seconds, true);
         else if (picture.Screenshot) Put(picture, Words.Screenshot, Words.ReadyToPaste, seconds, true);
         else Put(picture, Words.CopiedFromPhone, null, seconds, true);
     }
 
-    void Ask(PhonePicture picture) =>
-        Show(new Note(picture.Screenshot ? Words.ScreenshotFromPhone : Words.PictureFromPhone, null, false)
-        {
-            Thumb = picture.Thumb, Path = picture.Path, Hidden = true, Copy = () => Put(picture, Words.Copied, Words.PasteIt, 2, false),
-        }, 8);
+    static Note Pictured(PhonePicture picture, string title, string? sub) =>
+        new(title, sub, false) { Thumb = picture.Thumb, Path = picture.Path, Icon = picture.IsPdf ? "ScanLine" : "Image", Hidden = true };
+
+    void Ask(PhonePicture picture)
+    {
+        // A photo was asked for from here, so it is no interruption.
+        if (Quiet && !picture.Capture) return;
+        var title = picture.IsPdf ? Words.ScanFromPhone : picture.Capture ? Words.PhotoFromPhone : picture.Screenshot ? Words.ScreenshotFromPhone : Words.PictureFromPhone;
+        Show(Pictured(picture, title, null) with { Act = () => Put(picture, Words.Copied, Words.PasteIt, 2, false) }, 8);
+    }
 
     async void Put(PhonePicture picture, string title, string? sub, double seconds, bool byItself)
     {
         int mine = ++arrivals;
         var done = await Os.SetFiles([picture.Path], byItself);
-        if (done is true) Show(new Note(title, sub, false) { Thumb = picture.Thumb, Path = picture.Path, Hidden = true }, seconds);
-        else if (done is false) Show(new Note(Words.CouldNotCopy, Words.ClipboardBusy, true), 3);
-        // Something else was copied meanwhile and stays. Newer things from the phone speak for themselves.
-        else if (mine == arrivals) Ask(picture);
+        // Newer things from the phone speak for themselves.
+        if (mine != arrivals) return;
+        if (done is false) Show(new Note(Words.CouldNotCopy, Words.ClipboardBusy, true), 3);
+        // Something else was copied meanwhile and stays.
+        else if (done is null) Ask(picture);
+        else if (!byItself || picture.Capture || !Quiet) Show(Pictured(picture, title, sub), seconds);
+    }
+
+    // ---- what else the phone says ----
+
+    /// <summary>Whoever calls the phone right now.</summary>
+    public Note? Calling => Trey.Phone is { IsQuiet: false, Call: { } call } ? new Note(Words.IncomingCall, Words.Caller(call), false) { Icon = "PhoneIncoming", Hidden = true } : null;
+
+    const int Low = 15;
+    PhoneCall? called;
+    int? power;
+    bool lowTold, fullTold;
+
+    void PhoneSays()
+    {
+        var p = Trey.Phone;
+        if (p.State == LinkState.Unpaired) waitingLink = null;
+        if (wasQuiet && !p.IsQuiet) ShowWaitingLink();
+        wasQuiet = p.IsQuiet;
+        if (p.Call != called)
+        {
+            called = p.Call;
+            if (Calling is { } calling) Tell(calling.Aloud);
+        }
+        if (p.State != LinkState.Connected || p.Battery is not int now || IsLocked) return;
+        bool low = now <= Low && !p.Charging, full = now >= 100 && p.Charging;
+        // Only what happens while it is connected: how it was found is on the bar anyway.
+        bool tell = power is not null && Trey.Settings.BatteryAlerts && !p.IsQuiet;
+        bool tellLow = tell && low && !lowTold, tellFull = tell && full && !fullTold;
+        power = now;
+        // It wavers by a percent or two.
+        lowTold = low || lowTold && now <= Low + 5;
+        fullTold = full || fullTold && now >= 95;
+        if (tellLow) Show(new Note(Words.BatteryLow(now), Words.ChargeIt, false) { Icon = "BatteryLow" }, 5);
+        else if (tellFull) Show(new Note(Words.BatteryFull, Words.Unplug, false) { Icon = "Zap" }, 5);
+    }
+
+    void LinkCame(string url, bool ask = false)
+    {
+        if (Quiet || IsLocked)
+        {
+            waitingLink = url;
+            return;
+        }
+        if (Trey.Settings.AutoOpenLinks && !ask) Os.OpenWebUrl(url);
+        else Show(new Note(Words.LinkFromPhone, Words.Site(url), false) { Icon = "Link", Hidden = true, Label = Words.Open, Act = () => { Os.OpenWebUrl(url); Dismiss(); } }, 8);
+    }
+
+    void ShowWaitingLink()
+    {
+        if (waitingLink is not { } url || Quiet || IsLocked) return;
+        waitingLink = null;
+        LinkCame(url, ask: true);
+    }
+
+    void Dismiss()
+    {
+        noteUntil = default;
+        Update();
+    }
+
+    public void Capture(bool scan)
+    {
+        if (Trey.RequestPhoneCapture(scan)) Say(new Note(Words.WaitingCamera, null, false) { Icon = scan ? "ScanLine" : "Camera" }, 6);
+        else Say(Words.NoCamera, null, true);
+    }
+
+    // ---- shortcuts ----
+
+    public void Shortcut(Hotkey key)
+    {
+        if (key == Hotkey.Send) SendSelected();
+        else if (key == Hotkey.Photo) CopyLastPhoto();
+        else if (wantOpen) SetOpen(false);
+        else if (State != BarState.Hidden)
+        {
+            SetOpen(true);
+            TakeKeys();
+            UpdateLayout();
+            MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+    }
+
+    async void SendSelected()
+    {
+        var (files, inExplorer) = await ExplorerSelection.Read();
+        if (files.Count > 0) Send(new Incoming(files, null));
+        else if (inExplorer) Say(Words.NothingSelected, null, true);
+        else Shows.Paste(this);
+    }
+
+    async void CopyLastPhoto()
+    {
+        if (Trey.Phone.State != LinkState.Connected || Trey.Shots.Count == 0)
+        {
+            Say(new Note(Trey.Phone.State == LinkState.Connected ? Words.NoPhotos : Words.Looking, null, false) { Icon = "Smartphone" }, 3);
+            return;
+        }
+        var shot = Trey.Shots[0];
+        int mine = ++arrivals;
+        Say(new Note(Words.GettingPhoto, null, false) { Icon = "Image" }, 60);
+        var getting = Note;
+        bool? done = false;
+        string path = "", why = Words.ClipboardBusy;
+        try
+        {
+            await Trey.FetchAsync(shot);
+            path = await Trey.KeepAsync(shot);
+            if (mine == arrivals) done = await Os.SetFiles([path]);
+        }
+        catch (Exception e)
+        {
+            App.Log(e);
+            why = Words.Why((e as IOException)?.Message, Direction.FromPhone);
+        }
+        if (mine == arrivals && done is false) Say(Words.CouldNotCopy, why, true);
+        else if (mine == arrivals && done is true) Show(new Note(Words.Copied, Words.PasteIt, false) { Thumb = shot.Thumb, Path = path, Hidden = true }, 3);
+        // Something newer is on the clipboard and was said.
+        else if (Note == getting) Dismiss();
     }
 
     /// <summary>Said here, and in the window.</summary>
@@ -595,7 +772,7 @@ sealed class Island : Grid, IShow
 
     void OnCode(PhoneCode arrived)
     {
-        if (Os.Wake?.Locked == true) return;
+        if (IsLocked || Quiet) return;
         code = arrived;
         codeShown = codeCopied = codeFailed = false;
         // It waits this long for a full-screen app to end or the bar to close.
@@ -630,6 +807,7 @@ sealed class Island : Grid, IShow
         var waited = late;
         late = null;
         waited?.Invoke();
+        ShowWaitingLink();
     }
 
     void Tell(string text) => Ui.Tell(Host, text);
@@ -684,12 +862,12 @@ sealed class Island : Grid, IShow
     void WatchMenu()
     {
         if (menu is null) return;
-        bool clicked = GetAsyncKeyState(1) != 0 | GetAsyncKeyState(2) != 0;
+        bool clicked = ((GetAsyncKeyState(1) | GetAsyncKeyState(2)) & 0x8000) != 0;
         // While a menu is open it has the mouse, so WPF says that the pointer is over it wherever it is.
         GetCursorPos(out var p);
         Point at = new(p.X, p.Y), inMenu = menu.PointFromScreen(at);
         if (new Rect(menu.RenderSize).Contains(inMenu) || fill.Data.FillContains(PointFromScreen(at))) menuAway = 0;
-        else if (clicked || ++menuAway > 25) menu.IsOpen = false;
+        else if (clicked || ++menuAway > 50) menu.IsOpen = false;
     }
 
     public void SetOpen(bool on)
@@ -759,7 +937,7 @@ sealed class Island : Grid, IShow
     public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
     {
         dragOut = true;
-        try { Shows.Drag(source, paths, picture); }
+        try { Shows.Drag(this, source, paths, picture); }
         finally
         {
             dragOut = false;
@@ -772,6 +950,7 @@ sealed class Island : Grid, IShow
 
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(nint window, out int process);
 
     nint keys;
@@ -793,19 +972,24 @@ sealed class Island : Grid, IShow
         if (process != Environment.ProcessId || window == FrontWatcher.AppWindow) keys = window;
     }
 
-    void GiveKeysBack()
+    public void GiveKeysBack()
     {
-        if (keys != 0 && Active) SetForegroundWindow(keys);
+        if (keys != 0 && Active && IsWindow(keys)) SetForegroundWindow(keys);
         keys = 0;
     }
 
     /// <summary>The owner went on in another window.</summary>
     public void KeysGone()
     {
+        // A dialog of ours gives them back when it closes.
+        if (!modal) keys = 0;
         if (wantOpen && !IsMouseOver) closeTimer.Start();
     }
 
     // ---- click and sideways move ----
+
+    /// <summary>Small and left alone, so it may go to another screen.</summary>
+    public bool Idle => State is BarState.Rest or BarState.Tucked && !Held && !dragOver && !leaving && down is null;
 
     double? down, moving;
     double downCenter;
@@ -865,13 +1049,16 @@ sealed class Island : Grid, IShow
     void OnDragOver(object sender, DragEventArgs e)
     {
         dragGone.Stop();
-        if (Shows.Offers(e, out var peek)) ShowDrop(peek);
+        if (!Shows.Offers(e, out var peek)) return;
+        pinHere = State == BarState.Drop && drop.Aim(e.GetPosition(drop));
+        ShowDrop(peek);
     }
 
     public void ShowDrop(DropPeek peek)
     {
         drop.Show(Words.DropInfo(peek, Trey.Phone.State));
         if (dragOver) return;
+        drop.Aim(default);
         dragOver = true;
         Update();
     }
@@ -879,10 +1066,32 @@ sealed class Island : Grid, IShow
     void OnDrop(object sender, DragEventArgs e)
     {
         dragGone.Stop();
-        Shows.Drop(this, e, Dispatcher, () =>
+        Shows.Drop(e, this, pinHere ? SendPinned : Send, () =>
         {
             dragOver = false;
             Update();
         });
+    }
+
+    /// <summary>The pointer is over the part that also keeps what is dropped.</summary>
+    bool pinHere;
+    IReadOnlyList<string> pinning = [];
+    long pinUntil;
+
+    void SendPinned(Incoming what)
+    {
+        pinning = what.Secret ? [] : what.Files.Count > 0 ? what.Files : [what.Text!.Trim()];
+        pinUntil = Environment.TickCount64 + 10_000;
+        Send(what);
+    }
+
+    /// <summary>The engine makes the items a little later, and of a folder one for every file in it.</summary>
+    void PinDropped(BarItem item)
+    {
+        if (pinning.Count == 0 || item.Direction != Direction.ToPhone) return;
+        if (Environment.TickCount64 > pinUntil) pinning = [];
+        else if (!item.Pinned && pinning.Any(p => item.Text is string text ? text.Trim() == p
+            : item.Path is string path && (path.Equals(p, StringComparison.OrdinalIgnoreCase) || path.StartsWith(p.TrimEnd('\\') + '\\', StringComparison.OrdinalIgnoreCase))))
+            Shows.Pin(this, item.Thing, true);
     }
 }

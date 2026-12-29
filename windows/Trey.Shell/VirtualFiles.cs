@@ -56,10 +56,12 @@ internal static class VirtualFiles
         return path.Length == 0 ? "file" : path;
     }
 
-    public static List<string> Extract(IDataObject data, List<Entry> list, string tempFolder)
+    /// <summary>The files that came whole, and how many did not.</summary>
+    public static (List<string> Files, int Lost) Extract(IDataObject data, List<Entry> list, string tempFolder)
     {
         var files = new List<string>();
-        if (data is not ComData com) return files;
+        var lost = 0;
+        if (data is not ComData com) return (files, list.Count(e => !e.IsFolder));
         var folder = DataReader.NewFolder(tempFolder);
         var format = (short)Native.RegisterClipboardFormat("FileContents");
         for (var i = 0; i < list.Count; i++)
@@ -77,12 +79,25 @@ internal static class VirtualFiles
                 lindex = i,
                 tymed = TYMED.TYMED_ISTREAM | TYMED.TYMED_HGLOBAL | TYMED.TYMED_ISTORAGE,
             };
-            com.GetData(ref request, out var medium);
-            try { Save(medium, entry.Size, path); }
-            finally { ReleaseStgMedium(ref medium); }
-            files.Add(path);
+            try
+            {
+                com.GetData(ref request, out var medium);
+                try
+                {
+                    Save(medium, entry.Size, path);
+                    // The source app or its connection gave up in the middle. A storage is packed anew, so its size says nothing.
+                    if (medium.tymed != TYMED.TYMED_ISTORAGE && new FileInfo(path).Length < entry.Size) throw new EndOfStreamException();
+                }
+                finally { ReleaseStgMedium(ref medium); }
+                files.Add(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException or NotSupportedException or NotImplementedException or InvalidCastException or ArgumentException)
+            {
+                DataReader.Discard(path);
+                lost++;
+            }
         }
-        return files;
+        return (files, lost);
     }
 
     private static void Save(STGMEDIUM medium, long? size, string path)

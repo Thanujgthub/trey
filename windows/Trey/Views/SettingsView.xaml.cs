@@ -6,8 +6,9 @@ namespace Trey.Views;
 public partial class SettingsView : UserControl
 {
     readonly IShow bar;
-    readonly CheckBox mirror = new(), take = new(), screenshots = new(), codes = new(), shots = new(), autostart = new();
-    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), takeSub, codesSub, shotsSub;
+    readonly CheckBox mirror = new(), take = new(), screenshots = new(), codes = new(), shots = new(), autostart = new(),
+        links = new(), pause = new(), battery = new(), follow = new(), hotkeys = new(), control = new();
+    readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), takeSub, codesSub, shotsSub, hotkeysSub;
     readonly Button forget, ring;
     readonly FrameworkElement phoneRow;
     readonly DispatcherTimer unsure = new() { Interval = TimeSpan.FromSeconds(3) };
@@ -27,7 +28,14 @@ public partial class SettingsView : UserControl
         Switch(Left, screenshots, Words.Screenshots, Words.ScreenshotsSub, on => trey.Update(trey.Settings with { TakeScreenshots = on }));
         codesSub = Switch(Left, codes, Words.Codes, Words.CodesSub, on => trey.Update(trey.Settings with { ShowCodes = on }));
         shotsSub = Switch(Left, shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
+        Switch(Left, links, Words.AutoOpen, Words.AutoOpenSub, on => trey.Update(trey.Settings with { AutoOpenLinks = on }));
+        Switch(Left, pause, Words.PauseCalls, Words.PauseCallsSub, on => trey.Update(trey.Settings with { PauseOnCalls = on }));
+        Switch(Left, battery, Words.Battery, Words.BatterySub, on => trey.Update(trey.Settings with { BatteryAlerts = on }));
         Switch(Right, autostart, Words.Autostart, Words.AutostartSub, on => trey.Update(trey.Settings with { StartWithWindows = on }));
+        Switch(Right, follow, Words.Follow, Words.FollowSub, on => trey.Update(trey.Settings with { FollowPointer = on }));
+        hotkeysSub = Switch(Right, hotkeys, Words.Shortcuts, Words.ShortcutsSub, on => trey.Update(trey.Settings with { GlobalHotkeys = on }));
+        hotkeysSub.ToolTip = Words.ShortcutsTip;
+        Switch(Right, control, Words.Control, Words.ControlSub, on => trey.Update(trey.Settings with { AllowPhoneControl = on }));
 
         var change = Pill(Words.Change);
         change.Click += (_, _) => bar.Modal(() =>
@@ -135,6 +143,13 @@ public partial class SettingsView : UserControl
         ring.Visibility = p.CanRing ? Visibility.Visible : Visibility.Collapsed;
         shotsSub.Text = p.State == LinkState.Connected && s.ShowShots && !p.HasShots ? Words.ShotsOff : Words.ShotsSub;
         autostart.IsChecked = s.StartWithWindows;
+        links.IsChecked = s.AutoOpenLinks;
+        pause.IsChecked = s.PauseOnCalls;
+        battery.IsChecked = s.BatteryAlerts;
+        follow.IsChecked = s.FollowPointer;
+        hotkeys.IsChecked = s.GlobalHotkeys;
+        hotkeysSub.Text = Os.Hotkeys?.Taken is { Length: > 0 } taken ? Words.ShortcutsTaken(taken) : Words.ShortcutsSub;
+        control.IsChecked = s.AllowPhoneControl;
         folder.Text = s.ReceivedFolder;
         folder.ToolTip = s.ReceivedFolder;
         bool paired = p.State != LinkState.Unpaired;

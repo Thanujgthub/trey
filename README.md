@@ -31,21 +31,26 @@ The logo is the light on both devices: the white part is your laptop, the green 
 
 - Rest the mouse on it: it opens and shows the newest photos of the phone. They work as in the window.
 - Drag files, folders, pictures, text or links onto it: they are on the phone.
-- The buttons at the top right: open the window, send what you copied, add files, open the received folder, settings.
+- The buttons at the top right: recent clips (last 5, RAM only), quick note (type or dictate with Wispr Flow, press Enter to send without touching the clipboard), camera/scan on phone, send what you copied, add files, open the received folder, settings.
+- Shortcuts: `Alt+Shift+S` sends selected Explorer files (or clipboard), `Alt+Shift+P` copies the newest phone photo, `Alt+Shift+T` opens the bar. Hold `Shift` while dragging a photo (or choose **Copy smaller**) for a smaller JPEG without GPS metadata.
+- Pin up to 4 items on the holding shelf (or drop into **Pin here** on the bar) so they stay handy across apps.
 - In Explorer: right click, Send to, Trey.
-- Text and pictures you copy on the phone are on this clipboard: press Ctrl+V. A new screenshot of the phone, too.
+- Text and pictures you copy on the phone are on this clipboard: press Ctrl+V. A new screenshot or phone camera scan, too. Paste-injectors such as Wispr Flow are filtered so dictation does not bounce old clips back to the phone.
+- Links sent with **Open on laptop / phone** open straight in the browser (or auto-open when enabled).
+- Phone battery shows a mint bolt while charging and turns coral at 15% or lower; incoming calls can pause and resume laptop media automatically.
 - Text and pictures you copy on the laptop can be pasted on the phone.
-- A one-time code that arrives on the phone comes down from the bar. A click copies it.
-- Lost the phone in the room? Right click on the bar, **Ring the phone**.
-- Each of these has its switch in the settings.
-- The bar can be dragged left and right. It makes itself tiny in front of a maximized window and hides in full screen. Right click on it: open the window, settings, quit.
+- A one-time code that arrives on the phone comes down from the bar. A click copies it (masked if Windows refuses screen-share protection).
+- Right click on the bar: open the window, **Ring the phone**, **Quiet for 15 min / 1 hour**, **Take photo / Scan document**, settings, quit.
+- Each of these has its switch in the settings (including **Follow the pointer** across monitors and opt-in **Control media and lock from phone**).
+- The bar can be dragged left and right. It makes itself tiny in front of a maximized window and hides in full screen.
 
 **On the phone**
 
 - Copy something in any app, press Ctrl+V on the laptop.
-- **The bar at the left edge** is there over every app. Drag a photo, a file or text onto it: it is on the laptop. Pull it open, or tap it: your newest photos (a tap sends one), what came from the laptop (hold it to drag it into the app), **Clipboard** and **Files**.
-- Hold the bar to move it, also to the other edge. Its size is in Trey's settings.
-- It goes away over payment and bank apps, full screen and landscape. Trey reads no copies there either. Which app is in front Trey knows only while copying is allowed: as long as it says "Copying is off", press **Hide the bar** in the notification before you pay. If it ever stays over one of your bank apps, that app is not on Trey's list yet.
+- **The bar at the edge** stays out of your way: Android's Back swipe wins by default (double-tap opens the bar; optional **Swipe to open** restores edge swipe). While the keyboard is open, it glides above Gboard, shrinks, and dims.
+- Move it from anywhere: slide up/down directly or hold briefly on the closed bar (also crosses edges), **or** drag the open bar's header grip vertically or across edges. Outward flick snoozes it for 10 min; outward swipe on a note dismisses it.
+- Open the bar for recent photos, pinned items (up to 4), **More** (**Copies**, **Camera**, **Scan**, **Quiet 15 min / 1 h**), 1-tap Share / Save on arrived images, optional laptop media/lock controls, **Clipboard**, and **Files**.
+- It goes away over payment and bank apps, full screen, landscape, and during Quiet mode. Foreground-app hiding stays active whenever the edge bar is on and device logs are allowed, even if clipboard sync is switched off. If it ever stays over one of your bank apps, that app is not on Trey's list yet.
 - In Trey itself: tap a photo and it is on the laptop. Hold one to pick several.
 - In any other app: Share, then Trey.
 - The notification has three buttons: send the clipboard, send the last photo, hide the bar.

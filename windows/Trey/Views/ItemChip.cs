@@ -10,7 +10,7 @@ sealed class ItemChip : Button
     readonly Border well = new() { Width = 34, Height = 34, CornerRadius = new CornerRadius(9) };
     readonly TextBlock name = Ui.Text("", 12.5, FontWeights.Medium);
     readonly TextBlock status = Ui.Text("", 11.5, FontWeights.Normal, "Ink2");
-    readonly Icon mark = Ui.Icon("Check", 11);
+    readonly Icon mark = Ui.Icon("Check", 11), pin = Ui.Icon("Pin", 11);
     readonly Button cancel = new() { Margin = new Thickness(0, 4, 4, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
     readonly DispatcherTimer flash = new();
     IReadOnlyList<BarItem> set = [];
@@ -28,6 +28,9 @@ sealed class ItemChip : Button
         status.MaxWidth = 200;
         mark.Margin = new Thickness(0, 1, 4, 0);
         var line = new StackPanel { Orientation = Orientation.Horizontal };
+        pin.Margin = new Thickness(0, 1, 4, 0);
+        pin.Brush = Ui.Brush("Ink2");
+        line.Children.Add(pin);
         line.Children.Add(mark);
         line.Children.Add(status);
         var text = new StackPanel { Margin = new Thickness(9, 0, 12, 1), VerticalAlignment = VerticalAlignment.Center };
@@ -57,7 +60,7 @@ sealed class ItemChip : Button
         flash.Tick += (_, _) => { flash.Stop(); Show(set); };
         Ui.Draggable(this, () =>
         {
-            var paths = Paths(set);
+            var paths = Named(set);
             if (paths.Count == 0) return;
             ReleaseMouseCapture();
             bar.DragOut(this, paths, (well.Background as ImageBrush)?.ImageSource as BitmapSource);
@@ -65,9 +68,11 @@ sealed class ItemChip : Button
         bar.Menu(this, new ContextMenu(), Fill);
     }
 
-    /// <summary>The files that are on this laptop now.</summary>
-    public static IReadOnlyList<string> Paths(IEnumerable<BarItem> set) =>
-        [.. set.Where(i => i.State != ItemState.Moving).Select(i => i.Path).OfType<string>().Where(p => File.Exists(p) || Directory.Exists(p))];
+    /// <summary>The files that should be on this laptop.</summary>
+    public static IReadOnlyList<string> Named(IEnumerable<BarItem> set) => [.. set.Where(i => i.State != ItemState.Moving).Select(i => i.Path).OfType<string>()];
+
+    /// <summary>Those of them that still are.</summary>
+    static IReadOnlyList<string> Paths(IEnumerable<BarItem> set) => [.. Named(set).Where(p => File.Exists(p) || Directory.Exists(p))];
 
     void Cancelable() => cancel.Visibility = (IsMouseOver || IsKeyboardFocusWithin) && set.Any(Words.Unfinished) ? Visibility.Visible : Visibility.Collapsed;
 
@@ -75,7 +80,7 @@ sealed class ItemChip : Button
     {
         var first = set[0];
         if (first.Kind == ItemKind.Text && first.Text is string text) CopyText(text);
-        else if (first.Kind == ItemKind.Link && first.Text is string link) Os.Open(link);
+        else if (first.Kind == ItemKind.Link && first.Text is string link) Os.OpenWebUrl(link);
         else if (Paths(set) is { Count: > 0 } paths) { if (set.Count > 1) Os.ShowInFolder(paths[0]); else Os.Open(paths[0]); }
         else if (set.Any(i => i.State != ItemState.Moving && i.Path is not null)) Flash(Words.Gone, 2);
     }
@@ -104,11 +109,18 @@ sealed class ItemChip : Button
         if (first.Text is string text) menu.Items.Add(Ui.Item(Words.Copy, () => CopyText(text)));
         else if (paths.Count > 0)
         {
-            menu.Items.Add(Ui.Item(Words.Copy, () => _ = Os.SetFiles(paths)));
+            menu.Items.Add(Ui.Item(Words.Copy, () =>
+            {
+                _ = Os.SetFiles(paths);
+                if (Named(now).Count - paths.Count is > 0 and var gone) bar.Say(Words.LeftOut(gone), Words.Gone, true);
+            }));
+            if (now.Count == 1 && first.Kind == ItemKind.Photo) menu.Items.Add(Ui.Item(Words.CopySmaller, () => Shows.CopySmaller(bar, paths[0])));
             menu.Items.Add(Ui.Item(Words.Show, () => Os.ShowInFolder(paths[0])));
         }
         if (now.Any(i => i.State == ItemState.Failed))
             menu.Items.Add(Ui.Item(Words.TryAgain, () => { foreach (var i in now.Where(i => i.State == ItemState.Failed)) bar.Trey.Retry(i.Id); }));
+        bool pinned = now.Any(i => i.Pinned);
+        menu.Items.Add(Ui.Item(pinned ? Words.Unpin : Words.PinOnBar, () => Shows.Pin(bar, first.Thing, !pinned)));
         menu.Items.Add(Ui.Item(Words.Remove, () => bar.Trey.Remove(first.Thing)));
     }
 
@@ -124,6 +136,7 @@ sealed class ItemChip : Button
             ToolTip = name.Text == whole ? null : whole;
         }
         bool busy = things.Any(Words.Unfinished), failed = !busy && things.Any(i => i.State == ItemState.Failed);
+        pin.Visibility = things.Any(i => i.Pinned) ? Visibility.Visible : Visibility.Collapsed;
         status.Foreground = mark.Brush = Ui.Brush(failed ? "Fail" : "Ink2");
         mark.Data = Ui.Res<Geometry>(failed ? "Icon.TriangleAlert" : first.Direction == Direction.FromPhone ? "Icon.ArrowDown" : busy ? "Icon.ArrowUp" : "Icon.Check");
         if (!flash.IsEnabled)

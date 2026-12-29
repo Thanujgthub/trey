@@ -13,6 +13,8 @@ internal fun statusFrame(t: String, status: PhoneStatus, port: Int): JSONObject 
     .put("port", port)
     .put("addrs", JSONArray().also { array -> status.addrs.forEach { array.put(it) } })
     .put("lacks", JSONArray().also { array -> status.lacks.forEach { array.put(it) } })
+    .put("features", JSONArray().also { array -> status.features.forEach { array.put(it) } })
+    .put("quietForMs", maxOf(0L, status.quietForMs))
 
 internal fun offerFrame(offer: Offer): JSONObject {
     val json = frame("offer")
@@ -23,11 +25,18 @@ internal fun offerFrame(offer: Offer): JSONObject {
         .put("mtime", offer.mtime)
     offer.thumb?.let { json.put("thumb", base64(it)) }
     offer.batch?.let { json.put("batch", JSONObject().put("id", it.id).put("n", it.n).put("of", it.of)) }
+    offer.how?.let { json.put("how", it) }
+    if (offer.paste) json.put("paste", true)
     return json
 }
 
-internal fun textFrame(id: String, text: String, how: String, secret: Boolean = false): JSONObject =
-    frame("text").put("id", id).put("text", text).put("how", how).put("secret", if (secret) true else null)
+internal fun textFrame(id: String, text: String, how: String, secret: Boolean = false, old: Boolean = false): JSONObject =
+    frame("text")
+        .put("id", id)
+        .put("text", text)
+        .put("how", how)
+        .put("secret", if (secret) true else null)
+        .put("old", if (old) true else null)
 
 internal fun shotItems(shots: List<ShotInfo>): JSONArray {
     val items = JSONArray()

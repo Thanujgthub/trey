@@ -12,6 +12,18 @@ data class PhoneStatus(
     val photos: Boolean,
     val addrs: List<String>,
     val lacks: List<String> = emptyList(),
+    val features: List<String> = emptyList(),
+    val quietForMs: Long = 0,
+)
+
+data class LaptopStatus(
+    val battery: Int? = null,
+    val charging: Boolean = false,
+    val media: Boolean = false,
+    val playing: Boolean = false,
+    val title: String = "",
+    val muted: Boolean = false,
+    val canControl: Boolean = false,
 )
 
 data class Batch(val id: String, val n: Int, val of: Int)
@@ -24,9 +36,11 @@ class Offer(
     val mtime: Long,
     val thumb: ByteArray? = null,
     val batch: Batch? = null,
+    val how: String? = null,
+    val paste: Boolean = false,
 )
 
-class OutText(val id: String, val text: String)
+class OutText(val id: String, val text: String, val how: String = "share", val old: Boolean = false)
 
 class ShotInfo(
     val id: String,
@@ -114,6 +128,24 @@ interface PhoneHost {
 
     /** [secret]: only for the clipboard, never shown or kept. */
     fun text(id: String, text: String, how: String, secret: Boolean)
+
+    /** Extended text receipt carrying [old] for queued replays older than 60 s and [how] = "inbox" notes. */
+    fun text(id: String, text: String, how: String, secret: Boolean, old: Boolean) = text(id, text, how, secret)
+
+    /** Laptop asked to open a validated HTTP(S) URL. Return true if handled/accepted. */
+    fun linkOpen(id: String, url: String): Boolean = false
+
+    /** Laptop asked to set timed quiet mode (0 resumes). */
+    fun quietSet(ms: Long) {}
+
+    /** Laptop asked the phone to capture a photo or document scan. */
+    fun captureAsked(scan: Boolean) {}
+
+    /** Latest laptop battery and media state. */
+    fun laptopStatus(status: LaptopStatus) {}
+
+    /** Optional v1 capability list advertised by the laptop on `open as:"link"`. */
+    fun peerFeatures(features: Set<String>) {}
 
     /** A picture copied on the laptop, checked: a PNG or JPEG. */
     fun picture(data: ByteArray, mime: String)

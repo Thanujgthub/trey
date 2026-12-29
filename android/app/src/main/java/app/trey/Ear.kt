@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -72,19 +71,19 @@ class Ear(private val context: Application, private val live: LiveBar) {
     // Our own setPrimaryClip writes the same line.
     private var own = 0L
 
-    // Until then the next one is Android's second word about a text already read here.
-    private var echoUntil = 0L
-
     /** The app in front, as far as the log says. */
     var front: String? = null
         private set
 
+    /** Every copy is heard, so what the clipboard holds is known. */
+    val hears get() = reader != null && allowed && tested && !late
+
     private val heard = ClipboardManager.OnPrimaryClipChangedListener {
         // Trey, or its tiny window, has the focus.
         when {
-            echo() -> {}
             window != null -> again = true
             mayRead() -> runCatching { take(clip()) }
+            SystemClock.elapsedRealtime() - own >= 400 -> live.held = null
         }
     }
 
@@ -94,7 +93,9 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     private fun permitted() = context.checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
 
-    private fun wanted() = permitted() && Settings.canDrawOverlays(context) && live.prefs.value.clipboardToLaptop
+    // The bar at the edge needs it too: which app is in front is in the same log.
+    private fun wanted() = permitted() && Settings.canDrawOverlays(context) &&
+        (live.prefs.value.clipboardToLaptop || live.prefs.value.sideBar)
 
     fun copying(): Copying = when {
         !permitted() -> Copying.Cable
@@ -163,6 +164,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
         late = false
         probing = false
         front = null
+        live.held = null
         clipboard.removePrimaryClipChangedListener(heard)
         live.away()
         live.checkHealth()
@@ -204,7 +206,6 @@ class Ear(private val context: Application, private val live: LiveBar) {
         when {
             probing -> probing = false
             SystemClock.elapsedRealtime() - own < 400 -> {}
-            echo() -> {}
             else -> {
                 if (late) {
                     late = false
@@ -232,11 +233,12 @@ class Ear(private val context: Application, private val live: LiveBar) {
         }, 700)
     }
 
-    private fun mayRead() = wanted() && live.link.value == LinkState.Connected && power.isInteractive &&
+    private fun mayRead() = wanted() && live.prefs.value.clipboardToLaptop && live.link.value == LinkState.Connected && power.isInteractive &&
         !keyguard.isKeyguardLocked && front?.let(::paymentApp) != true
 
     private fun copied() {
-        if (mayRead()) look()
+        // One that may not be read can be anything.
+        if (mayRead()) look() else live.held = null
     }
 
     /** Asked for by the owner: it goes on the bar like anything sent. */
@@ -300,6 +302,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     }
 
     private fun gaveUp() {
+        live.held = null
         val asked = say ?: return
         say = null
         asked("Could not read this")
@@ -319,22 +322,19 @@ class Ear(private val context: Application, private val live: LiveBar) {
     /** Reads it. Whatever was heard until now is in there. */
     private fun clip(): ClipData? {
         again = false
-        val clip = clipboard.primaryClip
-        // Android looks for links in a text, and then tells of it once more.
-        val more = Build.VERSION.SDK_INT >= 31 &&
-            clip?.description?.classificationStatus == ClipDescription.CLASSIFICATION_NOT_COMPLETE
-        echoUntil = if (more) SystemClock.elapsedRealtime() + 1000 else 0
-        return clip
+        return clipboard.primaryClip
     }
-
-    private fun echo() = (SystemClock.elapsedRealtime() < echoUntil).also { echoUntil = 0 }
 
     /** What was just copied goes to the laptop's clipboard. */
     private fun take(clip: ClipData?) {
         if (clip == null || clip.itemCount == 0) return
+        // Also for Trey's own: a chip copied by hand takes the place of what the laptop put there.
+        if (clip.getItemAt(0).text?.toString() != live.held) live.held = null
         val description = clip.description
         if (description.label?.toString() == "Trey") return
         val stamp = description.timestamp
+        // Android looks for links in a long text and then tells of it once more, with the same stamp. It is read again
+        // rather than guessed at, so that a real second copy right after the first is never lost.
         if (stamp != 0L && (stamp < since || stamp == handled)) return
         handled = stamp
         val number = ++copies

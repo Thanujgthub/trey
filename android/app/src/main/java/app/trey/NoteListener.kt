@@ -14,10 +14,14 @@ import app.trey.core.codeIn
 
 const val SENSITIVE_NOTIFICATIONS = "android:receive_sensitive_notifications"
 
+/** False in the build without it. */
+fun hasNoteListener(context: Context) =
+    runCatching { context.packageManager.getServiceInfo(ComponentName(context, NoteListener::class.java), 0) }.isSuccess
+
 /** Whether codes can be read out of notifications. False in the build without the listener. */
 fun mayReadCodes(context: Context): Boolean {
     val listener = ComponentName(context, NoteListener::class.java)
-    if (runCatching { context.packageManager.getServiceInfo(listener, 0) }.isFailure) return false
+    if (!hasNoteListener(context)) return false
     if (!context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener)) return false
     if (Build.VERSION.SDK_INT < 35) return true
     // Without it Android 15 hides what messages with codes say.
@@ -27,17 +31,94 @@ fun mayReadCodes(context: Context): Boolean {
     }.getOrDefault(true)
 }
 
-/** Finds one-time codes in new notifications. Nothing of them is stored or logged. */
+/** Finds one-time codes and ringing calls in new notifications. Nothing of them is stored or logged. */
 class NoteListener : NotificationListenerService() {
     private val live get() = (application as TreyApp).live
 
-    override fun onListenerConnected() = live.checkHealth()
+    // The notification of the call that rings or continues now.
+    private var ringing: String? = null
+    private var ongoing: String? = null
+    private var lastSent: Pair<Boolean, Boolean> = false to false
 
-    override fun onListenerDisconnected() = live.checkHealth()
+    override fun onListenerConnected() {
+        connected = true
+        live.checkHealth()
+    }
+
+    override fun onListenerDisconnected() {
+        connected = false
+        stopped()
+        live.checkHealth()
+    }
 
     override fun onNotificationPosted(posted: StatusBarNotification) {
         // Whatever another app put in there must not end Trey.
-        runCatching { look(posted) }
+        runCatching {
+            call(posted)
+            look(posted)
+        }
+    }
+
+    override fun onNotificationRemoved(posted: StatusBarNotification) {
+        var changed = false
+        if (posted.key == ringing) { ringing = null; changed = true }
+        if (posted.key == ongoing) { ongoing = null; changed = true }
+        if (changed) sendCall()
+    }
+
+    private fun sendCall(from: String = "", app: String = "") {
+        val on = ringing != null
+        val active = on || ongoing != null
+        if (!on && (on to active) == lastSent) return
+        lastSent = on to active
+        live.call(on, if (on) from else "", if (on) app else "", active)
+    }
+
+    private fun stopped() {
+        if (ringing == null && ongoing == null) return
+        ringing = null
+        ongoing = null
+        sendCall()
+    }
+
+    private fun label(name: String) = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(name, 0)).toString()
+    }.getOrDefault("")
+
+    private fun call(posted: StatusBarNotification) {
+        val note = posted.notification
+        val isCall = note.category == Notification.CATEGORY_CALL
+        val type = note.extras.getInt("android.callType")
+        val incoming = isCall && when (type) {
+            1 -> true // CallStyle's incoming; 2 is one that is answered.
+            0 -> note.fullScreenIntent != null
+            else -> false
+        }
+        val answered = isCall && !incoming && (type == 2 || (type == 0 && posted.isOngoing))
+        when {
+            incoming -> {
+                if (posted.key == ongoing) ongoing = null
+                if (posted.key != ringing) {
+                    ringing = posted.key
+                    val caller = note.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                    sendCall(caller, label(posted.packageName))
+                }
+            }
+            answered -> {
+                val wasRinging = posted.key == ringing
+                if (wasRinging) ringing = null
+                if (posted.key != ongoing || wasRinging) {
+                    ongoing = posted.key
+                    sendCall()
+                }
+            }
+            else -> {
+                var changed = false
+                if (posted.key == ringing) { ringing = null; changed = true }
+                if (posted.key == ongoing) { ongoing = null; changed = true }
+                if (changed) sendCall()
+            }
+        }
     }
 
     private fun look(posted: StatusBarNotification) {
@@ -53,9 +134,21 @@ class NoteListener : NotificationListenerService() {
         val title = extra(Notification.EXTRA_TITLE).orEmpty()
         val body = message?.text?.toString() ?: extra(Notification.EXTRA_BIG_TEXT) ?: extra(Notification.EXTRA_TEXT) ?: return
         val code = codeIn(body) ?: codeIn("$title $body") ?: return
-        val app = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(posted.packageName, 0)).toString()
-        }.getOrDefault("")
-        live.code(posted.key, code, message?.person?.name?.toString() ?: title, app)
+        live.code(posted.key, code, message?.person?.name?.toString() ?: title, label(posted.packageName))
+    }
+
+    companion object {
+        @Volatile private var connected = false
+
+        /** Android unbinds a listener now and then and does not always come back to it. */
+        fun rebind(context: Context) {
+            if (connected) return
+            val name = ComponentName(context, NoteListener::class.java)
+            runCatching {
+                if (context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(name)) {
+                    requestRebind(name)
+                }
+            }
+        }
     }
 }

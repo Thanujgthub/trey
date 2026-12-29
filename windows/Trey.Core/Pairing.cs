@@ -77,7 +77,11 @@ internal sealed class Pairing(TreyEngine engine)
             await Finder.ProbeAsync(engine, engine.Options.FindEvery, r =>
             {
                 // One that is not open answers only the laptop it is paired with: then this laptop has forgotten it.
-                if (!r.Open && engine.Peer is not null) return;
+                if (!r.Open && engine.Peer is { } peer)
+                {
+                    if (r.Id == peer.Pin[..16]) engine.Link.Heard(peer, new IPEndPoint(r.From, r.Port));
+                    return;
+                }
                 seen[r.Id] = (new FoundPhone(r.Id, r.Name, r.From.ToString(), r.Port), Environment.TickCount64);
                 Publish();
             }, cancel);

@@ -24,6 +24,7 @@ import app.trey.ui.fraction
 import app.trey.ui.status
 import app.trey.ui.things
 import app.trey.ui.title
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
 private const val CHANNEL = "connection"
@@ -39,6 +41,8 @@ private const val JOB = 1
 private const val LAST_PHOTO = "app.trey.LAST_PHOTO"
 private const val HIDE = "app.trey.HIDE"
 private const val SHOW = "app.trey.SHOW"
+private const val QUIET = "app.trey.QUIET"
+private const val RESUME = "app.trey.RESUME"
 
 /** What the permanent notification shows. percent is null while nothing moves. */
 private data class Face(
@@ -51,6 +55,7 @@ private data class Face(
     /** Whether the bar is hidden; null without a bar. */
     val hidden: Boolean?,
     val ask: Boolean,
+    val quiet: Boolean,
 )
 
 /** Keeps the process, and with it the server, alive while paired. */
@@ -64,7 +69,6 @@ class LinkService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        running = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
@@ -72,7 +76,18 @@ class LinkService : Service() {
         live.ear.start()
         scope.launch {
             val bar = live
-            val all: List<Flow<Any?>> = listOf(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health, bar.prefs, bar.sideHidden)
+            // Once a minute while quiet, for the minutes left.
+            @OptIn(ExperimentalCoroutinesApi::class)
+            val quiet = bar.quietUntil.transformLatest { until ->
+                emit(until)
+                while (until > System.currentTimeMillis()) {
+                    delay(60_000)
+                    bar.expireQuiet()
+                    emit(until)
+                }
+            }
+            val all: List<Flow<Any?>> =
+                listOf(bar.items, bar.link, bar.laptop, bar.photoAccess, bar.health, bar.prefs, bar.sideHidden, quiet)
             combine(all) { face() }
                 .distinctUntilChanged()
                 .conflate()
@@ -91,7 +106,11 @@ class LinkService : Service() {
         val foreground = runCatching {
             startForeground(ID, notification(face), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         }.isSuccess
-        if (foreground) shown = face
+        if (foreground) {
+            shown = face
+            // Only now: one that could not be started is tried again.
+            running = true
+        }
         if (live.peer() == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -101,6 +120,8 @@ class LinkService : Service() {
             HIDE -> live.hideSide(true)
             SHOW -> live.hideSide(false)
             STOP_RINGING -> live.stopRinging()
+            QUIET -> live.setQuiet(15 * 60_000L)
+            RESUME -> live.setQuiet(0)
         }
         return START_STICKY
     }
@@ -118,12 +139,14 @@ class LinkService : Service() {
         val bar = live
         val health = bar.health.value
         val wanted = bar.prefs.value
-        val ask = health.copying == Copying.Ask && health.mayDraw && wanted.clipboardToLaptop && bar.peer() != null
+        val ask = health.copying == Copying.Ask && health.mayDraw && (wanted.clipboardToLaptop || wanted.sideBar) && bar.peer() != null
+        val quiet = (bar.quietUntil.value - System.currentTimeMillis() + 59_999) / 60_000
         fun face(title: String, text: String? = null, percent: Int? = null) = Face(
-            title, if (ask) "Copying is off. Tap to allow it." else text, percent, bar.photoAccess.value != PhotoAccess.None,
+            if (quiet > 0) "Quiet for $quiet min" else title,
+            if (ask) "${if (wanted.clipboardToLaptop) "Copying" else "Bank-app hiding"} is off. Tap to allow it." else text, percent, bar.photoAccess.value != PhotoAccess.None,
             // Allowed only now: shown again, the system dropped the first one.
             health.notificationsAllowed, health.mayDraw,
-            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, ask,
+            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, ask, quiet > 0,
         )
         val sets = things(bar.items.value)
         val moving = sets.firstOrNull { set -> set.any { it.state == ItemState.Moving } }
@@ -164,10 +187,18 @@ class LinkService : Service() {
             val last = PendingIntent.getForegroundService(this, 2, Intent(this, LinkService::class.java).setAction(LAST_PHOTO), flags)
             note.addAction(0, "Last photo", last)
         }
-        face.hidden?.let { hidden ->
-            val act = Intent(this, LinkService::class.java).setAction(if (hidden) SHOW else HIDE)
-            note.addAction(0, if (hidden) "Show the bar" else "Hide the bar", PendingIntent.getForegroundService(this, 4, act, flags))
+        fun action(code: Int, name: String, label: String) = note.addAction(
+            0, label, PendingIntent.getForegroundService(this, code, Intent(this, LinkService::class.java).setAction(name), flags),
+        )
+        val hidden = face.hidden
+        // While quiet the bar is away anyway.
+        if (face.quiet) {
+            action(5, RESUME, "Resume")
+        } else if (hidden != null) {
+            action(4, if (hidden) SHOW else HIDE, if (hidden) "Show the bar" else "Hide the bar")
         }
+        // Android shows three at most.
+        if (!face.quiet && (!face.photos || hidden == null)) action(6, QUIET, "Quiet 15 min")
         if (face.percent != null) {
             if (Build.VERSION.SDK_INT >= 36) {
                 note.setStyle(NotificationCompat.ProgressStyle().setProgress(face.percent)).setRequestPromotedOngoing(true)
@@ -220,6 +251,7 @@ class LinkService : Service() {
 class WatchJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         (application as TreyApp).live.startLink()
+        NoteListener.rebind(this)
         return false
     }
 

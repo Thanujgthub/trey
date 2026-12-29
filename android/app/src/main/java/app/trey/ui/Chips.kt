@@ -159,6 +159,14 @@ private fun ChipMenu(
     // Android takes no more at once.
     if (whole.size in 1..500) entry("Share", R.drawable.ic_share_2) { share(context, whole) }
     if (item.text != null) entry("Copy", R.drawable.ic_copy) { copyItem(context, item) }
+    val pinned = set.any { it.pinned }
+    entry(if (pinned) "Unpin" else "Pin", if (pinned) R.drawable.ic_pin_off else R.drawable.ic_pin) {
+        if (!pinned && things(bar.items.value).count { other -> other.any { it.pinned } } >= 4) "Only 4 can be pinned"
+        else {
+            bar.pin(item.thing, !pinned)
+            null
+        }
+    }
     // Only the laptop can send its own files again.
     val failed = set.filter { it.state == ItemState.Failed && it.direction == Direction.ToLaptop && (it.uri != null || it.text != null) }
     if (failed.isNotEmpty()) entry("Try again", R.drawable.ic_rotate_cw) { failed.forEach { bar.retry(it.id) }; null }

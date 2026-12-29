@@ -25,10 +25,14 @@ sealed record Note(string Title, string? Sub, bool Fail)
 {
     public string Line => Fail && Sub is not null ? $"{Title}. {Sub}" : Title;
 
-    // A picture from the phone: what it looks like, the file that can be dragged out, and the button that puts it on the clipboard.
+    // A picture from the phone: what it looks like and the file that can be dragged out.
     public byte[]? Thumb { get; init; }
     public string? Path { get; init; }
-    public Action? Copy { get; init; }
+    public string? Icon { get; init; }
+
+    /// <summary>Its button, if it has one.</summary>
+    public Action? Act { get; init; }
+    public string Label { get; init; } = Words.Copy;
 
     /// <summary>It shows what was copied on the phone: that stays out of a shared screen.</summary>
     public bool Hidden { get; init; }
@@ -69,11 +73,39 @@ static class Shows
         else show.Trey.SendText(what.Text!);
     }
 
-    public static void Drag(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
+    public static void Drag(IShow show, DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
     {
         dragging = true;
-        try { Os.Drag(source, paths, picture); }
+        int gone = 0;
+        try { gone = Os.Drag(source, paths, picture); }
         finally { dragging = false; }
+        if (gone > 0) show.Say(Words.LeftOut(gone), Words.Gone, true);
+    }
+
+    /// <summary>The web address that was copied last, when the phone can open it.</summary>
+    public static string? Link(ITrey trey) =>
+        trey.Phone is { State: LinkState.Connected } phone && phone.Supports("link-open") && trey.RecentClips.FirstOrDefault() is { IsLink: true } clip ? clip.Text.Trim() : null;
+
+    public static void OpenOnPhone(IShow show)
+    {
+        if (Link(show.Trey) is not string url) return;
+        bool sent = show.Trey.OpenLinkOnPhone(url);
+        show.Say(sent ? Words.OpensOnPhone : Words.CouldNotSend, null, !sent);
+    }
+
+    const int Shelf = 4;
+
+    public static void Pin(IShow show, string thing, bool on)
+    {
+        if (on && show.Trey.Items.Where(i => i.Pinned && i.Thing != thing).Select(i => i.Thing).Distinct().Count() >= Shelf) show.Say(Words.ShelfFull, Words.UnpinOne, true);
+        else show.Trey.Pin(thing, on);
+    }
+
+    public static async void CopySmaller(IShow show, string path)
+    {
+        if (await Os.Smaller(path, show.Trey.TempFolder) is not string small) show.Say(Words.CouldNotShrink, null, true);
+        else if (await Os.SetFiles([small]) is true) show.Say(Words.Copied, Words.PasteIt);
+        else show.Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
     }
 
     /// <summary>False when there is nothing here to take.</summary>
@@ -91,28 +123,37 @@ static class Shows
         return true;
     }
 
-    public static void Drop(IShow show, DragEventArgs e, Dispatcher dispatcher, Action done)
+    public static async void Drop(DragEventArgs e, IShow show, Action<Incoming> send, Action done)
     {
         e.Handled = true;
         if (dragging) return;
-        // Read now: a mail attachment or a picture from a browser is gone once this returns.
+        // Taken now: a mail attachment or a picture from a browser is gone once this returns.
+        var taking = Task.FromResult(Incoming.Nothing);
+        Os.Guard(() => taking = Os.Take(e.Data, show.Trey.TempFolder));
+        e.Effects = taking.IsCompletedSuccessfully && taking.Result.IsEmpty ? DragDropEffects.None : DragDropEffects.Copy;
+        // The app it came from waits until this has returned.
+        await Dispatcher.Yield(DispatcherPriority.Background);
         var what = Incoming.Nothing;
-        Os.Guard(() => what = Os.Read(e.Data, show.Trey.TempFolder));
-        e.Effects = what.IsEmpty ? DragDropEffects.None : DragDropEffects.Copy;
-        dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            if (what.IsEmpty) show.Say(Words.CouldNotRead, Words.SaveFirst, true);
-            else Os.Guard(() => show.Send(what));
-            done();
-        });
+        try { what = await taking; }
+        catch (Exception x) { App.Log(x); }
+        if (what.IsEmpty) show.Say(Words.CouldNotRead, what.Skipped > 0 ? Words.Gone : Words.SaveFirst, true);
+        else Os.Guard(() => send(what));
+        LeftOut(show, what);
+        done();
+    }
+
+    static void LeftOut(IShow show, Incoming what)
+    {
+        if (!what.IsEmpty && what.Skipped > 0) show.Say(Words.LeftOut(what.Skipped), Words.GoneOrLocked, true);
     }
 
     public static void Paste(IShow show)
     {
         var what = Incoming.Nothing;
         Os.Guard(() => what = Os.ReadClipboard(show.Trey.TempFolder));
-        if (what.IsEmpty) show.Say(Words.NothingToPaste, null, true);
+        if (what.IsEmpty) show.Say(what.Skipped > 0 ? Words.CouldNotRead : Words.NothingToPaste, what.Skipped > 0 ? Words.Gone : null, true);
         else Os.Guard(() => show.Send(what));
+        LeftOut(show, what);
     }
 
     public static void AddFiles(IShow show, DependencyObject from)

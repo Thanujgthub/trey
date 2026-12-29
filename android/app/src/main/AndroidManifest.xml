@@ -83,6 +83,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Trey.Ask" />
 
+        <!-- A photo or a scan for the laptop. The camera app takes it, so Trey needs no camera permission. -->
+        <activity
+            android:name=".CaptureActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|keyboard|keyboardHidden|navigation"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="" />
+
         <service
             android:name=".NoteListener"
             android:exported="false"

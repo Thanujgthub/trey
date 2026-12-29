@@ -37,6 +37,16 @@ class DemoBar(private val context: Context) : TreyBar {
     override val sideAway = MutableStateFlow(false)
     override val copied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val ringing = MutableStateFlow(false)
+    override val recentClips = MutableStateFlow(
+        listOf(ClipItem("demo-clip", "https://example.com/design", isLink = true, fromLaptop = false, System.currentTimeMillis())),
+    )
+    override val quietUntil = MutableStateFlow(0L)
+    override val laptopInfo = MutableStateFlow(
+        LaptopInfo(
+            battery = 82, media = true, playing = true, title = "Focus mix", canControl = true,
+            features = setOf("link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"),
+        ),
+    )
 
     private val main = MainScope()
     private val moves = HashMap<String, Job>()
@@ -298,6 +308,30 @@ class DemoBar(private val context: Context) : TreyBar {
         val link = text.startsWith("http://") || text.startsWith("https://")
         add(new(text.take(60), if (link) Kind.Link else Kind.Text, text = text))
     }
+
+    override fun sendNote(text: String) = sendText(text)
+
+    override fun openLinkOnLaptop(url: String) = link.value == LinkState.Connected
+
+    override fun pin(id: String, pinned: Boolean) =
+        items.update { all -> all.map { if (it.id == id || it.batch == id) it.copy(pinned = pinned) else it } }
+
+    override fun setQuiet(durationMs: Long) {
+        quietUntil.value = if (durationMs > 0) System.currentTimeMillis() + durationMs else 0
+        sideAway.value = durationMs > 0
+    }
+
+    override fun laptopCommand(cmd: String) {
+        laptopInfo.update {
+            when (cmd) {
+                "play-pause" -> it.copy(playing = !it.playing)
+                "mute" -> it.copy(muted = !it.muted)
+                else -> it
+            }
+        }
+    }
+
+    override fun saveToGallery(id: String, done: (String?) -> Unit) = done("Saved in Pictures/Trey")
 
     override fun sendSecret(text: String) = link.value == LinkState.Connected
 

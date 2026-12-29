@@ -66,6 +66,12 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
             }
             Toggle("Copy here, paste on the laptop", prefs.clipboardToLaptop, copying) { bar.update(prefs.copy(clipboardToLaptop = it)) }
             Toggle("Copy on the laptop, paste here", prefs.clipboardFromLaptop) { bar.update(prefs.copy(clipboardFromLaptop = it)) }
+            Toggle("Save laptop pictures", prefs.saveLaptopPictures, "Pictures copied on the laptop go to Pictures/Trey.") {
+                bar.update(prefs.copy(saveLaptopPictures = it))
+            }
+            Toggle("Open links by themselves", prefs.autoOpenLinks, "Only while Trey is in front.") {
+                bar.update(prefs.copy(autoOpenLinks = it))
+            }
             Toggle(
                 "My photos on the laptop", prefs.shotsOnLaptop,
                 "Allow photos to see them here".takeIf { access == PhotoAccess.None },
@@ -85,6 +91,11 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                         // Without the tick all three words fit at large text.
                         icon = {},
                     ) { Text(size.name, maxLines = 1) }
+                }
+            }
+            if (prefs.sideBar) {
+                Toggle("Swipe to open", prefs.swipeOpen, "Back does not work on the strip the bar covers.") {
+                    bar.update(prefs.copy(swipeOpen = it))
                 }
             }
             Setting(

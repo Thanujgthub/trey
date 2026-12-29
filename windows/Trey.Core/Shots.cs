@@ -1,17 +1,27 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
 
 /// <summary>One running download of a shot, shared by everybody who asked.</summary>
-internal sealed class Fetch(Shot shot, string path, CancellationToken stop)
+internal sealed class Fetch(Shot shot, string path, CancellationTokenSource source) : IDisposable
 {
     readonly List<IProgress<double>> _progress = [];
     public Shot Shot { get; } = shot;
-    public string Key => "fetch " + Shot.Id;
+    public string Key => "fetch " + Path;
     public string Path { get; } = path;
     public long Size = shot.Size, Mtime;
     public int Waiting;
-    public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stop);
+    public CancellationToken Token { get; } = source.Token;
+
+    public void Cancel()
+    {
+        Result.TrySetCanceled();
+        try { source.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    public void Dispose() => source.Dispose();
     public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void Listen(IProgress<double> progress) { lock (_progress) _progress.Add(progress); }
@@ -62,6 +72,13 @@ internal sealed class Shots(TreyEngine engine)
 
     public void Forget()
     {
+        Fetch[] abandoned;
+        lock (_fetches)
+        {
+            abandoned = [.. _fetches];
+            _fetches.Clear();
+        }
+        foreach (var fetch in abandoned) fetch.Cancel();
         lock (_gate)
         {
             _photos = false;
@@ -140,8 +157,9 @@ internal sealed class Shots(TreyEngine engine)
     {
         cancel.ThrowIfCancellationRequested();
         if (!Wire.IsId(shot.Id)) throw new ArgumentException("bad shot id");
-        var path = Path.Combine(engine.Store.Cache, shot.Id, Names.Clean(shot.Name));
-        if (Already(shot) is { } kept)
+        var key = CacheKey(shot);
+        var path = Path.Combine(engine.Store.Cache, key, Names.Clean(shot.Name));
+        if (Already(shot, key) is { } kept)
         {
             progress?.Report(1);
             return kept;
@@ -149,7 +167,7 @@ internal sealed class Shots(TreyEngine engine)
         Fetch fetch;
         lock (_fetches)
         {
-            var running = _fetches.Find(f => f.Shot.Id == shot.Id && !f.Cancel.IsCancellationRequested);
+            var running = _fetches.Find(f => f.Path == path && !f.Token.IsCancellationRequested);
             if (running is null)
             {
                 if (File.Exists(path) && new FileInfo(path).Length == shot.Size)
@@ -159,7 +177,7 @@ internal sealed class Shots(TreyEngine engine)
                 }
                 // Nobody remembers which version an old part was made from.
                 if (File.Exists(path + ".part")) engine.Store.TryDelete(path + ".part");
-                _fetches.Add(running = new Fetch(shot, path, engine.Stopping));
+                _fetches.Add(running = new Fetch(shot, path, CancellationTokenSource.CreateLinkedTokenSource(engine.Stopping)));
                 _ = running.Result.Task.Observe();
             }
             fetch = running;
@@ -179,28 +197,40 @@ internal sealed class Shots(TreyEngine engine)
             bool stop;
             lock (_fetches)
             {
-                stop = --fetch.Waiting == 0 && !fetch.Result.Task.IsCompleted;
-                if (stop || fetch.Result.Task.IsCompleted) _fetches.Remove(fetch);
+                stop = --fetch.Waiting == 0;
+                if (stop) _fetches.Remove(fetch);
             }
             // Outside the lock: this may run the download's own code.
-            if (stop) fetch.Cancel.Cancel();
+            if (stop)
+            {
+                if (!fetch.Result.Task.IsCompleted) fetch.Cancel();
+                fetch.Dispose();
+            }
         }
     }
 
     /// <summary>The file it was kept as. Not if that is another version: a cropped photo keeps its id, a new phone counts from 1 again.</summary>
-    string? Already(Shot shot) =>
-        engine.ItemList.Kept(shot.Id) is { } path && new FileInfo(path) is { Exists: true } file && file.Length == shot.Size ? path : null;
+    string CacheKey(Shot shot)
+    {
+        var version = FormattableString.Invariant($"{engine.Peer?.Pin}/{shot.Id}/{shot.Size}/{shot.Taken.UtcTicks}");
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(version)));
+    }
+
+    string? Already(Shot shot, string key) =>
+        engine.ItemList.Kept(key) is { } path && new FileInfo(path) is { Exists: true } file && file.Length == shot.Size ? path : null;
 
     public async Task<string> KeepAsync(Shot shot, CancellationToken cancel)
     {
-        if (Already(shot) is { } first) return first;
+        var key = CacheKey(shot);
+        if (Already(shot, key) is { } first) return first;
         var cached = await FetchAsync(shot, null, cancel);
         await _keeping.WaitAsync(cancel);
         try
         {
-            if (Already(shot) is { } other) return other;
+            if (CacheKey(shot) != key) throw new OperationCanceledException();
+            if (Already(shot, key) is { } other) return other;
             var target = Names.MoveInto(cached, engine.Settings.ReceivedFolder, shot.Name);
-            engine.ItemList.Keep(shot.Id, target);
+            engine.ItemList.Keep(key, target);
             engine.ItemList.Add(new Entry
             {
                 Item = new BarItem

@@ -65,8 +65,8 @@ class Roll(
     init {
         val observer = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
-                handler.removeCallbacks(update)
-                handler.postDelayed(update, 400)
+                // Not put off again: a large file being written tells of itself all the time.
+                if (!handler.hasCallbacks(update)) handler.postDelayed(update, 400)
             }
         }
         for (uri in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {

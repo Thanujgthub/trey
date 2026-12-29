@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
@@ -22,19 +23,34 @@ internal sealed class Blocked(Exception e) : IOException(e.Message, e)
 internal sealed class Pipe : IAsyncDisposable
 {
     const int Buffer = 1 << 20;
+    readonly Socket _socket;
     readonly SslStream _stream;
     readonly CorkedStream _cork;
     readonly CancellationTokenSource _cancel;
     readonly TimeSpan _stall;
+    long _movedAt = long.MinValue / 2;
 
     Pipe(Conn conn, Lane lane, TimeSpan stall, CancellationToken job)
     {
         (_stream, _cork, Lane, _stall) = (conn.Stream, conn.Cork, lane, stall);
+        _socket = conn.Socket;
+        Target = conn.Target;
         _cancel = CancellationTokenSource.CreateLinkedTokenSource(job);
+    }
+
+    public CancellationToken Lifetime { get; private init; }
+    public Target Target { get; }
+
+    public bool IsDead()
+    {
+        if (Lifetime.IsCancellationRequested || Broken || _cancel.IsCancellationRequested) return true;
+        try { return _socket.Poll(0, SelectMode.SelectRead) && _socket.Available == 0; }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { return true; }
     }
 
     public Lane Lane { get; }
     public bool Broken { get; private set; }
+    public bool MovingNow => Environment.TickCount64 - Volatile.Read(ref _movedAt) < 3_000;
 
     public void Abort()
     {
@@ -46,6 +62,7 @@ internal sealed class Pipe : IAsyncDisposable
     /// <summary>Idle on purpose: nothing has to come.</summary>
     public void Rest()
     {
+        Volatile.Write(ref _movedAt, long.MinValue / 2);
         if (!_cancel.IsCancellationRequested) _cancel.CancelAfter(Timeout.Infinite);
     }
 
@@ -57,10 +74,12 @@ internal sealed class Pipe : IAsyncDisposable
 
     public static async Task<Pipe> OpenAsync(TreyEngine engine, CancellationToken cancel)
     {
+        var lifetime = engine.Link.Lifetime;
         var (conn, lane) = await engine.Lanes.ConnectAsync(cancel);
-        var pipe = new Pipe(conn, lane, engine.Options.PipeStall, cancel);
+        var pipe = new Pipe(conn, lane, engine.Options.PipeStall, engine.Stopping) { Lifetime = lifetime };
         try
         {
+            using var abort = cancel.Register(pipe.Abort);
             var reply = await pipe.AskAsync(engine.Open("pipe"));
             if (reply.Str("t") != "ready") throw new IOException("pipe refused");
             return pipe;
@@ -74,6 +93,7 @@ internal sealed class Pipe : IAsyncDisposable
 
     public async Task<JsonObject> AskAsync(JsonObject request)
     {
+        Volatile.Write(ref _movedAt, long.MinValue / 2);
         await Wire.WriteAsync(_stream, request, Alive());
         return await ReadAsync();
     }
@@ -98,6 +118,7 @@ internal sealed class Pipe : IAsyncDisposable
                 _cork.Cork();
                 await _stream.WriteAsync(buffer.AsMemory(0, read), Alive());
                 await _cork.UncorkAsync(Alive());
+                Volatile.Write(ref _movedAt, Environment.TickCount64);
                 count -= read;
                 moved(read);
             }
@@ -133,6 +154,7 @@ internal sealed class Pipe : IAsyncDisposable
             {
                 var read = await _stream.ReadAsync(buffer.AsMemory(filled, (int)Math.Min(count, Buffer - filled)), alive);
                 if (read == 0) throw new EndOfStreamException();
+                Volatile.Write(ref _movedAt, Environment.TickCount64);
                 filled += read;
                 count -= read;
                 unreported += read;

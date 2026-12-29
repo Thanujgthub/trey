@@ -144,6 +144,8 @@ static class Ui
         double target = 0;
         bool running = false;
         TimeSpan last = default;
+        double was = 0;
+        int still = 0;
         double At() => upright ? view.VerticalOffset : view.HorizontalOffset;
         void Stop()
         {
@@ -156,8 +158,14 @@ static class Ui
             double dt = last == default ? 1 / 60.0 : (now - last).TotalSeconds;
             if (dt <= 0) return;
             last = now;
-            double at = At(), next = at + (target - at) * (1 - Math.Exp(-dt * 18));
-            if (Math.Abs(target - next) < 0.6 || !SystemParameters.ClientAreaAnimation)
+            // What it holds may have become shorter on the way.
+            target = Math.Clamp(target, 0, upright ? view.ScrollableHeight : view.ScrollableWidth);
+            double at = At();
+            // Layout can hold it where it is; then it would run for ever.
+            still = at == was ? still + 1 : 0;
+            was = at;
+            double next = at + (target - at) * (1 - Math.Exp(-dt * 18));
+            if (Math.Abs(target - next) < 0.6 || still > 5 || !SystemParameters.ClientAreaAnimation)
             {
                 next = target;
                 Stop();
@@ -177,6 +185,7 @@ static class Ui
             if (running) return;
             running = true;
             last = default;
+            still = 0;
             CompositionTarget.Rendering += Tick;
         };
     }

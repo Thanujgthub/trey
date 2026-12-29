@@ -38,7 +38,8 @@ internal sealed class TestPhone : IDisposable
     public string? Code;
     public string App = "1.0.0";
     /// <summary>Sent only when set, as a phone before 1.2.0 sends none.</summary>
-    public JsonArray? Lacks;
+    public JsonArray? Lacks, Features;
+    public JsonObject? LinkOpen;
     public volatile bool Mute;
     /// <summary>Nobody answers, or hangs up at once.</summary>
     public volatile bool Away, HangUp;
@@ -148,7 +149,7 @@ internal sealed class TestPhone : IDisposable
             var purpose = open.Str("as");
             if (purpose == "pair") await PairAsync(ssl, pin, open);
             else if (pin != PairedPin) await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "refuse", ["why"] = "unpaired" }, _stop.Token);
-            else if (purpose == "link") await LinkAsync(ssl);
+            else if (purpose == "link") { LinkOpen = open; await LinkAsync(ssl); }
             else await PipeAsync(ssl, cork);
             // Let the other side read the last frame before the socket goes away.
             await ssl.ShutdownAsync();
@@ -159,6 +160,7 @@ internal sealed class TestPhone : IDisposable
         finally
         {
             if (_link == ssl) _link = null;
+            await ssl.DisposeAsync();
             _clients.TryRemove(client, out _);
             client.Dispose();
         }
@@ -171,6 +173,7 @@ internal sealed class TestPhone : IDisposable
             ["t"] = type, ["v"] = 1, ["name"] = "Test phone", ["app"] = App, ["battery"] = 82, ["charging"] = false,
             ["photos"] = Photos, ["port"] = EndPoint.Port, ["addrs"] = new JsonArray(),
         };
+        if (Features is not null) status["features"] = Features.DeepClone();
         if (Lacks is not null) status["lacks"] = Lacks.DeepClone();
         return status;
     }
@@ -208,7 +211,7 @@ internal sealed class TestPhone : IDisposable
                         if (id == m.Str("id") || (offer["batch"] as JsonObject)?.Str("id") == m.Str("id")) Offers.TryRemove(id, out _);
                     break;
                 case "forget": PairedPin = null; return;
-                case "text" when m.Str("how") == "share": await SendAsync(new JsonObject { ["t"] = "got", ["id"] = m.Str("id") }); break;
+                case "text" when m.Str("how") is "share" or "inbox": await SendAsync(new JsonObject { ["t"] = "got", ["id"] = m.Str("id") }); break;
                 case "photos":
                     var before = m["before"] is null ? long.MaxValue : m.Num("before");
                     var page = Roll.Where(s => s.Num("taken") < before).Take((int)m.Num("limit")).ToList();

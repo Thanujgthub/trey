@@ -14,10 +14,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +25,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -35,17 +36,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -90,18 +92,21 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.trey.CaptureAsk
 import app.trey.Copying
 import app.trey.Direction
 import app.trey.LinkState
+import app.trey.LiveBar
 import app.trey.PhotoAccess
 import app.trey.R
 import app.trey.Shot
 import app.trey.TreyBar
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** The cards under the bar, one at a time. */
-private enum class Asks { Ringing, Stay, Bar, Tap, Cable }
+private enum class Asks { Ringing, Capture, Stay, Bar, Tap, Cable }
 
 private class Flight(val image: ImageBitmap?, val from: Offset, val side: Int)
 
@@ -129,6 +134,15 @@ fun HomeScreen(bar: TreyBar) {
     val selected = remember(selection) { selection.toSet() }
     BackHandler(selection.isNotEmpty()) { selection = longArrayOf() }
     var settings by rememberSaveable { mutableStateOf(false) }
+
+    val capturing = remember(bar) { (bar as? LiveBar)?.captureAsk ?: MutableStateFlow<CaptureAsk?>(null) }
+    val asked by capturing.collectAsStateWithLifecycle()
+    // As long as its notification stays, and no longer.
+    LaunchedEffect(asked) {
+        val ask = asked ?: return@LaunchedEffect
+        delay(ask.at + 60_000 - System.currentTimeMillis())
+        capturing.value = null
+    }
 
     var message by remember { mutableStateOf<String?>(null) }
     val stay = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(1800, containsText = true) ?: 1800L
@@ -172,11 +186,29 @@ fun HomeScreen(bar: TreyBar) {
                     scaleY = 1f + bump.value * 4.dp.toPx() / size.height.coerceAtLeast(1f)
                 },
             )
+            val pinned = remember(items) { things(items).filter { set -> set.any { it.pinned } } }
+            if (pinned.isNotEmpty()) {
+                val now = remember(items) { System.currentTimeMillis() }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pinned.forEach { set ->
+                        key(set.first().thing) {
+                            Chip(set, link == LinkState.Connected, now, bar, arrives = { false }, say = { message = it })
+                        }
+                    }
+                }
+            }
             val asks = when {
                 ringing -> Asks.Ringing
+                asked != null -> Asks.Capture
                 !cardClosed && !(health.mayRunInBackground && health.notificationsAllowed) -> Asks.Stay
                 prefs.sideBar && !health.mayDraw -> Asks.Bar
-                prefs.clipboardToLaptop && health.copying == Copying.Ask -> Asks.Tap
+                (prefs.clipboardToLaptop || prefs.sideBar) && health.copying == Copying.Ask -> Asks.Tap
                 prefs.clipboardToLaptop && health.copying == Copying.Cable -> Asks.Cable
                 else -> null
             }
@@ -193,6 +225,18 @@ fun HomeScreen(bar: TreyBar) {
                 when (card) {
                     Asks.Ringing -> Card("Your laptop is looking for this phone", null, null) {
                         Button(bar::stopRinging, Modifier.heightIn(min = 48.dp)) { Text("Stop") }
+                    }
+                    Asks.Capture -> {
+                        val scan = asked?.scan == true
+                        Card(if (scan) "Laptop wants a scan" else "Laptop wants a photo", null, { capturing.value = null }) {
+                            Button(
+                                {
+                                    capturing.value = null
+                                    capture(context, scan)?.let { message = it }
+                                },
+                                Modifier.heightIn(min = 48.dp),
+                            ) { Text(if (scan) "Scan" else "Take photo") }
+                        }
                     }
                     Asks.Stay -> KeepAliveCard(health) {
                         cardClosed = true
@@ -211,7 +255,11 @@ fun HomeScreen(bar: TreyBar) {
                             Button({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
                         }
                     }
-                    Asks.Tap -> Card("Copying is off", "Android asks this again after every restart.", noCopying) {
+                    Asks.Tap -> Card(
+                        if (prefs.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off",
+                        "Android asks this again after every restart.",
+                        noCopying.takeIf { prefs.clipboardToLaptop },
+                    ) {
                         Button(bar::askCopying, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
                     }
                     Asks.Cable -> Card(
