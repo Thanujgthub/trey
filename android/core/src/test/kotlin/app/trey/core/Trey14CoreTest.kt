@@ -219,6 +219,10 @@ class Trey14CoreTest {
             server.statusChanged()
             check(link.expect("status"), "Renamed phone")
 
+            // Its answer waits behind the changes above. One still queued would see the new quiet time and tell it twice.
+            link.send(msg("quiet.set", "id" to "q-0", "ms" to 1))
+            assertEquals("bad", link.expect("failed").getString("why"))
+
             link.send(msg("quiet.set", "id" to "q-1", "ms" to 900_000))
             val quiet = link.expect("status")
             check(quiet, "Renamed phone")
