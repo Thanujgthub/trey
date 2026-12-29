@@ -29,6 +29,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import app.trey.ui.sendClipboard as putOnBar
 
@@ -233,7 +234,18 @@ class Ear(private val context: Application, private val live: LiveBar) {
         }, 700)
     }
 
-    private fun mayRead() = wanted() && live.prefs.value.clipboardToLaptop && live.link.value == LinkState.Connected && power.isInteractive &&
+    // Counts the quiet times, so that what was read before one never leaves during or after it.
+    private val quietGeneration = AtomicLong()
+
+    // What was copied before this moment was copied while it was quiet.
+    @Volatile private var quietEnd = live.quietUntil.value
+
+    fun quietChanged(until: Long) {
+        quietGeneration.incrementAndGet()
+        quietEnd = if (until > 0) until else System.currentTimeMillis()
+    }
+
+    private fun mayRead() = !live.quiet && wanted() && live.prefs.value.clipboardToLaptop && live.link.value == LinkState.Connected && power.isInteractive &&
         !keyguard.isKeyguardLocked && front?.let(::paymentApp) != true
 
     private fun copied() {
@@ -311,6 +323,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     private fun focused() {
         val asked = say
         say = null
+        if (asked == null && !mayRead()) return
         runCatching {
             val clip = clip()
             if (asked == null) return@runCatching take(clip)
@@ -327,7 +340,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     /** What was just copied goes to the laptop's clipboard. */
     private fun take(clip: ClipData?) {
-        if (clip == null || clip.itemCount == 0) return
+        if (!mayRead() || clip == null || clip.itemCount == 0) return
         // Also for Trey's own: a chip copied by hand takes the place of what the laptop put there.
         if (clip.getItemAt(0).text?.toString() != live.held) live.held = null
         val description = clip.description
@@ -335,9 +348,10 @@ class Ear(private val context: Application, private val live: LiveBar) {
         val stamp = description.timestamp
         // Android looks for links in a long text and then tells of it once more, with the same stamp. It is read again
         // rather than guessed at, so that a real second copy right after the first is never lost.
-        if (stamp != 0L && (stamp < since || stamp == handled)) return
+        if (stamp != 0L && (stamp < maxOf(since, quietEnd) || stamp == handled)) return
         handled = stamp
         val number = ++copies
+        val quiet = quietGeneration.get()
         val item = clip.getItemAt(0)
         val secret = clip.isPrivate()
         val uri = item.uri ?: return text(wordsOf(item), secret)
@@ -345,10 +359,10 @@ class Ear(private val context: Application, private val live: LiveBar) {
         worker.execute {
             val mime = if (clip.itemCount == 1) runCatching { context.contentResolver.getType(uri) }.getOrNull() else null
             if (mime?.startsWith("image/") == true) {
-                if (!secret) picture(uri, mime, number)
+                if (!secret) picture(uri, mime, number, quiet)
             } else {
                 val words = wordsOf(item)
-                main.post { if (number == copies) text(words, secret) }
+                main.post { if (number == copies && quiet == quietGeneration.get() && mayRead()) text(words, secret) }
             }
         }
     }
@@ -357,10 +371,10 @@ class Ear(private val context: Application, private val live: LiveBar) {
         ?: if (item.htmlText != null || item.intent != null) runCatching { item.coerceToText(context)?.toString() }.getOrNull() else null
 
     private fun text(text: String?, secret: Boolean) {
-        if (!text.isNullOrEmpty() && text.length <= MAX_TEXT) live.copy(text, secret)
+        if (mayRead() && !text.isNullOrEmpty() && text.length <= MAX_TEXT) live.copy(text, secret)
     }
 
-    private fun picture(uri: Uri, mime: String, number: Int) {
+    private fun picture(uri: Uri, mime: String, number: Int, quiet: Long) {
         // Only other apps' content: never files of our own, never paths.
         if (uri.scheme != "content" || uri.authority?.substringAfter('@')?.startsWith(context.packageName) != false) return
         val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() ?: return
@@ -373,6 +387,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
                     val buffer = ByteArray(1 shl 18)
                     var total = 0L
                     while (true) {
+                        if (quiet != quietGeneration.get() || live.quiet) throw IOException("quiet")
                         val count = from.read(buffer)
                         if (count < 0) break
                         total += count
@@ -388,7 +403,11 @@ class Ear(private val context: Application, private val live: LiveBar) {
         }
         val thumb = runCatching { live.thumbOfFile(file, mime) }.getOrNull()
         // Something newer was copied while this one was read.
-        main.post { if (number == copies) live.copyPicture(file, "picture.$extension", mime, thumb) else file.delete() }
+        main.post {
+            if (number == copies && quiet == quietGeneration.get() && mayRead()) {
+                live.copyPicture(file, "picture.$extension", mime, thumb)
+            } else file.delete()
+        }
     }
 }
 

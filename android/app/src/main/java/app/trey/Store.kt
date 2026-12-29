@@ -34,7 +34,9 @@ class Store(context: Context) {
 
     // The file is there and would not be read: it is left alone rather than written over.
     private var unreadable = false
-    private val partials = HashMap<String, String>()
+    data class Partial(val uri: String, val mtime: Long?, val size: Long?)
+
+    private val partials = HashMap<String, Partial>()
     private val done = LinkedHashMap<String, String>()
     private val cancels = LinkedHashSet<String>()
 
@@ -82,7 +84,18 @@ class Store(context: Context) {
             hidden = json.optBoolean("hidden")
             quiet = json.optLong("quietUntil")
             json.optJSONArray("items")?.let { saved -> items = { saved } }
-            json.optJSONObject("partials")?.let { o -> o.keys().forEach { partials[it] = o.getString(it) } }
+            json.optJSONObject("partials")?.let { saved ->
+                for (id in saved.keys()) {
+                    val partial = when (val row = saved.opt(id)) {
+                        is String -> Partial(row, null, null)
+                        is JSONObject -> row.optString("uri").takeIf { it.isNotEmpty() }?.let {
+                            Partial(it, row.optLong("mtime", -1L).takeIf { time -> time >= 0 }, row.optLong("size", -1L).takeIf { size -> size >= 0 })
+                        }
+                        else -> null
+                    }
+                    if (partial != null) partials[id] = partial
+                }
+            }
             json.optJSONArray("cancels")?.let { a -> for (i in 0 until a.length()) cancels.add(a.getString(i)) }
         } catch (e: JSONException) {
             // Set aside, start clean.
@@ -145,10 +158,10 @@ class Store(context: Context) {
         }
 
     @Synchronized
-    fun partial(id: String): String? = partials[id]
+    fun partial(id: String): Partial? = partials[id]
 
-    fun partial(id: String, uri: String?) {
-        synchronized(this) { if (uri == null) partials.remove(id) else partials[id] = uri }
+    fun partial(id: String, partial: Partial?) {
+        synchronized(this) { if (partial == null) partials.remove(id) else partials[id] = partial }
         changed()
     }
 
@@ -228,7 +241,11 @@ class Store(context: Context) {
                 .put("hidden", hidden)
                 .put("quietUntil", quiet)
                 .put("items", list)
-                .put("partials", JSONObject(partials as Map<*, *>))
+                .put("partials", JSONObject().also { saved ->
+                    partials.forEach { (id, partial) ->
+                        saved.put(id, JSONObject().put("uri", partial.uri).put("mtime", partial.mtime).put("size", partial.size))
+                    }
+                })
                 .put("cancels", JSONArray().also { a -> cancels.forEach { a.put(it) } })
         }
         var out: FileOutputStream? = null

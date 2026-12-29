@@ -4,10 +4,10 @@ using System.Text.Json;
 
 namespace Trey.Core.Tests;
 
-/// <summary>One engine and one test phone in their own folders under .scratch.</summary>
+/// <summary>One engine and one test phone in their own folders beside the tests.</summary>
 internal sealed class Rig : IAsyncDisposable
 {
-    public readonly string Root = Path.Combine(@".scratch\engine\t", Guid.NewGuid().ToString("N")[..12]);
+    public readonly string Root = Path.Combine(AppContext.BaseDirectory, "t", Guid.NewGuid().ToString("N")[..12]);
     public readonly TestPhone Phone;
     public TreyEngine Engine = null!;
     public readonly List<string> Clipboard = [], Removed = [];

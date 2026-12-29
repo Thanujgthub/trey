@@ -88,10 +88,13 @@ fun BarItem.status(connected: Boolean, now: Long): String = when (state) {
     ItemState.Failed -> when (why) {
         "gone" -> if (direction == Direction.ToLaptop) "Could not read this file" else "No longer on the laptop"
         "unreadable" -> "Could not read this file"
+        "folder-large" -> "This folder is too large to archive"
+        "folder-name" -> "This folder contains a name that is unsafe to archive"
         "unwritable" -> "Could not save this file"
         // Without a uri it never left: the copy did not fit here.
         "full" -> if (direction == Direction.ToLaptop && uri != null) "The laptop disk is full" else "This phone is full"
         "denied" -> "Trey needs photo access"
+        "old" -> "Update Trey on your laptop"
         else -> "Did not go through"
     }
 }

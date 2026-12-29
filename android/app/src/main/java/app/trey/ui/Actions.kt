@@ -75,8 +75,12 @@ fun start(context: Context, intent: Intent): String? {
 fun Context.allowed(uri: Uri) =
     uri.scheme == "content" && uri.authority?.substringAfter('@')?.startsWith(packageName) == false
 
-/** Reads the clipboard now, while the app has focus. */
-fun sendClipboard(context: Context, bar: TreyBar): String? {
+/** Reads the clipboard now, while the app has focus. A private text goes to [secret]. */
+fun sendClipboard(
+    context: Context,
+    bar: TreyBar,
+    secret: (String) -> String? = { secretLine(bar.sendSecret(it)) },
+): String? {
     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
     val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
     val uri = item?.uri
@@ -86,7 +90,7 @@ fun sendClipboard(context: Context, bar: TreyBar): String? {
     }
     val text = (item?.text ?: uri)?.toString()
     if (text.isNullOrEmpty()) return "The clipboard is empty"
-    if (clip.isPrivate()) return secretLine(bar.sendSecret(text))
+    if (clip.isPrivate()) return secret(text)
     bar.sendText(text)
     return null
 }

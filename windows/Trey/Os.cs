@@ -74,6 +74,11 @@ static class Os
         return gone;
     }
 
+    public static void DragText(DependencyObject source, string text, bool link, bool masked)
+    {
+        if (!Demo) Guard(() => FileDrag.StartText(source, text, link, masked));
+    }
+
     public static void Guard(Action action)
     {
         try { action(); }

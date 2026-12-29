@@ -7,9 +7,9 @@ namespace Trey.Core;
 
 /// <summary>
 /// The adb server behind the cable. Any that runs is used. If none does and a phone with USB debugging on is plugged in,
-/// the adb that came with Trey is started, and stopped again with Trey.
+/// the adb.exe that is found is started, and stopped again with Trey.
 /// </summary>
-internal sealed class AdbServer(int port, string? exe) : IDisposable
+internal sealed class AdbServer(int port, Func<string?>? find) : IDisposable
 {
     // What phones with USB debugging on announce themselves as.
     static Guid _phone = new("f72fe0d4-cbcb-407d-8814-9ed673d0dd6b");
@@ -17,8 +17,14 @@ internal sealed class AdbServer(int port, string? exe) : IDisposable
     Process? _mine;
     long _next;
     volatile Task? _starting;
+    volatile string? _exe;
 
     public int Port => port;
+
+    string? Exe => File.Exists(_exe) ? _exe : _exe = find?.Invoke() is { } exe && File.Exists(exe) ? exe : null;
+
+    /// <summary>No server runs, and there is no adb.exe to start one with.</summary>
+    public async Task<bool> MissingAsync(CancellationToken cancel) => await Task.Run(() => Exe is null, cancel) && !await ReadyAsync(cancel);
 
     [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_List_SizeW")]
     static extern int InterfaceListSize(out int length, ref Guid kind, IntPtr device, uint flags);
@@ -45,7 +51,7 @@ internal sealed class AdbServer(int port, string? exe) : IDisposable
             if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(l => l.Port == port)) return true;
         }
         catch (NetworkInformationException) { return true; }
-        if (exe is not null && PhonePluggedIn) Start(exe);
+        if (PhonePluggedIn && Exe is { } exe) Start(exe);
         return false;
     }
 

@@ -48,6 +48,28 @@ public class PhoneTests
     }
 
     [Fact]
+    public async Task AStatusWithoutItsVersionLeavesThePhoneAsItWas()
+    {
+        await using var rig = new Rig();
+        rig.Phone.App = "1.4.0";
+        var engine = await rig.Connected();
+        Assert.True(engine.Phone.CanRing);
+        var status = rig.Phone.Status("status");
+        status.Remove("app");
+        status.Remove("name");
+        status["battery"] = 41;
+        await rig.Phone.SendAsync(status);
+        await Until(() => engine.Phone.Battery == 41);
+        Assert.Equal(("1.4.0", "Test phone", true), (engine.Phone.App, engine.Phone.Name, engine.Phone.CanRing));
+
+        // A new link starts anew: an old Trey does not say it.
+        rig.Phone.App = "";
+        rig.Phone.DropAll();
+        await Until(() => rig.Phone.Links == 2 && engine.Phone.State == LinkState.Connected);
+        Assert.Equal((null, false), (engine.Phone.App, engine.Phone.CanRing));
+    }
+
+    [Fact]
     public async Task CodesAreAskedForOnlyWhileTheyCanBeShown()
     {
         await using var rig = new Rig();
@@ -76,7 +98,7 @@ public class PhoneTests
     {
         await using var rig = new Rig();
         var engine = await rig.Connected();
-        await rig.Phone.SendAsync(Code("482913", "HDFC\n Bank " + new string('x', 100)));
+        await rig.Phone.SendAsync(Code("482913", "Demo\n Bank " + new string('x', 100)));
         await Until(() => Count(rig.Codes) == 1);
         Assert.Equal(("482913", "Messages", 60), (rig.Codes[0].Code, rig.Codes[0].App, rig.Codes[0].From.Length));
         Assert.StartsWith("Demo Bank", rig.Codes[0].From);

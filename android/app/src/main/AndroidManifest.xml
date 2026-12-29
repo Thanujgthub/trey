@@ -44,6 +44,11 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+        <!-- For the shortcuts and tiles: other apps must not send the clipboard or make Trey quiet. -->
+        <activity-alias
+            android:name=".Shortcuts"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
 
         <activity
             android:name=".ShareActivity"
@@ -58,18 +63,33 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <intent-filter android:label="To laptop">
+        </activity>
+        <activity-alias
+            android:name=".Note"
+            android:exported="true"
+            android:label="@string/send_as_note"
+            android:targetActivity=".ShareActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <activity-alias
             android:name=".Clipboard"
             android:exported="false"
             android:targetActivity=".ShareActivity" />
         <activity-alias
             android:name=".Files"
+            android:exported="false"
+            android:targetActivity=".ShareActivity" />
+        <activity-alias
+            android:name=".Folder"
             android:exported="false"
             android:targetActivity=".ShareActivity" />
 
@@ -91,6 +111,36 @@
             android:exported="false"
             android:taskAffinity="" />
 
+        <service
+            android:name=".ClipboardTile"
+            android:exported="true"
+            android:icon="@drawable/ic_clipboard_paste"
+            android:label="@string/send_clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".QuietTile"
+            android:exported="true"
+            android:icon="@drawable/ic_moon"
+            android:label="@string/quiet_mode"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".EdgeBarTile"
+            android:exported="true"
+            android:icon="@drawable/ic_trey_edge"
+            android:label="@string/edge_bar"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <service
             android:name=".NoteListener"
             android:exported="false"

@@ -89,6 +89,8 @@ private const val CODE_KEPT = 60_000L
 // docs/PROTOCOL.md: an inbox note is at most 16 KiB of UTF-8.
 private const val MAX_NOTE = 16 * 1024
 
+internal fun noteBody(text: String) = cut(text, MAX_NOTE)
+
 /** What the laptop asks for that is no thing on the bar: a photo, or a scan of a page. */
 data class CaptureAsk(val scan: Boolean, val at: Long)
 
@@ -169,6 +171,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private val main = Handler(Looper.getMainLooper())
     private val work = Executors.newSingleThreadExecutor()
     private val copier = Executors.newSingleThreadExecutor()
+
+    // On its own: a big folder must not hold up a photo.
+    private val packer = Executors.newSingleThreadExecutor()
+    private val zips = File(context.cacheDir, "folder-zips")
+    private var packs = 0
     private val control = Executors.newSingleThreadScheduledExecutor()
 
     // The laptop knows this phone by its key: with a new one the old pairing is dead.
@@ -234,7 +241,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     /** What this phone can do beyond version 1.2, docs/PROTOCOL.md section 5. */
     private val features by lazy {
         listOfNotNull(
-            "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state".takeIf { hasNoteListener(context) }, "media-lock",
+            "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state".takeIf { hasNoteListener(context) }, "media-lock", "transfer-sha256",
         )
     }
 
@@ -278,6 +285,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.partialIds().filter { id -> recs.none { it.item.id == id && !it.over } }.forEach(inbox::drop)
         val keep = recs.mapNotNullTo(HashSet()) { it.copy }
         copier.execute { outbox.sweep(keep) }
+        // Left by a death while a folder was packed.
+        outbox.releaseTrees()
+        packer.execute { zips.deleteRecursively() }
     }
 
     private fun recOf(json: JSONObject): Rec {
@@ -387,6 +397,59 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     }
 
     override fun send(uris: List<Uri>, mime: String?, taken: () -> Unit) = share(uris, mime, { _, _ -> }) { taken() }
+
+    override fun sendFolder(treeUri: Uri, taken: () -> Unit) {
+        packFolder(treeUri) { taken() }
+    }
+
+    /** Starts local packing and returns the cancellable bar item id. */
+    fun packFolder(treeUri: Uri, done: (List<String>) -> Unit): String {
+        val id = newId("s")
+        val mime = FolderZip.MIME
+        val pending = Taken(null, "Folder.zip", mime, 0, 0)
+        // Otherwise the permission ends with the screen that got it.
+        synchronized(zips) {
+            packs++
+            outbox.holdTree(treeUri)
+        }
+        add(recOf(id, pending, null))
+        packer.execute {
+            var file: File? = null
+            var finished = false
+            try {
+                if (store.cancelled(id) || peer() == null) return@execute
+                zips.mkdirs()
+                val zip = File.createTempFile("folder-", ".zip", zips).also { file = it }
+                val name = FolderZip(context.contentResolver, treeUri, zip) {
+                    if (store.cancelled(id) || peer() == null) throw IOException("cancelled")
+                    touch()
+                }.write()
+                val ready = outbox.adopt(id, zip, name, mime)
+                synchronized(lock) {
+                    if (store.cancelled(id) || peer() == null || recs.none { it.item.id == id }) {
+                        ready.copy?.let(outbox::delete)
+                    } else {
+                        offer(id, ready, null)
+                        finished = true
+                    }
+                }
+            } catch (e: Exception) {
+                val why = (e as? FolderZipFailure)?.why ?: "unreadable"
+                edit {
+                    recs.firstOrNull { it.item.id == id }?.let {
+                        it.item = it.item.copy(state = ItemState.Failed, why = why)
+                        finished = true
+                    }
+                }
+            } finally {
+                file?.delete()
+                // The same folder may be waiting once more.
+                synchronized(zips) { if (--packs == 0) outbox.releaseTrees() }
+                main.post { done(if (finished) listOf(id) else emptyList()) }
+            }
+        }
+        return id
+    }
 
     /**
      * [reading] gets the first name and, when it takes a while, how many percent are read.
@@ -499,14 +562,22 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         return id
     }
 
-    private fun noteHow() = if ("text-inbox" in laptopInfo.value.features) "inbox" else "share"
+    /** How the laptop takes the note [id], or null. One that is there and too old for notes will not learn it by waiting. */
+    private fun noteHow(id: String): String? {
+        val up = link.value == LinkState.Connected
+        if ("text-inbox" in laptopInfo.value.features) return "inbox"
+        // Asked twice: the features come before the link and go after it.
+        if (up && link.value == LinkState.Connected) fail(id, "old")
+        return null
+    }
 
     override fun sendNote(text: String) {
         val id = newId("t")
-        val body = cut(text, MAX_NOTE)
-        add(Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting), note = true))
-        remember(body, fromLaptop = false)
-        server { text(OutText(id, body, noteHow())) }
+        val body = noteBody(text)
+        if (body.isBlank() || peer() == null) return
+        val rec = Rec(textItem(id, body, Direction.ToLaptop, ItemState.Waiting), note = true)
+        add(rec)
+        server { if (wanted(rec)) noteHow(id)?.let { text(OutText(id, body, it)) } }
     }
 
     private fun remember(text: String, fromLaptop: Boolean) {
@@ -545,6 +616,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun setQuiet(durationMs: Long) {
         val ms = durationMs.coerceIn(0, 24 * 3_600_000L)
         val until = if (ms > 0) System.currentTimeMillis() + ms else 0
+        ear.quietChanged(until)
         quietUntil.value = until
         store.quietUntil = until
         if (ms > 0) recentClips.value = emptyList()
@@ -622,13 +694,17 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     // Copied here
 
-    fun copy(text: String, secret: Boolean) = server { if (copy(text, secret)) copied.tryEmit(Unit) }
+    fun copy(text: String, secret: Boolean) = server { if (!quiet && copy(text, secret)) copied.tryEmit(Unit) }
 
     fun thumbOfFile(file: File, mime: String) = outbox.thumb(null, file, mime)
 
     /** [file] is Ear's copy of the picture: core drops it when the laptop has it or something newer was copied. */
     fun copyPicture(file: File, name: String, mime: String, thumb: ByteArray?) {
         server {
+            if (quiet) {
+                file.delete()
+                return@server
+            }
             val offer = Offer(newId("s"), name, mime, file.length(), file.lastModified(), thumb)
             val open = { offset: Long ->
                 runCatching<Opened> {
@@ -720,8 +796,13 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         )
     }
 
-    fun sendLastPhoto() {
-        work.execute { roll.lastPhoto()?.let { send(listOf(it)) } }
+    fun sendLastPhoto(missing: ((String) -> Unit)? = null) {
+        work.execute {
+            val photo = roll.lastPhoto()
+            if (photo != null) send(listOf(photo)) else if (missing != null) {
+                main.post { missing("No photo available") }
+            }
+        }
     }
 
     override fun cancel(id: String) = work.execute {
@@ -763,7 +844,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
                 recs.add(0, rec)
             }
             val text = item.text
-            if (text != null) server { text(OutText(new, text, if (rec.note) noteHow() else "share")) } else {
+            if (text != null) server {
+                if (!wanted(rec)) return@server
+                val how = if (rec.note) noteHow(new) else "share"
+                if (how != null) text(OutText(new, text, how))
+            } else {
                 val offer = offerOf(rec)
                 server { offer(offer) }
             }
@@ -926,11 +1011,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun waitingTexts(): List<OutText> {
         store.cancels().forEach { id -> server { cancel(id) } }
         val now = System.currentTimeMillis()
-        val how = noteHow()
         return waiting().mapNotNull { rec ->
             rec.item.text?.let {
                 val stale = now - rec.item.at > 60_000
-                if (rec.note) OutText(rec.item.id, it, how, old = how != "inbox" && stale)
+                if (rec.note) noteHow(rec.item.id)?.let { how -> OutText(rec.item.id, it, how) }
                 else OutText(rec.item.id, it, old = stale)
             }
         }
@@ -964,6 +1048,8 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun sent(id: String, done: Long, size: Long) = progress(id, done, size)
 
     override fun received(id: String, done: Long, size: Long) = progress(id, done, size)
+
+    override fun busy() = touch()
 
     private fun progress(id: String, done: Long, size: Long) {
         touch()

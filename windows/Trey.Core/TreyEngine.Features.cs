@@ -8,7 +8,7 @@ namespace Trey.Core;
 public sealed partial class TreyEngine
 {
     const int NoteMax = 16 << 10;
-    static readonly string[] Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"];
+    static readonly string[] Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
     readonly Dictionary<string, long> _opened = [];
     readonly byte[] _clipSalt = RandomNumberGenerator.GetBytes(32);
     byte[]? _mirrored, _received, _private;

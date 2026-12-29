@@ -11,7 +11,23 @@ namespace Trey.Shell;
 internal static class VirtualFiles
 {
     private const int EntrySize = 592;
+
+    // The same as Names in Trey.Core, which this project does not know.
+    private static readonly string[] Reserved =
+        ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", .. Enumerable.Range(0, 10).SelectMany(i => new[] { "COM" + i, "LPT" + i }), "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"];
+
     internal readonly record struct Entry(string Name, bool IsFolder, long? Size);
+
+    /// <summary>One FILEDESCRIPTORW for a file in memory, with its exact byte count.</summary>
+    internal static byte[] Descriptor(string name, int size)
+    {
+        var bytes = new byte[4 + EntrySize];
+        bytes[0] = 1;
+        bytes[4] = 0x40; // FD_FILESIZE
+        BitConverter.TryWriteBytes(bytes.AsSpan(4 + 68), size);
+        Encoding.Unicode.GetBytes(name, bytes.AsSpan(4 + 72, 518));
+        return bytes;
+    }
 
     public static List<Entry>? List(IDataObject data)
     {
@@ -41,16 +57,17 @@ internal static class VirtualFiles
     {
         var parts = name.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Select(part =>
         {
-            var clean = string.Concat(part.Split(Path.GetInvalidFileNameChars())).TrimEnd('.', ' ').TrimStart(' ');
+            // Direction overrides can make "gpj.exe" read as "exe.jpg".
+            var clean = string.Concat(part.Where(c => !char.IsControl(c) && !"<>:\"|?*".Contains(c) && c is not (>= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069')))
+                .TrimEnd('.', ' ').TrimStart(' ');
             if (clean.Length == 0) return null;
-            var stem = clean.Split('.')[0].TrimEnd().ToUpperInvariant();
-            if (stem is "CON" or "PRN" or "AUX" or "NUL"
-                || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && char.IsDigit(stem[3])))
-                clean = "_" + clean;
+            if (Reserved.Contains(clean.Split('.')[0].TrimEnd(' '), StringComparer.OrdinalIgnoreCase)) clean = "_" + clean;
             if (clean.Length <= 120) return clean;
             var ext = Path.GetExtension(clean);
             if (ext.Length > 20) ext = "";
-            return clean[..(120 - ext.Length)] + ext;
+            var keep = 120 - ext.Length;
+            if (char.IsHighSurrogate(clean[keep - 1])) keep--;
+            return (clean[..keep] + ext).TrimEnd('.', ' ');
         }).Where(p => p is not null);
         var path = string.Join('\\', parts!);
         return path.Length == 0 ? "file" : path;
@@ -67,11 +84,7 @@ internal static class VirtualFiles
         for (var i = 0; i < list.Count; i++)
         {
             var entry = list[i];
-            var path = Path.Combine(folder, Clean(entry.Name));
-            if (entry.IsFolder) { Directory.CreateDirectory(path); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            path = DataReader.Unused(path);
-
+            string? path = null;
             var request = new FORMATETC
             {
                 cfFormat = format,
@@ -81,6 +94,10 @@ internal static class VirtualFiles
             };
             try
             {
+                var wanted = Path.Combine(folder, Clean(entry.Name));
+                if (entry.IsFolder) { Directory.CreateDirectory(wanted); continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(wanted)!);
+                path = DataReader.Unused(wanted);
                 com.GetData(ref request, out var medium);
                 try
                 {
@@ -93,8 +110,9 @@ internal static class VirtualFiles
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException or NotSupportedException or NotImplementedException or InvalidCastException or ArgumentException)
             {
-                DataReader.Discard(path);
-                lost++;
+                // Without a path of its own there is nothing of it, only what another entry put there.
+                if (path is not null) DataReader.Discard(path);
+                if (!entry.IsFolder) lost++;
             }
         }
         return (files, lost);

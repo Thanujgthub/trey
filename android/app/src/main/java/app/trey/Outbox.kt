@@ -3,10 +3,13 @@ package app.trey
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
@@ -65,9 +68,7 @@ class Outbox(private val context: Context) {
                     if (n >= 0) name = it.getString(n)
                     val s = it.getColumnIndex(OpenableColumns.SIZE)
                     if (s >= 0 && !it.isNull(s)) size = it.getLong(s)
-                    val m = it.getColumnIndex("last_modified")
-                    val d = it.getColumnIndex("date_modified")
-                    if (m >= 0) modified = it.getLong(m) else if (d >= 0) modified = it.getLong(d) * 1000
+                    modified = modifiedTime(it) ?: 0L
                 }
             }
         }
@@ -130,6 +131,14 @@ class Outbox(private val context: Context) {
 
     fun uriOf(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
+    /** Lasts until [release], however soon the picker's screen closes. */
+    fun holdTree(tree: Uri) {
+        runCatching { resolver.takePersistableUriPermission(tree, READ) }
+    }
+
+    /** Folders are only read while they are packed. */
+    fun releaseTrees() = resolver.persistedUriPermissions.map { it.uri }.filter(DocumentsContract::isTreeUri).forEach(::release)
+
     fun release(uri: Uri) {
         runCatching { resolver.releasePersistableUriPermission(uri, READ) }
     }
@@ -157,4 +166,22 @@ class Outbox(private val context: Context) {
             if (image) BitmapFactory.decodeFile(copy.path, BitmapFactory.Options().apply { inSampleSize = 8 })?.let(::jpeg) else null
         }
     }
+}
+
+/** SAF reports milliseconds while MediaStore reports seconds. Some providers expose neither. */
+internal fun documentMtime(resolver: ContentResolver, uri: Uri): Long? {
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
+    val column = if (uri.authority == MediaStore.AUTHORITY) "date_modified" else "last_modified"
+    return runCatching {
+        resolver.query(uri, arrayOf(column), null, null, null)?.use {
+            if (it.moveToFirst()) modifiedTime(it) else null
+        }
+    }.getOrNull()
+}
+
+private fun modifiedTime(row: Cursor): Long? {
+    val document = row.getColumnIndex("last_modified")
+    if (document >= 0 && !row.isNull(document)) return row.getLong(document).takeIf { it > 0 }
+    val media = row.getColumnIndex("date_modified")
+    return if (media >= 0 && !row.isNull(media)) row.getLong(media).takeIf { it > 0 }?.times(1000) else null
 }

@@ -70,7 +70,7 @@ internal sealed class Link(TreyEngine engine)
         if (_session is not { } s || s.Dead.IsCancellationRequested) return;
         var age = Environment.TickCount64 - s.LastReceived;
         if (age > 62_000 || s.Conn.Target.Serial is null && s.Conn.LocalAddress is { } local &&
-            !IPAddress.IsLoopback(local) && !Net.Nics().Any(n => n.Address.Equals(local)))
+            !IPAddress.IsLoopback(local) && !Net.IsMine(local))
             s.Dead.Cancel();
         else if (force || age > Options.PokeStale.TotalMilliseconds)
             engine.Run(() => PingAsync(s, Options.PokeWait));
@@ -264,7 +264,7 @@ internal sealed class Link(TreyEngine engine)
             // Not disposed: when the round is over, probes still running give their slot back.
             var slots = new SemaphoreSlim(32);
             var all = new List<Task>();
-            foreach (var nic in nics.Where(n => n.Gateways.Count > 0))
+            foreach (var nic in nics.Where(n => n.Searchable))
             {
                 foreach (var address in nic.Neighbors())
                 {

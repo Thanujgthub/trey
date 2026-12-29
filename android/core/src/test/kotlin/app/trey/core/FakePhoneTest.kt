@@ -10,7 +10,7 @@ import kotlin.random.Random
 
 /** The fake phone's own logic: files on disk, camera roll, state that survives a restart. */
 class FakePhoneTest {
-    private val root = File(".scratch/core/fake-test")
+    private val root = File("build/scratch/fake-test")
 
     private fun host() = FakeHost("Fake", File(root, "photos"), File(root, "out"), File(root, "state"), 2.0) {}
 

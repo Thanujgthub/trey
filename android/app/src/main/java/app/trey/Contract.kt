@@ -169,6 +169,9 @@ interface TreyBar {
 
     /** [taken] runs on the main thread once everything is read or copied. Until then the permission to read has to live. */
     fun send(uris: List<Uri>, mime: String? = null, taken: () -> Unit = {})
+
+    /** Sends a picked folder as one ZIP. [taken] as in [send]. */
+    fun sendFolder(treeUri: Uri, taken: () -> Unit = {}) {}
     fun sendText(text: String)
 
     /** Send a note (`how:"inbox"`) straight to the laptop bar items without touching clipboards. */

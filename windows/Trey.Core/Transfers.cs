@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
@@ -10,6 +11,17 @@ internal sealed class Job(string id, CancellationToken stop)
     public CancellationTokenSource Cancel { get; } = CancellationTokenSource.CreateLinkedTokenSource(stop);
     public Pipe? Pipe;
     public long Remaining;
+
+    /// <summary>Its first bytes, hashed already: after a cut they need not all be read again. Lets go of the one before.</summary>
+    public (IncrementalHash Sha, long Count)? Hashed
+    {
+        get;
+        set
+        {
+            if (field?.Sha is { } old && old != value?.Sha) old.Dispose();
+            field = value;
+        }
+    }
 }
 
 /// <summary>Bytes a second of one thing, however many files and pipes it is.</summary>
@@ -31,6 +43,9 @@ internal sealed class Pace
             return _speed;
         }
     }
+
+    /// <summary>Nothing moved for two seconds: the speed of before says nothing any more.</summary>
+    public bool Still { get { lock (_gate) return Environment.TickCount64 - _last > 2000; } }
 }
 
 /// <summary>Up to four pipes working through fetches first, then the waiting items, oldest first.</summary>
@@ -38,6 +53,7 @@ internal sealed class Transfers(TreyEngine engine)
 {
     const int MaxPipes = 4;
     const int BlockedTries = 12; // about 25 s
+    const int DamagedTries = 3;
     const long Big = 16 << 20;
     const long Spare = 100 << 20;
     readonly Lock _gate = new();
@@ -53,12 +69,18 @@ internal sealed class Transfers(TreyEngine engine)
 
     ItemList Items => engine.ItemList;
 
+    /// <summary>What the phone can do is known only once its welcome was read, a moment after the link is there.</summary>
+    bool Ready => engine.Link.Connected && engine.Phone.State == LinkState.Connected;
+
+    /// <summary>Both sides compare the SHA-256 of what they send and receive (section 7).</summary>
+    bool Checked => engine.Phone.Supports("transfer-sha256");
+
     public void Pump()
     {
         lock (_gate)
         {
             if (_workers >= MaxPipes) return;
-            var wanted = engine.Link.Connected
+            var wanted = Ready
                 ? engine.ShotRoll.WaitingFetches().Count(f => !_jobs.ContainsKey(f.Key)) + Items.Count(e => NeedsPipe(e) && !_jobs.ContainsKey(e.Item.Id), MaxPipes)
                 : 0;
             for (var n = Math.Min(wanted, MaxPipes - _workers); n > 0; n--)
@@ -184,7 +206,7 @@ internal sealed class Transfers(TreyEngine engine)
     {
         lock (_gate)
         {
-            if (engine.Link.Connected && !engine.Stopping.IsCancellationRequested)
+            if (Ready && !engine.Stopping.IsCancellationRequested)
             {
                 foreach (var fetch in engine.ShotRoll.WaitingFetches())
                     if (!_jobs.ContainsKey(fetch.Key))
@@ -214,6 +236,7 @@ internal sealed class Transfers(TreyEngine engine)
                 {
                     lock (_gate) _jobs.Remove(job.Id);
                     job.Cancel.Dispose();
+                    job.Hashed = null;
                 }
                 taken = false;
             }
@@ -238,27 +261,42 @@ internal sealed class Transfers(TreyEngine engine)
             await pipe.DisposeAsync();
             pipe = null;
         }
-        var (delay, blocked) = (100, 0);
+        // While nothing moves nothing is reported either, so the last speed would stay on the bar.
+        using var still = entry is null ? null : new Timer(_ =>
+        {
+            if (entry.Pace.Still) Items.Update(job.Id, i => i.BytesPerSecond > 0 ? i with { BytesPerSecond = 0 } : i);
+        }, null, 500, 500);
+        var (delay, blocked, damaged) = (100, 0, 0);
         while (!cancel.IsCancellationRequested && engine.Link.Connected)
         {
             try
             {
+                Part? part = null;
+                if (fetch is not null) part = PartOf(PartialPath(fetch), fetch.Size);
+                else if (entry!.Item.Direction == Direction.FromPhone) part = PartOf(PartialPath(job, entry), entry.Item.Size);
+                if (part is { Check: true, Offset: > 0 } && job.Hashed?.Count != part.Offset)
+                {
+                    // This can take minutes, and the phone closes a pipe on which nothing is asked for one.
+                    if (pipe is not null) await ParkAsync(pipe);
+                    pipe = null;
+                    part = await HashAsync(job, part, cancel);
+                }
                 pipe ??= TakeSpare() ?? await Pipe.OpenAsync(engine, cancel);
                 lock (_gate) job.Pipe = pipe;
                 cancel.ThrowIfCancellationRequested();
                 using var abort = cancel.UnsafeRegister(p => ((Pipe)p!).Abort(), pipe);
-                if (fetch is not null) await FetchAsync(job, fetch, pipe);
-                else if (entry!.Item.Direction == Direction.ToPhone) await PutAsync(job, entry, pipe);
-                else await GetAsync(job, entry, pipe);
+                if (fetch is not null) await FetchAsync(job, fetch, pipe, part!);
+                else if (part is null) await PutAsync(job, entry!, pipe);
+                else await GetAsync(job, entry!, pipe, part);
                 job.Pipe = null;
                 // The next thing takes the better way, if one appeared meanwhile.
                 if (!pipe.Broken && (_best == Lane.None || pipe.Lane == _best)) return pipe;
                 await pipe.DisposeAsync();
                 return null;
             }
-            catch (Exception e) when (e is Final || e is Blocked && ++blocked > BlockedTries)
+            catch (Exception e) when (e is Final || e is Blocked && ++blocked > BlockedTries || e is Damaged && ++damaged > DamagedTries)
             {
-                var why = (e as Final)?.Why ?? "unreadable";
+                var why = (e as Final)?.Why ?? (e as Damaged)?.Why ?? "unreadable";
                 await Drop();
                 if (cancel.IsCancellationRequested) break;
                 if (fetch is not null) fetch.Result.TrySetException(new IOException(why));
@@ -321,10 +359,30 @@ internal sealed class Transfers(TreyEngine engine)
         });
     }
 
+    static string Hex(IncrementalHash sha) => Convert.ToHexStringLower(sha.GetCurrentHash());
+
+    /// <summary>Has the hash of the first bytes of a file ready in the job, to go on from.</summary>
+    static async Task HashAsync(Job job, FileStream file, long count, CancellationToken cancel)
+    {
+        if (job.Hashed?.Count == count) return;
+        var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        try
+        {
+            file.Position = 0;
+            await Pipe.HashAsync(file, count, sha, cancel);
+        }
+        catch
+        {
+            sha.Dispose();
+            throw;
+        }
+        job.Hashed = (sha, count);
+    }
+
     async Task PutAsync(Job job, Entry entry, Pipe pipe)
     {
         var path = entry.Item.Path!;
-        FileStream file;
+        FileStream? file = null;
         long size, mtime;
         DateTime written;
         try
@@ -334,9 +392,15 @@ internal sealed class Transfers(TreyEngine engine)
             written = File.GetLastWriteTimeUtc(file.SafeFileHandle);
             mtime = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { throw new Final("gone"); }
-        catch (Exception e) when (Blocked.Is(e)) { throw new Blocked(e); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { throw new Final("unreadable"); }
+        catch (Exception e)
+        {
+            // Open, but its size could not be read.
+            file?.Dispose();
+            if (e is FileNotFoundException or DirectoryNotFoundException) throw new Final("gone");
+            if (Blocked.Is(e)) throw new Blocked(e);
+            if (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) throw new Final("unreadable");
+            throw;
+        }
 
         await using var _ = file;
         if (size != entry.Item.Size || mtime != entry.Mtime)
@@ -358,34 +422,56 @@ internal sealed class Transfers(TreyEngine engine)
             ["mime"] = entry.Mime, ["size"] = size, ["mtime"] = Math.Max(0, mtime),
         };
         if (entry.Item.Batch is { } batch) request["batch"] = new JsonObject { ["id"] = batch, ["n"] = entry.BatchN, ["of"] = entry.Item.BatchOf };
-        var reply = await pipe.AskAsync(request);
+        var check = Checked;
+        if (check) request["hash"] = "sha256";
+        // How much of it the phone has already, and hashes now, only the answer says.
+        var reply = await pipe.AskAsync(request, check ? size : 0);
         if (reply.Str("t") == "go")
         {
             var offset = reply.Num("offset");
             if (offset < 0 || offset > size) throw new Final("bad");
+            Task Again() => AgainAsync(entry, file.Length, new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds());
+            // A file that never rests, like a log, goes as it is after a few times.
+            bool HasChanged() => entry.Changes < 3 && (file.Length != size || File.GetLastWriteTimeUtc(file.SafeFileHandle) != written);
+            if (check) await HashAsync(job, file, offset, pipe.Waiting());
+            using var sha = check ? job.Hashed!.Value.Sha.Clone() : null;
+            if (sha is not null && offset > 0 && reply.Str("prefixSha256") != Hex(sha))
+            {
+                // What the phone holds is not the beginning of this file.
+                pipe.Abort();
+                if (++entry.Changes > 3) throw new Final("corrupt");
+                await Again();
+                return;
+            }
             var moved = ItemMeter(job, entry, size, offset);
             file.Position = offset;
             try
             {
-                await pipe.SendAsync(file, size - offset, moved, () =>
-                {
-                    // A file that never rests, like a log, goes as it is after a few times.
-                    if (entry.Changes < 3 && (file.Length != size || File.GetLastWriteTimeUtc(file.SafeFileHandle) != written)) throw new Changed();
-                });
+                await pipe.SendAsync(file, size - offset, moved, check ? null : () => { if (HasChanged()) throw new Changed(); }, sha);
             }
             catch (Changed)
             {
                 // Half old, half new: the phone never gets the end of it.
                 pipe.Abort();
                 entry.Changes++;
-                await AgainAsync(entry, file.Length, new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds());
+                await Again();
                 return;
             }
-            reply = await pipe.ReadAsync();
+            if (sha is null) reply = await pipe.ReadAsync();
+            else if (HasChanged())
+            {
+                entry.Changes++;
+                reply = await pipe.AskAsync(new JsonObject { ["t"] = "done", ["aborted"] = true, ["why"] = "changed" });
+                if (reply.Str("t") != "no") throw new IOException("unexpected reply");
+                await Again();
+                return;
+            }
+            else reply = await pipe.AskAsync(new JsonObject { ["t"] = "done", ["sha256"] = Hex(sha) });
         }
         switch (reply.Str("t"))
         {
             case "saved": Items.Update(job.Id, i => i with { State = ItemState.Done, Done = size, BytesPerSecond = 0, Why = null }); break;
+            case "no" when check && reply.Str("why") == "corrupt": throw new Damaged("corrupt");
             case "no": throw new Final(reply.Str("why"));
             default: throw new IOException("unexpected reply");
         }
@@ -408,25 +494,67 @@ internal sealed class Transfers(TreyEngine engine)
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     static extern bool GetDiskFreeSpaceExW(string folder, out long free, nint total, nint all);
 
+    /// <summary>How much of a partial file to believe. Written before Windows started: after a power cut its end may be zeros only.
+    /// A time still to come says that the clock was changed, so it may be from before, too.</summary>
+    internal static long Trusted(FileInfo part) => !part.Exists ? 0
+        : part.LastWriteTimeUtc is var at && at <= DateTime.UtcNow && at >= DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64) ? part.Length
+        : Math.Max(0, part.Length - 1) / Pipe.FlushEvery * Pipe.FlushEvery;
+
+    /// <summary>What is here already of a download, and whether both sides compare hashes of it.</summary>
+    sealed record Part(string Path, long Offset, bool Check);
+
+    Part PartOf(string path, long size)
+    {
+        try { return new Part(path, Trusted(new FileInfo(path)) is var offset && offset <= size ? offset : 0, Checked); }
+        catch (IOException e) { throw Final.Writing(e); }
+    }
+
+    async Task<Part> HashAsync(Job job, Part part, CancellationToken cancel)
+    {
+        try
+        {
+            await using var file = new FileStream(part.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.SequentialScan | FileOptions.Asynchronous);
+            await HashAsync(job, file, part.Offset, cancel);
+            return part;
+        }
+        catch (UnauthorizedAccessException) { throw new Final("unwritable"); }
+        catch (Final e)
+        {
+            // The disk cannot read it back. The phone still has all of it.
+            engine.Store.Log("part", e);
+            engine.Store.TryDelete(part.Path);
+            return part with { Offset = 0 };
+        }
+    }
+
     /// <summary>Continues the partial file from its length; starts over if the source is not what it was made from.</summary>
-    static async Task DownloadAsync(Pipe pipe, string id, string partial, Func<(long Size, long Mtime)> expected,
+    async Task DownloadAsync(Job job, Pipe pipe, string id, Part part, Func<(long Size, long Mtime)> expected,
         Action<long, long> changed, Func<long, long, Action<long>> meter)
     {
         var (size, mtime) = expected();
-        long offset;
-        try
-        {
-            var info = new FileInfo(partial);
-            offset = info.Exists ? info.Length : 0;
-        }
-        catch (IOException e) { throw Final.Writing(e); }
-        if (offset > size) offset = 0;
+        var (partial, offset, check) = part;
         // Before it fills the drive and everything else on it stops, too.
         if (GetDiskFreeSpaceExW(Path.GetDirectoryName(partial)!, out var free, 0, 0) && free - Spare < size - offset) throw new Final("full");
 
-        var reply = await pipe.AskAsync(new JsonObject { ["t"] = "get", ["id"] = id, ["offset"] = offset });
+        var request = new JsonObject { ["t"] = "get", ["id"] = id, ["offset"] = offset };
+        if (check) request["hash"] = "sha256";
+        if (check && offset > 0) request["prefixSha256"] = Hex(job.Hashed!.Value.Sha);
+
+        var reply = await pipe.AskAsync(request, check ? offset : 0);
         if (reply.Str("t") == "no") throw new Final(reply.Str("why"));
-        if (reply.Str("t") != "data" || reply.Num("size") < 0 || reply.Num("offset") != offset) throw new IOException("unexpected reply");
+        var reset = check && reply.Bool("reset") && reply.Num("offset") == 0;
+        if (reply.Str("t") != "data" || reply.Num("size") < 0 || !reset && reply.Num("offset") != offset) throw new IOException("unexpected reply");
+        // A phone that does not say so sends no "done" either.
+        check &= reply.Str("hash") == "sha256";
+        if (reset)
+        {
+            // What is here is not the beginning of the phone's file. The whole file follows on this pipe.
+            File.Delete(partial);
+            offset = 0;
+        }
+        // It stays the job's own, so whatever fails from here on, somebody lets go of it.
+        if (!check || offset == 0) job.Hashed = check ? (IncrementalHash.CreateHash(HashAlgorithmName.SHA256), 0) : null;
+        var sha = job.Hashed?.Sha;
         var (newSize, newTime) = (reply.Num("size"), reply.Num("mtime"));
         if (newSize != size || (mtime != 0 && newTime != mtime))
         {
@@ -435,6 +563,7 @@ internal sealed class Transfers(TreyEngine engine)
             changed(newSize, newTime);
             if (offset > 0)
             {
+                job.Hashed = null;
                 // The phone is already sending from the old offset, so this pipe is no use any more.
                 pipe.Abort();
                 throw new IOException("source changed");
@@ -443,33 +572,72 @@ internal sealed class Transfers(TreyEngine engine)
         }
         else if (mtime == 0) changed(newSize, newTime);
 
-        FileStream file;
+        FileStream? file = null;
         try
         {
             file = new FileStream(partial, offset == 0 ? FileMode.Create : FileMode.Open, FileAccess.Write, FileShare.Read | FileShare.Delete, 0, FileOptions.SequentialScan | FileOptions.Asynchronous);
+            // Behind it may be something that is not trusted.
+            file.SetLength(offset);
             file.Position = offset;
         }
-        catch (IOException e) { throw Final.Writing(e); }
-        catch (UnauthorizedAccessException) { throw new Final("unwritable"); }
+        catch (Exception e)
+        {
+            file?.Dispose();
+            if (e is IOException) throw Final.Writing(e);
+            if (e is UnauthorizedAccessException) throw new Final("unwritable");
+            throw;
+        }
+        string? wrong = null;
         await using (file)
-            await pipe.ReceiveAsync(file, size - offset, meter(size, offset));
+        {
+            try { await pipe.ReceiveAsync(file, size - offset, meter(size, offset), sha); }
+            finally { if (sha is not null) job.Hashed = (sha, file.Position); }
+            if (sha is not null)
+            {
+                var done = await pipe.ReadAsync();
+                if (done.Str("t") != "done") throw new IOException("unexpected reply");
+                wrong = done.Bool("aborted") ? "gone" : done.Str("sha256") != Hex(sha) ? "corrupt" : null;
+            }
+            if (wrong is null) Pipe.ToDisk(file);
+        }
+        if (wrong is null) return;
+        job.Hashed = null;
+        File.Delete(partial);
+        throw new Damaged(wrong);
+    }
+
+    /// <summary>It has the time of the source already, but could not be moved: it is still from now, not from before Windows started.</summary>
+    static Final NotMoved(string partial, Exception e)
+    {
+        try { File.SetLastWriteTimeUtc(partial, DateTime.UtcNow); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return Final.Writing(e);
     }
 
     public static string PartialFolder(string received) => Path.Combine(received, ".trey-partial");
 
-    async Task GetAsync(Job job, Entry entry, Pipe pipe)
+    string PartialPath(Job job, Entry entry)
     {
-        var received = entry.PartFolder ??= engine.Settings.ReceivedFolder;
-        string partial;
         try
         {
-            var folder = Directory.CreateDirectory(PartialFolder(received));
+            var folder = Directory.CreateDirectory(PartialFolder(entry.PartFolder ??= engine.Settings.ReceivedFolder));
             if (!folder.Attributes.HasFlag(FileAttributes.Hidden)) folder.Attributes |= FileAttributes.Hidden;
-            partial = Path.Combine(folder.FullName, job.Id + ".part");
+            return Path.Combine(folder.FullName, job.Id + ".part");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
+    }
 
-        await DownloadAsync(pipe, job.Id, partial, () => (entry.Item.Size, entry.Mtime),
+    static string PartialPath(Fetch fetch)
+    {
+        try { Directory.CreateDirectory(Path.GetDirectoryName(fetch.Partial)!); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
+        return fetch.Partial;
+    }
+
+    async Task GetAsync(Job job, Entry entry, Pipe pipe, Part part)
+    {
+        var partial = part.Path;
+        await DownloadAsync(job, pipe, job.Id, part, () => (entry.Item.Size, entry.Mtime),
             (size, mtime) =>
             {
                 entry.Mtime = mtime;
@@ -483,21 +651,19 @@ internal sealed class Transfers(TreyEngine engine)
         {
             Names.Mark(partial);
             if (entry.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(entry.Mtime, 253402300799999)).UtcDateTime);
-            target = Names.MoveInto(partial, received, entry.Item.Name);
+            target = Names.MoveInto(partial, entry.PartFolder!, entry.Item.Name);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw NotMoved(partial, e); }
         engine.Store.MarkDone(job.Id);
         Items.Update(job.Id, i => i with { State = ItemState.Done, Done = i.Size, BytesPerSecond = 0, Path = target, Name = Path.GetFileName(target) });
         engine.CaptureReady(entry, target);
         await engine.Link.SendAsync(new JsonObject { ["t"] = "got", ["id"] = job.Id }, pipe.Lifetime);
     }
 
-    async Task FetchAsync(Job job, Fetch fetch, Pipe pipe)
+    async Task FetchAsync(Job job, Fetch fetch, Pipe pipe, Part part)
     {
-        var partial = fetch.Path + ".part";
-        try { Directory.CreateDirectory(Path.GetDirectoryName(partial)!); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
-        await DownloadAsync(pipe, fetch.Shot.Id, partial, () => (fetch.Size, fetch.Mtime),
+        var partial = part.Path;
+        await DownloadAsync(job, pipe, fetch.Shot.Id, part, () => (fetch.Size, fetch.Mtime),
             (size, mtime) => (fetch.Size, fetch.Mtime) = (size, mtime),
             (size, from) => Meter(job, size, from, done => fetch.Report(size == 0 ? 1 : (double)done / size)));
         job.Cancel.Token.ThrowIfCancellationRequested();
@@ -506,7 +672,7 @@ internal sealed class Transfers(TreyEngine engine)
             if (fetch.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(fetch.Mtime, 253402300799999)).UtcDateTime);
             File.Move(partial, fetch.Path, true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Final.Writing(e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw NotMoved(partial, e); }
         fetch.Report(1);
         fetch.Result.TrySetResult(fetch.Path);
     }

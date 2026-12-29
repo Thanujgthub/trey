@@ -35,10 +35,12 @@ Raw file bytes follow certain frames on a pipe (section 7), never on a link.
 The laptop speaks first on every connection:
 
 ```json
-{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.3.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock"]}
+{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.4.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256"]}
 ```
 
-Optional `features` keeps `v:1` backward compatible with 1.2.x peers: an extension is enabled only when both sides advertise it on the current link.
+Optional `features` keeps `v:1` backward compatible with 1.2.x peers: an extension is enabled only when both sides advertise it on the current link. The laptop does so in `open`, the phone in `welcome`.
+
+`transfer-sha256`: files on pipes are checked end to end with SHA-256, see section 7. Without it on both sides pipes work as they did in 1.3.x, with none of the `hash` fields and no `done` frame.
 
 `as` is `link`, `pipe` or `pair`. The phone may answer on any of them:
 
@@ -62,10 +64,10 @@ One per pair, kept open all the time. A new link from the same pin replaces the 
 Phone answers `open` with:
 
 ```json
-{"t":"welcome","v":1,"name":"realme GT 6T","app":"1.3.0",
+{"t":"welcome","v":1,"name":"Demo Phone","app":"1.4.0",
  "battery":82,"charging":false,"photos":true,"port":28739,
  "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"],
- "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock"],
+ "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256"],
  "quietForMs":0}
 ```
 
@@ -144,6 +146,34 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 - Sizes are exact. Zero is a valid size. `mtime` is never negative.
 - Before the last part the laptop looks whether the file changed meanwhile. If so it closes the pipe, cancels this id and sends the file again under a new one.
 
+**Checked transfers**
+
+Only while both sides advertise `transfer-sha256` on the current link. The laptop asks for it on each request with `"hash":"sha256"`.
+
+```
+L  {"t":"get","id":"s-9f…","offset":1048576,"hash":"sha256","prefixSha256":"<64-hex>"}
+P  {"t":"data","size":4181234,"mtime":1798400000000,"name":"IMG_1.jpg","mime":"image/jpeg","offset":1048576,"hash":"sha256"}
+P  <size - offset raw bytes>
+P  {"t":"done","sha256":"<64-hex>"}
+```
+
+```
+L  {"t":"put","id":"p-77…","name":"Report.pdf","dir":"","mime":"application/pdf","size":2097152,"mtime":1798400000000,"hash":"sha256"}
+P  {"t":"go","offset":1048576,"prefixSha256":"<64-hex>"}
+L  <size - offset raw bytes>
+L  {"t":"done","sha256":"<64-hex>"}
+P  {"t":"saved","where":"Download/Trey/Report.pdf"}
+```
+
+- All hashes are 64 lowercase hex characters. `prefixSha256` covers the first `offset` bytes, `done.sha256` the whole file from byte 0, also when the transfer was continued.
+- `prefixSha256` is optional in `get`, and only there when `offset` is above 0. In `go` it is there whenever `offset` is above 0; a phone that cannot hash what it holds answers `"offset":0`.
+- **`get`, start again in place.** When `offset` is larger than the file or `prefixSha256` does not match, the phone answers `data` with `"offset":0,"reset":true` and sends the whole file. The laptop drops its partial data first. This replaces `no` with `gone` for an `offset` that is too large.
+- **`put`, wrong prefix.** When `prefixSha256` in `go` is not that of the laptop's file, the laptop treats the file as changed: it closes the pipe, cancels this id and sends the file again under a new one.
+- `done` is a normal frame (section 4). It follows exactly `size - offset` raw bytes, also when that is none. A sender that cannot deliver that many closes the pipe as below. After `no`, or `saved` instead of `go`, there is no `done`.
+- A sender that sees after the last byte that the file changed meanwhile sends `{"t":"done","aborted":true,"why":"changed"}` instead of a hash.
+- **Phone receives.** It compares `done.sha256` before it answers `saved`. When it differs, it discards its partial data and answers `no` with `"why":"corrupt"`; for `aborted` it does the same with `"why":"gone"`.
+- **Laptop receives.** It moves the file to its final place and sends `got` only after `done.sha256` matched. When it differs, or for `aborted`, it discards its partial data.
+
 **When something breaks**
 
 - Either side that cannot continue in the middle of the bytes closes the pipe. The other side keeps the partial data.
@@ -157,6 +187,7 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 | `denied` | permission missing |
 | `unreadable` / `unwritable` | the file system said no |
 | `bad` | the request made no sense |
+| `corrupt` | the bytes that arrived do not have the SHA-256 of the source |
 
 **Names.** The receiver never trusts a name. It takes the last path part only, removes characters its system forbids, control characters, marks that turn the reading direction, trailing dots or spaces, avoids reserved names, shortens to 180 characters keeping the extension, and adds ` (1)`, ` (2)` when taken. `dir` parts get the same treatment; `.` and `..` are dropped.
 
@@ -165,8 +196,8 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 The owner compares one six digit number on both screens. No typing, no camera.
 
 ```
-L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.0.0","commit":"<base64 SHA-256 of nonceL>"}
-P  {"t":"pair","name":"realme GT 6T","nonce":"<base64 nonceP>"}
+L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.4.0","commit":"<base64 SHA-256 of nonceL>"}
+P  {"t":"pair","name":"Demo Phone","nonce":"<base64 nonceP>"}
 L  {"t":"pair","nonce":"<base64 nonceL>"}        phone checks it against commit, closes if wrong
    both show the code
 *  {"t":"yes"}                                   sent by each side when its owner agrees
@@ -187,20 +218,24 @@ UDP, phone side port 28739 (same fallback as TCP).
 
 ```
 L → broadcast  {"trey":1,"who":"<laptop id>"}
-P → sender     {"trey":1,"id":"<phone id>","name":"realme GT 6T","port":28739,"open":false}
+P → sender     {"trey":1,"id":"<phone id>","name":"Demo Phone","port":28739,"open":false}
 ```
 
-The phone answers only the laptop it is paired with, or anybody while its pairing screen is open (`open:true`). A laptop without a phone therefore offers one that answers `open:false`, too: that phone still knows it. It ignores everything else, and answers one sender at most 5 times a second.
+The phone answers only the laptop it is paired with, or anybody while its pairing screen is open (`open:true`). A laptop without a phone therefore offers one that answers `open:false`, too: that phone still knows it. It ignores everything else, and answers one sender at most 20 times a second.
 
-While not connected the laptop repeats rounds, 3 s apart at first, 10 s apart after two minutes or while the screen is locked, and at once after waking up or any network change. In each round it tries, in parallel, first pinned TLS handshake wins:
+While not connected the laptop repeats rounds, 3 s apart at first, 10 s apart after two minutes of searching, and at once after waking up or any network change. In each round it tries, in parallel, first pinned TLS handshake wins:
 
 1. the cable (section 10),
 2. every address the phone ever told it, newest first, at most 8,
 3. whoever answers the broadcast on any interface,
 4. the default gateway of every interface (the phone is the gateway when it is the hotspot),
-5. once per network change, and only when the first four found nothing within a second: every address in the laptop's own /24 on interfaces that have a gateway, quietly, 32 at a time, 400 ms each.
+5. only when the first four found nothing within a second, at most every 30 s (every 10 minutes once nobody has used the laptop for two minutes) and at once after a network change: every other address in the laptop's own subnet on interfaces that have a gateway, or that are Wi-Fi without one (see below), quietly, 32 at a time, 400 ms each. A subnet larger than a `/22` is cut to the `/22` around the laptop; a `/30` leaves one address, a `/31` or `/32` none.
+
+The exception in step 5 is the mobile hotspot of Windows: a virtual Wi-Fi adapter (`Wireless80211`) with an address and no gateway, because the laptop itself is the gateway of its phones. An address of `169.254.0.0/16` does not count, and neither does any other interface without a gateway.
 
 A connect attempt gets 1.5 s.
+
+**First pairing.** Some networks swallow broadcasts. While the laptop looks for a phone to pair and rounds of the broadcast stay empty, it sends the same question by unicast to the default gateway of every interface and to the addresses of step 5. The answer and the phone's rules for giving it stay the same.
 
 ## 10. Lanes
 
@@ -220,11 +255,11 @@ Some things only the Android Debug Bridge can allow. The laptop does it once, wh
 
 | What | Command (`adb -s <serial>`) |
 |---|---|
-| Trey itself, unless the same file is installed | `install -r Trey.apk` |
+| Trey itself, unless the same file is installed | `shell cmd package install -r -S <bytes>`, the APK on its input |
 | what is copied on the phone arrives by itself | `shell pm grant app.trey android.permission.READ_LOGS` |
 | the bar at the edge | `shell appops set app.trey SYSTEM_ALERT_WINDOW allow` |
 | codes | `shell cmd notification allow_listener app.trey/app.trey.NoteListener`, from Android 15 on before it `shell cmd appops set --user 0 app.trey RECEIVE_SENSITIVE_NOTIFICATIONS allow` |
-| photos and notifications | `shell pm grant` of `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `POST_NOTIFICATIONS` |
+| photos and notifications | `shell pm grant` of `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `POST_NOTIFICATIONS`; before Android 13 (`sdk < 33`) of `READ_EXTERNAL_STORAGE` instead |
 | stays alive in the background | `shell cmd deviceidle whitelist +app.trey`, `shell appops set app.trey AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore` |
 | last | `shell am start -n app.trey/.MainActivity --ez ask true` |
 

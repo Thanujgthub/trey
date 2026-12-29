@@ -1,4 +1,5 @@
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace Trey.Views;
 
@@ -7,12 +8,25 @@ public partial class PairView : UserControl
     readonly IShow bar;
     Button? aside;
     PairingState? old;
+    readonly DispatcherTimer empty = new() { Interval = TimeSpan.FromSeconds(1) };
+    int waited;
+    bool apart;
     IReadOnlyList<FoundPhone> listed = [];
 
     internal PairView(IShow bar)
     {
         InitializeComponent();
         this.bar = bar;
+        Find.IsVisibleChanged += (_, _) => WatchSearch();
+        empty.Tick += (_, _) =>
+        {
+            // Nobody is looked for while the window is minimized.
+            if (Window.GetWindow(this)?.WindowState == WindowState.Minimized || ++waited < 10) return;
+            empty.Stop();
+            waited = 0;
+            apart = true;
+            Show(false);
+        };
         Type.Content = Words.TypeAddress;
         Hint.Text = Words.AddressHint;
         CompareTitle.Text = Words.CompareTitle;
@@ -37,6 +51,19 @@ public partial class PairView : UserControl
         Go.Click += (_, _) => Dial();
         // Answers is centred by hand: a horizontal StackPanel does not centre its child.
         Answers.SizeChanged += (_, e) => Answers.Margin = new Thickness((420 - e.NewSize.Width) / 2, 0, 0, 0);
+    }
+
+    void WatchSearch()
+    {
+        if (Find.IsVisible && bar.Trey.Phone.State == LinkState.Unpaired && bar.Trey.Found.Count == 0
+            && bar.Trey.Pairing.Step != PairStep.Connecting)
+        {
+            if (!apart && !empty.IsEnabled) empty.Start();
+            return;
+        }
+        empty.Stop();
+        waited = 0;
+        apart = false;
     }
 
     void Dial()
@@ -82,8 +109,14 @@ public partial class PairView : UserControl
         }
         var (title, sub) = Words.Find(bar.Trey.Phone);
         bool busy = pairing.Step == PairStep.Connecting, failed = pairing.Step == PairStep.Failed && !ReferenceEquals(pairing, old);
+        WatchSearch();
         FindTitle.Text = title;
+        if (apart) sub = Words.FindApart;
         FindSub.Text = bar.Note?.Line ?? (failed ? Words.PairFailed(pairing.Why) : busy ? Words.Connecting : sub);
+        bool hint = FindSub.Text == Words.FindApart;
+        FindSub.TextWrapping = hint ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        FindSub.Width = hint ? 230 : 420;
+        Canvas.SetLeft(FindSub, (420 - FindSub.Width) / 2);
         FindSub.Foreground = Ui.Brush((bar.Note?.Fail ?? failed) ? "Fail" : "Ink2");
         Go.IsEnabled = Phones.IsEnabled = !busy;
         IReadOnlyList<FoundPhone> found = [.. bar.Trey.Found.Take(4)];

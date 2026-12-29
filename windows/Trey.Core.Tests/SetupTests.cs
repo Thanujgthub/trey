@@ -9,7 +9,7 @@ namespace Trey.Core.Tests;
 /// <summary>An adb server with one phone on the cable that runs the few commands of the set-up.</summary>
 internal sealed class FakeShell : IDisposable
 {
-    readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    readonly TcpListener _listener;
 
     public volatile string Serial = "abc123", Status = "device";
     public int Sdk = 35;
@@ -23,8 +23,9 @@ internal sealed class FakeShell : IDisposable
     public readonly List<string> Commands = [];
     readonly HashSet<string> _set = [];
 
-    public FakeShell()
+    public FakeShell(int port = 0)
     {
+        _listener = new(IPAddress.Loopback, port);
         _listener.Start();
         _ = AcceptAsync();
     }
@@ -88,7 +89,7 @@ internal sealed class FakeShell : IDisposable
     string Answer(string command)
     {
         if (command == "getprop ro.build.version.sdk") return Sdk + "\n";
-        if (command == "getprop ro.product.marketname") return "realme GT 6T\n";
+        if (command == "getprop ro.product.marketname") return "realme Demo\n";
         if (command == "getprop persist.sys.permission.enable") return Monitoring + "\n";
         if (command.StartsWith("getprop")) return "\n";
         if (Nonsense) return command.StartsWith("pm path") ? "package:/data/app/x; reboot.apk\n" : "<<\0 what?\nnot the answer";
@@ -164,7 +165,7 @@ public class SetupTests
         await using var cable = new Cable();
         cable.Shell.Sdk = sdk;
         var state = await cable.Run();
-        Assert.Equal((SetupStep.Done, "realme GT 6T"), (state.Step, state.PhoneName));
+        Assert.Equal((SetupStep.Done, "realme Demo"), (state.Step, state.PhoneName));
         Assert.Equal("ok ok ok ok ok", cable.Parts);
         Assert.Equal(Hash(cable.Apk), cable.Shell.Installed!.ToUpperInvariant());
         Assert.Equal(sdk >= 35, cable.Shell.Ran("RECEIVE_SENSITIVE_NOTIFICATIONS"));
@@ -210,7 +211,7 @@ public class SetupTests
     }
 
     [Theory]
-    [InlineData(null, "adb - - - -", false)]
+    [InlineData(null, "apk - - - -", false)]
     [InlineData("there", "ok ok ok ok ok", false)]
     public async Task WithoutTheAppThatCameWithTrey(string? installed, string parts, bool install)
     {
@@ -219,6 +220,60 @@ public class SetupTests
         await cable.Run();
         Assert.Equal(parts, cable.Parts);
         Assert.Equal(install, cable.Shell.Ran("package install"));
+    }
+
+    [Theory]
+    [InlineData(null, "apk - - - -")]
+    [InlineData("there", "apk ok ok ok ok")]
+    public async Task WithAnAppThatCannotBeRead(string? installed, string parts)
+    {
+        await using var cable = new Cable();
+        cable.Shell.Installed = installed;
+        using var held = new FileStream(Path.Combine(cable.Rig.Data, "Trey.apk"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await cable.Run();
+        Assert.Equal(parts, cable.Parts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithoutAnyAdb(bool serverStarts)
+    {
+        // Nobody listens there any more.
+        var gone = new FakeShell();
+        var port = gone.Port;
+        gone.Dispose();
+        var exe = "";
+        await using var rig = new Rig(paired: false, (o, _) =>
+        {
+            exe = Path.Combine(o.DataFolder, "adb.exe");
+            return o with { AdbPort = port, SetupEvery = TimeSpan.FromMilliseconds(50), Adb = () => exe };
+        });
+        var setup = rig.Start().Setup;
+        bool Lacks() => setup.State.Step == SetupStep.Failed && setup.State.Items.Count(i => i.Why == "adb") == 1 && setup.State.Items[0].Why == "adb";
+        setup.Watch(true);
+        await Until(Lacks);
+
+        // Trying again looks again, and still says so.
+        var steps = new List<SetupStep>();
+        setup.Changed += () => { lock (steps) steps.Add(setup.State.Step); };
+        setup.Run();
+        await Until(() => { lock (steps) return steps.Count >= 2; });
+        await Until(Lacks);
+
+        // It goes on by itself, whichever of the two comes.
+        if (serverStarts)
+        {
+            using var shell = new FakeShell(port);
+            await Until(() => setup.State is { Step: SetupStep.Ready, PhoneName: "realme Demo" });
+        }
+        else
+        {
+            File.WriteAllText(exe, "not really");
+            await Until(() => setup.State.Step == SetupStep.NoPhone);
+            await Task.Delay(300);
+            Assert.Equal(SetupStep.NoPhone, setup.State.Step);
+        }
     }
 
     [Fact]
@@ -328,7 +383,7 @@ public class SetupTests
         cable.Shell.Status = "unauthorized";
         await Until(() => cable.State.Step == SetupStep.NotAllowed);
         cable.Shell.Status = "device";
-        await Until(() => cable.State.Step == SetupStep.Ready && cable.State.PhoneName == "realme GT 6T");
+        await Until(() => cable.State.Step == SetupStep.Ready && cable.State.PhoneName == "realme Demo");
         await cable.Run();
         await Task.Delay(300);
         Assert.Equal(SetupStep.Done, cable.State.Step);
@@ -336,7 +391,7 @@ public class SetupTests
         // Its page opened again offers it again.
         engine.Setup.Watch(false);
         engine.Setup.Watch(true);
-        await Until(() => cable.State.Step == SetupStep.Ready && cable.State.PhoneName == "realme GT 6T");
+        await Until(() => cable.State.Step == SetupStep.Ready && cable.State.PhoneName == "realme Demo");
         await cable.Run();
         cable.Shell.Status = "";
         await Until(() => cable.State.Step == SetupStep.NoPhone);

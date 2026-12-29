@@ -12,6 +12,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.StructStat
 import android.provider.MediaStore
 import android.util.Size
 import app.trey.core.FinalFailure
@@ -19,7 +22,6 @@ import app.trey.core.Opened
 import app.trey.core.ShotInfo
 import app.trey.core.Source
 import java.io.ByteArrayOutputStream
-import java.io.FileInputStream
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -186,9 +188,9 @@ class Roll(
         val number = id.removePrefix("m-").toLongOrNull() ?: return Opened.No("gone")
         if (access() == PhotoAccess.None) return Opened.No("denied")
         val row = runCatching { rows("_id = ?", arrayOf(number.toString())).firstOrNull() }.getOrNull() ?: return Opened.No("gone")
-        var uri = row.shot.uri
-        if (granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) uri = MediaStore.setRequireOriginal(uri)
         return try {
+            val uri = if (granted(Manifest.permission.ACCESS_MEDIA_LOCATION)) MediaStore.setRequireOriginal(row.shot.uri)
+            else row.shot.uri
             Opened.Ready(fileSource(context, uri, offset, row.shot.name, row.shot.mime, row.modified) {})
         } catch (e: Exception) {
             Opened.No("unreadable")
@@ -199,19 +201,20 @@ class Roll(
 /** A file behind a uri, positioned at [offset]. */
 fun fileSource(context: Context, uri: Uri, offset: Long, name: String, mime: String, mtime: Long, closed: () -> Unit): Source {
     val descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("no descriptor")
-    val input = FileInputStream(descriptor.fileDescriptor)
-    val size = descriptor.statSize
-    try {
-        if (size < 0) throw IOException("not a file")
+    val input = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+    val original = try {
+        if (descriptor.statSize < 0) throw IOException("not a file")
         input.channel.position(offset)
-    } catch (e: IOException) {
-        descriptor.close()
+        Os.fstat(descriptor.fileDescriptor)
+    } catch (e: Exception) {
+        runCatching { input.close() }
         throw e
     }
+    val told = documentMtime(context.contentResolver, uri)
     return object : Source {
         override val name = name
         override val mime = mime
-        override val size = size
+        override val size = original.st_size
         override val mtime = mtime
         override fun read(buffer: ByteArray): Int = try {
             input.read(buffer)
@@ -219,9 +222,27 @@ fun fileSource(context: Context, uri: Uri, offset: Long, name: String, mime: Str
             throw FinalFailure("unreadable", e)
         }
 
+        override fun unchanged(): Boolean = runCatching {
+            if (!original.same(Os.fstat(descriptor.fileDescriptor))) return false
+            val now = documentMtime(context.contentResolver, uri)
+            if (told != null && now != null) {
+                if (told != now) return false
+                // Opening a document once more may fetch it from the internet again. MediaStore hears late of a change.
+                if (uri.authority != MediaStore.AUTHORITY) return true
+            }
+            // Another file may lie there by now.
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { original.same(Os.fstat(it.fileDescriptor)) } ?: false
+        }.getOrDefault(false)
+
         override fun close() {
-            descriptor.close()
-            closed()
+            try {
+                input.close()
+            } finally {
+                closed()
+            }
         }
     }
 }
+
+/** Not by inode: Android opens the same untouched file by different ways, each with its own. */
+private fun StructStat.same(now: StructStat) = st_size == now.st_size && st_mtim == now.st_mtim

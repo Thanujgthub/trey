@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
 namespace Trey.Core;
@@ -13,6 +14,12 @@ internal sealed class Final(string why) : Exception(why)
     public static Final Writing(Exception e) => new((uint)e.HResult is 0x80070070 or 0x80070027 ? "full" : "unwritable");
 }
 
+/// <summary>What arrived is not the file. Worth a few more tries, then <paramref name="why"/> is what to say.</summary>
+internal sealed class Damaged(string why) : Exception(why)
+{
+    public string Why { get; } = why;
+}
+
 /// <summary>A file of this laptop that cannot be read just now: locked, or its drive is not back yet.</summary>
 internal sealed class Blocked(Exception e) : IOException(e.Message, e)
 {
@@ -23,6 +30,10 @@ internal sealed class Blocked(Exception e) : IOException(e.Message, e)
 internal sealed class Pipe : IAsyncDisposable
 {
     const int Buffer = 1 << 20;
+
+    /// <summary>What arrives is on the disk for certain at every multiple of this, before anything behind it is written.</summary>
+    public const long FlushEvery = 64 << 20;
+
     readonly Socket _socket;
     readonly SslStream _stream;
     readonly CorkedStream _cork;
@@ -66,9 +77,12 @@ internal sealed class Pipe : IAsyncDisposable
         if (!_cancel.IsCancellationRequested) _cancel.CancelAfter(Timeout.Infinite);
     }
 
-    CancellationToken Alive()
+    /// <summary>How long nothing may come while the phone reads and hashes that many bytes first. A slow phone does 20 MB a second.</summary>
+    internal static TimeSpan Patience(TimeSpan stall, long hashed) => stall + TimeSpan.FromSeconds(hashed / (20.0 * 1024 * 1024));
+
+    CancellationToken Alive(long hashed = 0)
     {
-        if (!_cancel.IsCancellationRequested) _cancel.CancelAfter(_stall);
+        if (!_cancel.IsCancellationRequested) _cancel.CancelAfter(Patience(_stall, hashed));
         return _cancel.Token;
     }
 
@@ -91,30 +105,68 @@ internal sealed class Pipe : IAsyncDisposable
         }
     }
 
-    public async Task<JsonObject> AskAsync(JsonObject request)
+    /// <param name="hashed">At most so much of the file the phone hashes before it answers.</param>
+    public async Task<JsonObject> AskAsync(JsonObject request, long hashed = 0)
     {
         Volatile.Write(ref _movedAt, long.MinValue / 2);
         await Wire.WriteAsync(_stream, request, Alive());
-        return await ReadAsync();
+        return await Wire.ReadAsync(_stream, Alive(hashed));
     }
 
     public Task<JsonObject> ReadAsync() => Wire.ReadAsync(_stream, Alive());
 
-    /// <param name="last">Called before the last part goes out: the phone takes the file as complete after it.</param>
-    public async Task SendAsync(FileStream file, long count, Action<long> moved, Action last)
+    static async Task<int> PartAsync(FileStream file, Memory<byte> into, CancellationToken cancel)
+    {
+        int read;
+        try { read = await file.ReadAsync(into, cancel); }
+        catch (Exception e) when (Blocked.Is(e)) { throw new Blocked(e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new Final("unreadable"); }
+        // Shorter than promised: the next attempt sees the new size and starts over.
+        return read > 0 ? read : throw new IOException("source changed");
+    }
+
+    /// <summary>The phone waits while this laptop reads and hashes: nothing counts as a stall.</summary>
+    public CancellationToken Waiting()
+    {
+        Rest();
+        return _cancel.Token;
+    }
+
+    /// <summary>Takes the next part of a file into the hash.</summary>
+    public static async Task HashAsync(FileStream file, long count, IncrementalHash sha, CancellationToken cancel)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(Buffer);
         try
         {
             while (count > 0)
             {
-                int read;
-                try { read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(count, Buffer)), Alive()); }
-                catch (Exception e) when (Blocked.Is(e)) { throw new Blocked(e); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new Final("unreadable"); }
-                // Shorter than promised: the next attempt sees the new size and starts over.
-                if (read == 0) throw new IOException("source changed");
-                if (read == count) last();
+                var read = await PartAsync(file, buffer.AsMemory(0, (int)Math.Min(count, Buffer)), cancel);
+                sha.AppendData(buffer, 0, read);
+                count -= read;
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    /// <summary>Not in Windows' memory only: a power cut from here on costs nothing.</summary>
+    public static void ToDisk(FileStream file)
+    {
+        try { file.Flush(true); }
+        catch (IOException e) { throw Final.Writing(e); }
+    }
+
+    /// <param name="last">Called before the last part goes out: without a hash the phone takes the file as complete after it.</param>
+    /// <param name="sha">Takes in what was sent.</param>
+    public async Task SendAsync(FileStream file, long count, Action<long> moved, Action? last, IncrementalHash? sha)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(Buffer);
+        try
+        {
+            while (count > 0)
+            {
+                var read = await PartAsync(file, buffer.AsMemory(0, (int)Math.Min(count, Buffer)), Alive());
+                if (read == count) last?.Invoke();
+                sha?.AppendData(buffer, 0, read);
                 _cork.Cork();
                 await _stream.WriteAsync(buffer.AsMemory(0, read), Alive());
                 await _cork.UncorkAsync(Alive());
@@ -126,7 +178,8 @@ internal sealed class Pipe : IAsyncDisposable
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    public async Task ReceiveAsync(FileStream file, long count, Action<long> moved)
+    /// <param name="sha">Takes in what was written, also when the pipe breaks.</param>
+    public async Task ReceiveAsync(FileStream file, long count, Action<long> moved, IncrementalHash? sha)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(Buffer);
         var filled = 0;
@@ -143,10 +196,22 @@ internal sealed class Pipe : IAsyncDisposable
         }
         async Task Flush()
         {
-            if (filled == 0) return;
-            try { await file.WriteAsync(buffer.AsMemory(0, filled), CancellationToken.None); }
-            catch (IOException e) { throw Final.Writing(e); }
+            // Taken out first: when this fails, the one in the finally below must not write the same again behind it.
+            var full = filled;
             filled = 0;
+            for (var at = 0; at < full;)
+            {
+                var part = (int)Math.Min(full - at, FlushEvery - file.Position % FlushEvery);
+                try { await file.WriteAsync(buffer.AsMemory(at, part), CancellationToken.None); }
+                catch (IOException e) { throw Final.Writing(e); }
+                sha?.AppendData(buffer, at, part);
+                at += part;
+                if (file.Position % FlushEvery != 0) continue;
+                // A slow drive takes its time for this: that is not the phone's fault.
+                _cancel.CancelAfter(Timeout.Infinite);
+                ToDisk(file);
+                alive = Alive();
+            }
         }
         try
         {

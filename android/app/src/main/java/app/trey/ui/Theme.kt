@@ -54,12 +54,16 @@ fun TreyTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = col
 }
 
 @Composable
-fun TreyRoot(bar: TreyBar) {
+fun TreyRoot(
+    bar: TreyBar,
+    composeNote: kotlinx.coroutines.flow.MutableStateFlow<Boolean>,
+    shortcut: kotlinx.coroutines.flow.StateFlow<String?>,
+) {
     val link by bar.link.collectAsStateWithLifecycle()
     val pairing by bar.pairing.collectAsStateWithLifecycle()
     // While paired it is the same laptop asking again, after it has forgotten this phone.
     Crossfade(link == LinkState.Unpaired || pairing is Pairing.Compare, label = "root") { asked ->
-        if (asked) PairScreen(bar) else HomeScreen(bar)
+        if (asked) PairScreen(bar) else HomeScreen(bar, composeNote, shortcut)
     }
 }
 

@@ -1,18 +1,16 @@
 # Product
 
-<!-- impeccable:product-schema 1 -->
-
 ## Platform
 
 adaptive
 
 ## Stack
 
-Delegated by the owner ("you do whatever you want"). Windows: C# / .NET 10 / WPF. Phone: Kotlin / Jetpack Compose, native Android. No Electron, no server, no account.
+Windows: C# / .NET 10 / WPF. Phone: Kotlin / Jetpack Compose, native Android. No Electron, no server, no account.
 
 ## Users
 
-The owner: one person with one Windows 11 laptop and one Android phone (realme GT 6T). They move photos, videos, files, links and copied text between the two many times a day and today they send them to themselves on WhatsApp.
+People who regularly move photos, videos, files, links and copied text between one Windows 11 laptop and one Android phone, and today send them to themselves on WhatsApp.
 
 ## Product Purpose
 
@@ -24,20 +22,20 @@ Not a "send to" tool. The laptop bar already shows the newest phone photos, live
 
 ## Operating Context
 
-Both devices on the same home Wi-Fi (2.4 GHz, a "Public" network profile in Windows), or joined by USB cable, phone hotspot, or Tailscale. The laptop often has maximized windows, so the bar must step aside. The owner also runs Openbar, parked on the right edge.
+Both devices on the same home Wi-Fi (2.4 GHz, a "Public" network profile in Windows), or joined by USB cable, phone hotspot, or Tailscale. The laptop often has maximized windows, so the bar must step aside. Other edge bars may already be parked on a screen edge.
 
 ## Capabilities and Constraints
 
 - Photos, videos, any file, folders, text and links, both directions, any size, resumable.
-- Nothing is stored on drive C by default. App, data and received files live under `Trey`.
+- App, data and received files stay together where Trey is unpacked, so nothing of them lands on drive C unless Trey does.
 - One phone is paired with one laptop.
-- Everything is encrypted and only the paired pair can talk.
+- All paired traffic in transit is encrypted with pinned mutual TLS (TLS 1.3 / 1.2) and only the paired devices can talk.
 - Undecided: iPhone support, more than two devices, transfer over the open internet without Tailscale.
 
 ## Brand Commitments
 
 - Name: Trey.
-- Binding reference from the owner: "It should look like Openbar: showing all the things neatly and minimally."
+- Visual reference: Openbar. Show all the things neatly and minimally.
 
 ## Evidence on Hand
 
@@ -53,5 +51,3 @@ No users, numbers or testimonials exist. Do not invent any.
 ## Accessibility & Inclusion
 
 Text contrast at least 4.5:1, 48 dp touch targets on the phone, system font size respected, reduced motion respected on both.
-
-_Assumption note: written from the owner's request without an interview, because the owner asked for the work to run to completion without stopping._

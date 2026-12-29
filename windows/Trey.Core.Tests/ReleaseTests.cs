@@ -10,7 +10,7 @@ public class ReleaseTests
     static Rig Modern()
     {
         var rig = new Rig();
-        rig.Phone.Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"];
+        rig.Phone.Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
         return rig;
     }
 
@@ -432,6 +432,29 @@ public class ReleaseTests
         Assert.Equal("192.0.2.2", engine.Peer!.LiveAddresses[0].Address.ToString());
         Assert.Contains(engine.Peer.Addresses, a => a.StartsWith("192.0.2.1:", StringComparison.Ordinal));
         Assert.DoesNotContain("LiveAddresses", File.ReadAllText(Path.Combine(rig.Data, "peer.json")));
+    }
+
+    [Fact]
+    public async Task OnlyTheAnswerToTheLastQuestionIsShown()
+    {
+        await using var rig = new Rig();
+        rig.Phone.AnswerPhotos = false;
+        for (var n = 0; n < 3; n++) rig.Phone.AddShot("m-" + n, 1000 - n, [1]);
+        var engine = await rig.Connected();
+        await Until(() => rig.Phone.Of("photos").Count() == 1);
+        Task Answer(int from, int count, bool end) => rig.Phone.SendAsync(new JsonObject
+        {
+            ["t"] = "shots", ["items"] = new JsonArray([.. rig.Phone.Roll.Skip(from).Take(count).Select(s => s.DeepClone())]), ["end"] = end,
+        });
+        await Answer(0, 1, end: false);
+        await rig.Phone.SendAsync(Text("barrier", "arrived", "copy"));
+        await Until(() => rig.Clipboard.Count == 1);
+        engine.Update(engine.Settings with { ShowShots = false });
+        engine.Update(engine.Settings with { ShowShots = true });
+        await Answer(1, 2, end: true);
+        await Answer(0, 3, end: true);
+        await Until(() => engine.Shots.Count > 0);
+        Assert.Equal(3, engine.Shots.Count);
     }
 
     [Fact]

@@ -8,6 +8,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.system.ErrnoException
 import android.system.Os
@@ -17,7 +18,6 @@ import app.trey.core.FinalFailure
 import app.trey.core.Put
 import app.trey.core.Receive
 import app.trey.core.Sink
-import java.io.FileOutputStream
 import java.io.IOException
 import java.text.Normalizer
 
@@ -56,6 +56,9 @@ class Inbox(private val context: Context, private val store: Store, private val 
     // MediaStore looks on disk for a free name: two files at once would get the same one, and even the same row.
     // Names that differ in more than signs, accents and " (1)" cannot meet and need not wait for each other.
     private val naming = Array(16) { Any() }
+    private val transfers = Array(32) { Any() }
+
+    private fun transfer(id: String) = transfers[id.hashCode() and 31]
 
     private fun naming(put: Put): Any {
         val stem = fitName(put.name).substringBeforeLast('.').replace(NUMBERS, "")
@@ -64,14 +67,18 @@ class Inbox(private val context: Context, private val store: Store, private val 
         return naming[plain.hashCode() and 15]
     }
 
-    fun receive(put: Put): Receive {
+    fun receive(put: Put): Receive = synchronized(transfer(put.id)) { receiveLocked(put) }
+
+    private fun receiveLocked(put: Put): Receive {
         store.finished(put.id)?.let { return Receive.Saved(it) }
         if (store.cancelled(put.id, put.batch?.id)) return Receive.No("gone")
         val mime = mimeOf(put.name)
-        var row = store.partial(put.id)?.let(Uri::parse)
-        var offset = row?.let(::size) ?: -1L
-        if (row != null && (offset < 0 || offset > put.size)) {
-            delete(row)
+        val saved = store.partial(put.id)
+        var row = saved?.uri?.let(Uri::parse)
+        var offset = row?.takeIf { pending(it) }?.let(::size) ?: -1L
+        if (row != null && (offset < 0 || offset > put.size || (saved?.mtime ?: 0) != put.mtime ||
+                saved?.size?.let { it != put.size } == true)) {
+            drop(put.id)
             row = null
         }
         if (row == null) offset = 0
@@ -82,32 +89,37 @@ class Inbox(private val context: Context, private val store: Store, private val 
         }
         return try {
             val (uri, descriptor) = row?.let { it to open(it) } ?: synchronized(naming(put)) {
-                val new = insert(put, mime).also { store.partial(put.id, it.toString()) }
+                val new = insert(put, mime).also {
+                    store.partial(put.id, Store.Partial(it.toString(), put.mtime, put.size))
+                }
                 new to open(new)
             }
-            val out = FileOutputStream(descriptor.fileDescriptor)
+            val out = ParcelFileDescriptor.AutoCloseOutputStream(descriptor)
             try {
+                if (descriptor.statSize != offset) throw IOException("Partial file changed")
+                if (store.cancelled(put.id, put.batch?.id)) throw IOException("cancelled")
                 out.channel.position(offset)
                 arrival.started(put, mime, offset)
             } catch (e: Exception) {
-                runCatching { descriptor.close() }
+                runCatching { out.close() }
                 drop(put.id)
                 throw e
             }
-            Receive.Go(offset, sink(put, mime, uri, out) { descriptor.close() })
+            Receive.Go(offset, sink(put, mime, uri, out))
         } catch (e: Exception) {
+            drop(put.id)
             arrival.broken(put, mime, "unwritable")
             Receive.No("unwritable")
         }
     }
 
-    private fun sink(put: Put, mime: String, uri: Uri, out: FileOutputStream, close: () -> Unit) = object : Sink {
+    private fun sink(put: Put, mime: String, uri: Uri, out: ParcelFileDescriptor.AutoCloseOutputStream) = object : Sink {
         private var over = false
 
         private fun fail(why: String, cause: Throwable): Nothing {
             over = true
-            runCatching { close() }
-            drop(put.id)
+            runCatching { out.close() }
+            drop(put.id, uri)
             arrival.broken(put, mime, why)
             throw FinalFailure(why, cause)
         }
@@ -121,10 +133,35 @@ class Inbox(private val context: Context, private val store: Store, private val 
             }
         }
 
-        override fun finish(): String {
+        override fun readPrefix(offset: Long, onChunk: (ByteArray, Int) -> Unit): Boolean {
+            if (over || offset < 0 || offset > put.size) return false
+            return runCatching {
+                val buffer = ByteArray(256 * 1024)
+                var at = 0L
+                while (at < offset) {
+                    val count = Os.pread(out.fd, buffer, 0, minOf(buffer.size.toLong(), offset - at).toInt(), at)
+                    if (count <= 0) return false
+                    onChunk(buffer, count)
+                    at += count
+                }
+                true
+            }.getOrDefault(false)
+        }
+
+        /** Its record and its row are gone when this returns: the same id starts at 0 right after. */
+        override fun discard() {
+            if (over) return
+            over = true
+            // Should MediaStore refuse to delete the row, it takes no space until Android clears it away.
+            runCatching { out.channel.truncate(0) }
+            runCatching { out.close() }
+            drop(put.id, uri)
+        }
+
+        override fun finish(): String = synchronized(transfer(put.id)) {
             val shown = try {
                 val inode = Os.fstat(out.fd).st_ino
-                close()
+                out.close()
                 // The owner cancelled while the last bytes were on their way.
                 if (store.cancelled(put.id, put.batch?.id)) throw IOException("cancelled")
                 synchronized(naming(put)) { show(uri, inode) }
@@ -135,15 +172,15 @@ class Inbox(private val context: Context, private val store: Store, private val 
             val where = shown.folder + shown.name
             store.finish(put.id, where)
             arrival.saved(put, mime, shown.uri, shown.name)
-            return where
+            where
         }
 
         override fun pause() {
             if (over) return
             over = true
-            runCatching { close() }
+            runCatching { out.close() }
             // Cancelled just while this file began: nobody comes back for it.
-            if (store.cancelled(put.id, put.batch?.id)) drop(put.id)
+            if (store.cancelled(put.id, put.batch?.id)) drop(put.id, uri)
             arrival.paused(put.id)
         }
     }
@@ -208,10 +245,19 @@ class Inbox(private val context: Context, private val store: Store, private val 
         runCatching { resolver.delete(uri, null, null) }
     }
 
-    /** Removes what arrived of an unfinished file. */
-    fun drop(id: String) {
-        val uri = store.partial(id) ?: return
-        store.partial(id, null)
-        delete(Uri.parse(uri))
+    private fun pending(uri: Uri): Boolean = runCatching {
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)?.use {
+            it.moveToFirst() && it.getInt(0) == 1
+        } == true
+    }.getOrDefault(false)
+
+    /** A stale record after a crash must never remove an already published download. */
+    fun drop(id: String, expected: Uri? = null) {
+        synchronized(transfer(id)) {
+            val uri = store.partial(id)?.uri?.let(Uri::parse) ?: return
+            if (expected != null && expected != uri) return
+            if (pending(uri)) delete(uri)
+            store.partial(id, null)
+        }
     }
 }

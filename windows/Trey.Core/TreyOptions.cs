@@ -4,8 +4,8 @@ namespace Trey.Core;
 
 public sealed record TreyOptions(string DataFolder, string LaptopName, string AppVersion, string DefaultReceivedFolder)
 {
-    /// <summary>The adb.exe that came with Trey, for the cable.</summary>
-    public string? Adb { get; init; }
+    /// <summary>Finds an adb.exe for the cable. Asked again while there is none, so one that is put there later needs no restart.</summary>
+    public Func<string?>? Adb { get; init; }
 
     /// <summary>The phone app that came with it, for the set-up by cable.</summary>
     public string? PhoneApk { get; init; }
@@ -17,6 +17,8 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     public IReadOnlyList<IPEndPoint>? OnlyEndpoints { get; init; }
 
     internal IReadOnlyList<IPEndPoint>? ProbeTargets { get; init; }
+    /// <summary>Tests only, with <see cref="ProbeTargets"/>: who is asked one by one when the broadcast stays empty.</summary>
+    internal IReadOnlyList<IPEndPoint>? SweepTargets { get; init; }
     internal int? AdbPort { get; init; }
     internal TimeSpan RoundGap { get; init; } = TimeSpan.FromSeconds(3);
     internal TimeSpan SlowGap { get; init; } = TimeSpan.FromSeconds(10);

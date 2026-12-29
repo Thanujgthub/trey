@@ -64,6 +64,8 @@ class ShareActivity : ComponentActivity() {
         /** A second name for this screen that only Trey itself can start: others must not send the clipboard. */
         const val CLIPBOARD = "app.trey.Clipboard"
         const val FILES = "app.trey.Files"
+        const val FOLDER = "app.trey.Folder"
+        private const val NOTE = "app.trey.Note"
 
         // The one whose file picker may still be lying around in a hidden task.
         private var picking: WeakReference<ShareActivity>? = null
@@ -77,6 +79,23 @@ class ShareActivity : ComponentActivity() {
             .onFailure { end = "Could not read this" }
     }
 
+    private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        waitingForFiles = false
+        if (uri == null) return@registerForActivityResult finish()
+        if (!allowed(uri)) {
+            end = "Could not read this folder"
+            return@registerForActivityResult
+        }
+        title = "Folder"
+        packing = true
+        live.packFolder(uri) {
+            packing = false
+            if (it.isEmpty()) end = "Could not archive this folder"
+            ids = it
+        }
+    }
+
+    private var packing by mutableStateOf(false)
     private val live get() = (application as TreyApp).live
 
     // null until everything is taken over.
@@ -94,7 +113,8 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        val picker = componentName.className == FILES
+        val folderPicker = componentName.className == FOLDER
+        val picker = folderPicker || componentName.className == FILES
         // Recreated: what was shared is already on the bar. A picker's answer is still to come.
         if (savedInstanceState != null) {
             if (!picker) return finish()
@@ -108,7 +128,7 @@ class ShareActivity : ComponentActivity() {
                 picking?.get()?.finishAndRemoveTask()
                 picking = WeakReference(this)
                 waitingForFiles = true
-                runCatching { files.launch(arrayOf("*/*")) }.onFailure {
+                runCatching { if (folderPicker) folder.launch(null) else files.launch(arrayOf("*/*")) }.onFailure {
                     waitingForFiles = false
                     end = "No app opens this"
                 }
@@ -147,9 +167,20 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent) {
-        if (intent.action == Intent.ACTION_PROCESS_TEXT) {
-            val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            return if (text.isNullOrEmpty()) end = "Nothing to send" else takeText(text)
+        val selected = intent.action == Intent.ACTION_PROCESS_TEXT
+        // A shared text file is a file, also under "Send as note".
+        if (selected || componentName.className == NOTE && !intent.hasExtra(Intent.EXTRA_STREAM)) {
+            val key = if (selected) Intent.EXTRA_PROCESS_TEXT else Intent.EXTRA_TEXT
+            val text = intent.getCharSequenceExtra(key)?.toString()
+            if (text.isNullOrBlank()) {
+                end = "Nothing to send"
+            } else {
+                title = "Note"
+                kind = Kind.Text
+                (application as TreyApp).bar.sendNote(text)
+                end = if (noteBody(text).length < text.length) "Only the first 16 KB fit in a note" else "Note queued"
+            }
+            return
         }
         val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
@@ -215,6 +246,7 @@ class ShareActivity : ComponentActivity() {
         val fraction = if (size > 0) mine.sumOf { if (it.state == ItemState.Done) it.size else it.done }.toFloat() / size else 0f
         val (status, progress) = when {
             end != null -> end!! to null
+            packing -> "Making ZIP" to 0f
             ids == null -> (if (read > 0) "Getting ready, $read%" else "Sending") to read / 100f
             failed != null -> failed.status(true, 0) to null
             mine.isNotEmpty() && mine.all { it.state == ItemState.Done } -> "On your laptop" to null

@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Every run tests, builds and packages. Only a tag push with all four signing secrets publishes.
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.apks.outputs.signed }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check both versions, and the tag
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
+          windows=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' windows/Directory.Build.props)
+          if [ -z "$version" ] || [ "$version" != "$windows" ]; then
+            echo "::error::Android version $version does not match Windows $windows"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test the Windows core
+        run: dotnet test windows/Trey.Core.Tests -c Release
+        env:
+          # No real adb on the runner: that test is flaky there. Not empty, which .NET reads as unset.
+          ANDROID_HOME: "none"
+          ANDROID_SDK_ROOT: "none"
+      - name: Test, lint and build the APKs
+        id: apks
+        env:
+          TREY_KEYSTORE_B64: ${{ secrets.TREY_KEYSTORE_B64 }}
+          TREY_STORE_PASSWORD: ${{ secrets.TREY_STORE_PASSWORD }}
+          TREY_KEY_ALIAS: ${{ secrets.TREY_KEY_ALIAS }}
+          TREY_KEY_PASSWORD: ${{ secrets.TREY_KEY_PASSWORD }}
+        run: |
+          signed=false
+          sign=()
+          if [ -n "$TREY_KEYSTORE_B64" ] && [ -n "$TREY_STORE_PASSWORD" ] && [ -n "$TREY_KEY_ALIAS" ] && [ -n "$TREY_KEY_PASSWORD" ]; then
+            signed=true
+            export TREY_STORE_FILE="$(cygpath -m "$RUNNER_TEMP")/trey.jks"
+            printf '%s' "$TREY_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$TREY_STORE_FILE"
+          else
+            echo "::notice::Not all four signing secrets are set: the APKs carry the debug key and nothing is published."
+            sign=(-Ptrey.debugSign)
+          fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          cd android
+          ./gradlew --console=plain --no-daemon :core:test :app:lintDebug :app:assembleRelease :app:assembleHand "${sign[@]}"
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$(cygpath -u "$RUNNER_TEMP")/trey.jks"
+      - name: Publish the Windows app
+        run: |
+          rm -rf out release
+          dotnet publish windows/Trey -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -p:DebugSymbols=false -p:DebugType=none -o out/Trey
+      - name: Package
+        run: |
+          apk=android/app/build/outputs/apk
+          mkdir -p out/Trey/phone release
+          cp "$apk/release/app-release.apk" out/Trey/phone/Trey.apk
+          cp LICENSE THIRD_PARTY_NOTICES.md out/Trey/
+          test -f out/Trey/Trey.exe
+          if [ -n "$(find out/Trey \( -iname '*.pdb' -o -iname 'adb' -o -iname 'adb.exe' -o -iname 'AdbWin*.dll' \))" ]; then
+            echo "::error::out/Trey must not contain *.pdb or adb files"
+            exit 1
+          fi
+          (cd out && 7z a -bd "../release/Trey-v$VERSION-win-x64.zip" Trey)
+          cp "$apk/release/app-release.apk" "release/Trey-v$VERSION-cable-release.apk"
+          cp "$apk/hand/app-hand.apk" "release/Trey-v$VERSION-hand.apk"
+          cp LICENSE THIRD_PARTY_NOTICES.md release/
+          (cd release && sha256sum * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apks.outputs.signed == 'true' && 'release' || 'unsigned-test-build' }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "Trey ${GITHUB_REF_NAME#v}"

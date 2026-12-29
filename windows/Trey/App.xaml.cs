@@ -144,13 +144,28 @@ public partial class App : Application
     {
         var exe = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         var received = Path.Combine(Directory.GetParent(exe)?.FullName ?? exe, "Received");
-        var adb = Path.Combine(exe, "adb", "adb.exe");
         var apk = Path.Combine(exe, "phone", "Trey.apk");
         return new TreyEngine(new TreyOptions(DataFolder, Environment.MachineName, Version, received)
         {
-            Adb = File.Exists(adb) ? adb : null,
+            Adb = () => FindAdb(exe),
             PhoneApk = File.Exists(apk) ? apk : null,
         });
+    }
+
+    static string? FindAdb(string exe)
+    {
+        IEnumerable<string> Folders()
+        {
+            yield return Path.Combine(exe, "adb");
+            foreach (var key in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
+                if (Environment.GetEnvironmentVariable(key) is { Length: > 0 } sdk)
+                    yield return Path.Combine(sdk.Trim('"'), "platform-tools");
+            if (Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } local)
+                yield return Path.Combine(local, "Android", "Sdk", "platform-tools");
+            foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.TrimEntries))
+                yield return folder.Trim('"');
+        }
+        return Folders().Where(Path.IsPathFullyQualified).Select(folder => Path.Combine(folder, "adb.exe")).FirstOrDefault(File.Exists);
     }
 
     protected override void OnExit(ExitEventArgs e)

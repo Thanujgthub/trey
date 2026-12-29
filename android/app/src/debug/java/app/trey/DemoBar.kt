@@ -44,7 +44,7 @@ class DemoBar(private val context: Context) : TreyBar {
     override val laptopInfo = MutableStateFlow(
         LaptopInfo(
             battery = 82, media = true, playing = true, title = "Focus mix", canControl = true,
-            features = setOf("link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"),
+            features = setOf("link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"),
         ),
     )
 
@@ -68,7 +68,7 @@ class DemoBar(private val context: Context) : TreyBar {
             "pair", "compare", "pairfailed" -> LinkState.Unpaired
             else -> LinkState.Connected
         }
-        laptop.value = if (name == "long") "Demo Laptop extraordinarily long named ThinkPad X1 Carbon" else "MY-LAPTOP"
+        laptop.value = if (name == "long") "Demo Laptop with an extraordinarily long name" else "MY-LAPTOP"
         pairing.value = when (name) {
             "compare" -> Pairing.Compare("MY-LAPTOP", "482913", saidYes = false)
             "pairfailed" -> Pairing.Failed("timeout")

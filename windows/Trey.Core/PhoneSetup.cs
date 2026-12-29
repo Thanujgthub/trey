@@ -66,6 +66,9 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
         [.. (await engine.Net.AdbListAsync(cancel))
             .Where(d => Serial().IsMatch(d.Serial) && d.Serial.StartsWith("emulator-", StringComparison.Ordinal) == engine.Options.Emulators)];
 
+    /// <summary>It never came to a phone: there is no adb to reach one with.</summary>
+    bool NoAdb => State.Items.Any(i => i.Why == "adb");
+
     async Task LookAsync(CancellationToken cancel)
     {
         if (State.Step == SetupStep.Working) return;
@@ -76,12 +79,18 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
             Run();
             return;
         }
+        var missing = devices.Count == 0 && await engine.Net.AdbMissingAsync(cancel);
         string serial;
         lock (_gate)
         {
-            if (State.Step == SetupStep.Working) return;
+            if (State.Step == SetupStep.Working || cancel.IsCancellationRequested) return;
+            if (missing && (NoAdb || State.Step is not (SetupStep.Done or SetupStep.Failed)))
+            {
+                Set(new(SetupStep.Failed, null, [.. Enum.GetValues<SetupPart>().Select(p => p == SetupPart.App ? new SetupItem(p, PartState.Failed, "adb") : new SetupItem(p, PartState.Waiting))]));
+                return;
+            }
             var same = devices.Any(d => d.Serial == _serial);
-            if (State.Step is SetupStep.Done or SetupStep.Failed)
+            if (State.Step is SetupStep.Done or SetupStep.Failed && !NoAdb)
             {
                 _there |= same;
                 if (same || !_there && devices.Count == 0) return;
@@ -127,6 +136,12 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
         lock (_gate)
         {
             if (State.Step is not (SetupStep.Ready or SetupStep.Done or SetupStep.Failed)) return;
+            if (NoAdb)
+            {
+                // Nothing to work on yet: the next look says whether it is there now.
+                Set(new(SetupStep.NoPhone, null, []));
+                return;
+            }
             var (serial, name) = (_serial, State.PhoneName);
             Set(new(SetupStep.Working, name, [.. Enum.GetValues<SetupPart>().Select(p => new SetupItem(p, PartState.Waiting))]));
             engine.Run(() => WorkAsync(serial));
@@ -175,10 +190,10 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup
                 .OrderByDescending(p => p.EndsWith("/base.apk", StringComparison.Ordinal)).FirstOrDefault();
             installed = apk is not null;
             var ours = engine.Options.PhoneApk;
-            if (ours is null || !File.Exists(ours)) return installed ? true : throw new Refused("adb");
+            if (ours is null || !File.Exists(ours)) return installed ? true : throw new Refused("apk");
             byte[] bytes;
             try { bytes = await File.ReadAllBytesAsync(ours, cancel); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new Refused("adb"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new Refused("apk"); }
             if (apk is not null && Hash().Match(await Ask("sha256sum " + apk)).Value == Convert.ToHexStringLower(SHA256.HashData(bytes))) return true;
             var said = await engine.Net.AdbExecAsync(serial, $"cmd package install -r -S {bytes.Length}", bytes, Install, cancel);
             // A newer one being there is fine, too.

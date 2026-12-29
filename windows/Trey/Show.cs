@@ -13,7 +13,7 @@ interface IShow
     void Say(string title, string? sub = null, bool fail = false, double seconds = 3);
     void Send(Incoming what);
     void Menu(FrameworkElement owner, ContextMenu context, Action<ContextMenu>? fill = null);
-    void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture);
+    void DuringDrag(Action drag);
     void Modal(Action dialog);
     void ShowSettings(bool on);
     void ShowSetup(bool on);
@@ -73,14 +73,22 @@ static class Shows
         else show.Trey.SendText(what.Text!);
     }
 
-    public static void Drag(IShow show, DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
+    static void Drag(IShow show, Action drag)
     {
         dragging = true;
-        int gone = 0;
-        try { gone = Os.Drag(source, paths, picture); }
+        try { show.DuringDrag(drag); }
         finally { dragging = false; }
+    }
+
+    public static void DragOut(this IShow show, DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
+    {
+        int gone = 0;
+        Drag(show, () => gone = Os.Drag(source, paths, picture));
         if (gone > 0) show.Say(Words.LeftOut(gone), Words.Gone, true);
     }
+
+    public static void DragText(this IShow show, DependencyObject source, string text, bool link, bool masked = false) =>
+        Drag(show, () => Os.DragText(source, text, link, masked));
 
     /// <summary>The web address that was copied last, when the phone can open it.</summary>
     public static string? Link(ITrey trey) =>

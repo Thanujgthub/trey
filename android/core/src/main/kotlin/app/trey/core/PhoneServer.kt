@@ -215,14 +215,14 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     fun statusChanged() {
         val current = link ?: return
         current.post {
-            val status = host.status()
-            if (status == current.lastStatus) {
-                null
-            } else {
-                current.lastStatus = status
-                statusFrame("status", status, boundPort)
-            }
+            val now = host.status() to host.name
+            if (now == current.lastStatus) null else tell("status", current, now)
         }
+    }
+
+    private fun tell(t: String, to: Link, now: Pair<PhoneStatus, String> = host.status() to host.name): JSONObject {
+        to.lastStatus = now
+        return statusFrame(t, now.first, boundPort, now.second, host.app)
     }
 
     fun shotsAdded(shots: List<ShotInfo>) {
@@ -505,9 +505,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
         old?.conn?.kill()
         orphaned.forEach { it.kill() }
         try {
-            val status = host.status()
-            mine.lastStatus = status
-            conn.send(statusFrame("welcome", status, boundPort).put("v", 1).put("name", host.name).put("app", host.app))
+            conn.send(tell("welcome", mine).put("v", 1))
             synchronized(linkLock) {
                 if (link !== mine) return
                 host.laptopStatus(LaptopStatus())
@@ -529,12 +527,13 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             val lostPipes = synchronized(linkLock) {
                 if (link === mine) {
                     link = null
-                    host.peerFeatures(emptySet())
-                    host.laptopStatus(LaptopStatus())
                     if (reported) {
                         reported = false
                         host.linkChanged(false)
                     }
+                    // Only now: a laptop that is connected and has no features is an old one.
+                    host.peerFeatures(emptySet())
+                    host.laptopStatus(LaptopStatus())
                     takePipes(current)
                 } else {
                     emptyList()
@@ -688,11 +687,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             return
         }
         host.quietSet(ms)
-        from.post {
-            val status = host.status()
-            from.lastStatus = status
-            statusFrame("status", status, boundPort)
-        }
+        from.post { tell("status", from) }
         from.send(frame("got").put("id", id))
     }
 

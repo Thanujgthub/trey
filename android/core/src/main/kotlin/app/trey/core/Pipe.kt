@@ -1,8 +1,10 @@
 package app.trey.core
 
+import org.json.JSONObject
 import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledExecutorService
@@ -11,7 +13,21 @@ import java.util.concurrent.TimeUnit
 
 private const val BUFFER = 256 shl 10
 private const val REPORT_EVERY_NS = 66_000_000L
+private const val HASH_SHA256 = "sha256"
+private val SHA256_HEX = Regex("[0-9a-f]{64}")
 internal const val DEFAULT_WRITE_TIMEOUT_MS = 30_000L
+
+internal fun isValidSha256Hex(value: String): Boolean = SHA256_HEX.matches(value)
+
+private fun newSha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
+
+/** Tried on one that has begun, like those it is asked for: some providers refuse only then. */
+private fun canClone(): Boolean = try {
+    newSha256().apply { update(0) }.clone()
+    true
+} catch (_: CloneNotSupportedException) {
+    false
+}
 
 internal class Transfer(val conn: Conn, val batchId: String? = null) {
     val done = CountDownLatch(1)
@@ -165,10 +181,20 @@ internal class Pipe(
             val id = request.id()
             if (t == "get") {
                 val offset = request.num("offset")
+                val checked = parseHash(request)
+                if (checked == null) {
+                    no("bad")
+                    continue
+                }
+                val prefixSha256 = when (val raw = request.opt("prefixSha256")) {
+                    null, JSONObject.NULL -> null
+                    is String -> raw
+                    else -> throw BadFrame("prefixSha256")
+                }
                 val batchId = request.optJSONObject("batch")?.id() ?: batchOf(id)
                 val transfer = transfers.claim(id, conn, batchId)
                 try {
-                    get(id, offset)
+                    if (checked) getChecked(id, offset, prefixSha256) else get(id, offset)
                 } catch (e: FinalFailure) {
                     failed(id, e.why)
                     throw e
@@ -176,10 +202,15 @@ internal class Pipe(
                     transfers.release(id, transfer)
                 }
             } else {
+                val checked = parseHash(request)
+                if (checked == null) {
+                    no("bad")
+                    continue
+                }
                 val put = parsePut(id, request)
                 val transfer = transfers.claim(id, conn, put.batch?.id)
                 try {
-                    put(put)
+                    put(put, checked)
                 } catch (e: FinalFailure) {
                     failed(id, e.why)
                     throw e
@@ -190,7 +221,14 @@ internal class Pipe(
         }
     }
 
-    private fun parsePut(id: String, json: org.json.JSONObject): Put {
+    /** False when `hash` is omitted/null, true for `"sha256"`, null for unsupported values. */
+    private fun parseHash(json: JSONObject): Boolean? {
+        val raw = json.opt("hash")
+        if (raw == null || raw === JSONObject.NULL) return false
+        return if (raw == HASH_SHA256) true else null
+    }
+
+    private fun parsePut(id: String, json: JSONObject): Put {
         val batch = json.optJSONObject("batch")?.let { Batch(it.id(), it.num("n").toInt(), it.num("of").toInt()) }
         return Put(
             id,
@@ -214,17 +252,13 @@ internal class Pipe(
                 val size = source.size
                 if (offset > size) return no("gone")
                 WriteWatchdog(conn, timer, writeTimeoutMs).use { watchdog ->
-                    watchdog.guarded {
-                        conn.send(
-                            frame("data").put("size", size).put("mtime", source.mtime)
-                                .put("name", source.name).put("mime", source.mime).put("offset", offset),
-                        )
-                    }
+                    watchdog.guarded { conn.send(dataFrame(source, size, offset)) }
                     val progress = Progress { host.sent(id, it, size) }
                     var done = offset
                     while (done < size) {
                         val read = source.read(buffer)
-                        if (read < 0) throw FinalFailure("gone")
+                        if (read < 0) throw EOFException("source changed")
+                        if (read == 0) continue
                         val count = minOf(read.toLong(), size - done).toInt()
                         watchdog.guarded { conn.writeBody(buffer, count) }
                         done += count
@@ -237,27 +271,187 @@ internal class Pipe(
         }
     }
 
-    private fun put(put: Put) {
+    private fun getChecked(id: String, requestedOffset: Long, prefixSha256: String?) {
+        val opened = open(id, 0L)
+        if (opened is Opened.No) return no(opened.why)
+        var source: Source? = (opened as Opened.Ready).source
+        try {
+            var current = source!!
+            var size = current.size
+            var sendOffset = requestedOffset
+            var reset = false
+            var fullDigest = newSha256()
+            var leftoverStart = 0
+            var leftoverCount = 0
+
+            if (requestedOffset > size) {
+                sendOffset = 0L
+                reset = true
+            } else if (requestedOffset > 0L) {
+                val fallbackPrefix = if (prefixSha256 != null && !canClone()) newSha256() else null
+                var prefixDone = 0L
+                while (prefixDone < requestedOffset) {
+                    stayAwake()
+                    val read = current.read(buffer)
+                    // Shorter than it was when it was opened.
+                    if (read < 0) break
+                    if (read == 0) continue
+                    val take = minOf(read.toLong(), requestedOffset - prefixDone).toInt()
+                    fullDigest.update(buffer, 0, take)
+                    fallbackPrefix?.update(buffer, 0, take)
+                    prefixDone += take
+                    if (read > take) {
+                        leftoverStart = take
+                        leftoverCount = read - take
+                    }
+                }
+                val same = prefixDone == requestedOffset && (prefixSha256 == null ||
+                    (fallbackPrefix?.digest() ?: (fullDigest.clone() as MessageDigest).digest()).hex() == prefixSha256)
+                if (!same) {
+                    source = null
+                    current.close()
+                    val reopened = open(id, 0L)
+                    if (reopened is Opened.No) return no(reopened.why)
+                    current = (reopened as Opened.Ready).source
+                    source = current
+                    size = current.size
+                    sendOffset = 0L
+                    reset = true
+                    fullDigest = newSha256()
+                    leftoverStart = 0
+                    leftoverCount = 0
+                }
+            }
+
+            WriteWatchdog(conn, timer, writeTimeoutMs).use { watchdog ->
+                watchdog.guarded { conn.send(dataFrame(current, size, sendOffset, HASH_SHA256, reset)) }
+                val progress = Progress { host.sent(id, it, size) }
+                var done = sendOffset
+
+                if (leftoverCount > 0 && done < size) {
+                    val count = minOf(leftoverCount.toLong(), size - done).toInt()
+                    fullDigest.update(buffer, leftoverStart, count)
+                    watchdog.guarded { conn.writeBody(buffer, leftoverStart, count) }
+                    done += count
+                    if (done < size) progress.at(done, false)
+                }
+
+                while (done < size) {
+                    val read = current.read(buffer)
+                    if (read < 0) throw EOFException("source changed")
+                    if (read == 0) continue
+                    val count = minOf(read.toLong(), size - done).toInt()
+                    fullDigest.update(buffer, 0, count)
+                    watchdog.guarded { conn.writeBody(buffer, 0, count) }
+                    done += count
+                    if (done < size) progress.at(done, false)
+                }
+
+                val doneMessage = if (current.unchanged()) {
+                    progress.at(size, true)
+                    doneFrame(fullDigest.digest().hex())
+                } else {
+                    doneAbortedFrame("changed")
+                }
+                watchdog.guarded { conn.send(doneMessage) }
+            }
+        } finally {
+            source?.close()
+        }
+    }
+
+    /** For each piece of a prefix: that can be gigabytes, while nothing goes over the connection. */
+    private fun stayAwake() {
+        if (conn.isClosed) throw IOException("closed")
+        host.busy()
+    }
+
+    private fun put(put: Put, checked: Boolean) {
         when (val answer = host.receive(put)) {
             is Receive.No -> no(answer.why)
             is Receive.Saved -> conn.send(frame("saved").put("where", answer.where))
             is Receive.Go -> {
-                var finished = false
+                var current: Receive.Go = answer
+                var settled = false
                 try {
-                    if (answer.offset !in 0..put.size) throw FinalFailure("unwritable")
-                    conn.send(frame("go").put("offset", answer.offset))
-                    body(put, answer.offset, answer.sink)
-                    val where = answer.sink.finish()
-                    finished = true
+                    if (current.offset !in 0..put.size) throw FinalFailure("unwritable")
+                    var digest = if (checked) newSha256() else null
+                    var prefixHex: String? = null
+                    if (digest != null && current.offset > 0L) {
+                        prefixHex = prefixOf(current, digest)
+                        if (prefixHex == null) {
+                            settled = true
+                            current.sink.discard()
+                            when (val retry = host.receive(put)) {
+                                is Receive.No -> return no(retry.why)
+                                is Receive.Saved -> {
+                                    conn.send(frame("saved").put("where", retry.where))
+                                    return
+                                }
+                                is Receive.Go -> {
+                                    current = retry
+                                    settled = false
+                                }
+                            }
+                            if (current.offset != 0L) return no("unwritable")
+                            digest = newSha256()
+                        }
+                    }
+                    conn.send(goFrame(current.offset, prefixHex))
+                    body(put, current.offset, current.sink, digest)
+                    if (digest != null) {
+                        val done = conn.read()
+                        if (done.str("t") != "done") throw BadFrame("done")
+                        if (done.opt("aborted") == true) {
+                            settled = true
+                            current.sink.discard()
+                            no("gone")
+                            return
+                        }
+                        val expected = done.opt("sha256") as? String
+                        if (expected == null || !isValidSha256Hex(expected) || expected != digest.digest().hex()) {
+                            settled = true
+                            current.sink.discard()
+                            no("corrupt")
+                            return
+                        }
+                    }
+                    val where = current.sink.finish()
+                    settled = true
                     conn.send(frame("saved").put("where", where))
                 } finally {
-                    if (!finished) answer.sink.pause()
+                    if (!settled) current.sink.pause()
                 }
             }
         }
     }
 
-    private fun body(put: Put, offset: Long, sink: Sink) {
+    /** Feeds what the phone already holds to [digest] and returns its hash, or null when it cannot be read. */
+    private fun prefixOf(held: Receive.Go, digest: MessageDigest): String? {
+        val fallback = if (canClone()) null else newSha256()
+        var bytes = 0L
+        var overflow = false
+        val ok = try {
+            held.sink.readPrefix(held.offset) { chunk, count ->
+                stayAwake()
+                if (count < 0 || bytes + count > held.offset) {
+                    overflow = true
+                } else if (count > 0) {
+                    digest.update(chunk, 0, count)
+                    fallback?.update(chunk, 0, count)
+                    bytes += count
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        // A sink may have taken this for a file it cannot read. It is fine, and the next pipe continues it.
+        if (conn.isClosed) throw IOException("closed")
+        if (!ok || overflow || bytes != held.offset) return null
+        return (fallback?.digest() ?: (digest.clone() as MessageDigest).digest()).hex()
+    }
+
+    private fun body(put: Put, offset: Long, sink: Sink, digest: MessageDigest?) {
         val progress = Progress { host.received(put.id, it, put.size) }
         var done = offset
         while (done < put.size) {
@@ -273,6 +467,7 @@ internal class Pipe(
                 // Also on a broken connection: what arrived is worth keeping.
                 if (filled > 0) sink.write(buffer, filled)
             }
+            digest?.update(buffer, 0, filled)
             done += filled
             if (done < put.size) progress.at(done, false)
         }

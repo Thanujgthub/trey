@@ -246,8 +246,9 @@ public interface ITrey : IAsyncDisposable
     /// <summary>Gets the full file into the cache and returns its path. Asking twice shares one download.</summary>
     Task<string> FetchAsync(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default);
 
-    /// <summary>Moves a fetched shot into the received folder, adds it to Items, returns its lasting path.</summary>
-    Task<string> KeepAsync(Shot shot, CancellationToken cancel = default);
+    /// <summary>Moves a fetched shot into the received folder, adds it to Items, returns its lasting path.
+    /// Shots kept in one move share <paramref name="batch"/> and say how many they are.</summary>
+    Task<string> KeepAsync(Shot shot, CancellationToken cancel = default, string? batch = null, int batchOf = 1);
 
     /// <summary>Phones that are showing their pairing screen.</summary>
     IReadOnlyList<FoundPhone> Found { get; }
@@ -279,7 +280,7 @@ public enum SetupPart { App, Copy, Bar, Codes, Awake }
 public enum PartState { Waiting, Working, Done, Failed }
 
 /// <param name="Why">
-/// When Failed: "adb" (it is missing), "old" (Android before 10), "signer" (another Trey is installed), "refused" (the phone did not let it be
+/// When Failed: "adb" (none runs and none is found; goes away by itself once there is one), "apk" (the phone app that came with Trey is missing or unreadable), "old" (Android before 10), "signer" (another Trey is installed), "refused" (the phone did not let it be
 /// installed), "full", "guard" (the phone needs "Disable permission monitoring", and shows where), "restart" (that is on and it still refuses), "gone" (cable pulled), "other".
 /// </param>
 public sealed record SetupItem(SetupPart Part, PartState State, string? Why = null);

@@ -64,7 +64,8 @@ internal sealed class Pairing(TreyEngine engine)
 
     async Task FindAsync(CancellationToken cancel)
     {
-        var seen = new Dictionary<string, (FoundPhone Phone, long At)>();
+        var seen = new Dictionary<string, (FoundPhone Phone, long At, IPEndPoint Asked, bool Direct)>();
+        var (empty, sweptAt, began) = (0, long.MinValue / 2, 0L);
         while (!cancel.IsCancellationRequested)
         {
             void Publish()
@@ -74,17 +75,28 @@ internal sealed class Pairing(TreyEngine engine)
                 if (!cancel.IsCancellationRequested && seen.Count > 0) SetFound([.. seen.Values.Select(v => v.Phone).OrderBy(p => p.Id)]);
             }
 
+            // Some networks swallow broadcasts: after two that nobody answered everybody is asked, one by one.
+            var ask = empty < 2 ? Ask.Nobody : Ask.Gateways;
+            if (ask != Ask.Nobody && Environment.TickCount64 - sweptAt >= engine.Options.SweepEvery.TotalMilliseconds)
+                (ask, sweptAt) = (Ask.Everybody, Environment.TickCount64);
+            empty++;
+            // Asked directly, too: phones that only a sweep found, or that missed the last broadcast.
+            IPEndPoint[] known = [.. seen.Values.Where(v => v.Direct || v.At < began).Select(v => v.Asked)];
+            began = Environment.TickCount64;
             await Finder.ProbeAsync(engine, engine.Options.FindEvery, r =>
             {
+                // Only one that heard the broadcast itself says that broadcasts arrive. Another phone may still need the sweep.
+                var direct = ask != Ask.Nobody || known.Contains(r.Asked);
+                if (!direct) empty = 0;
                 // One that is not open answers only the laptop it is paired with: then this laptop has forgotten it.
                 if (!r.Open && engine.Peer is { } peer)
                 {
                     if (r.Id == peer.Pin[..16]) engine.Link.Heard(peer, new IPEndPoint(r.From, r.Port));
                     return;
                 }
-                seen[r.Id] = (new FoundPhone(r.Id, r.Name, r.From.ToString(), r.Port), Environment.TickCount64);
+                seen[r.Id] = (new FoundPhone(r.Id, r.Name, r.From.ToString(), r.Port), Environment.TickCount64, r.Asked, direct);
                 Publish();
-            }, cancel);
+            }, cancel, ask, known);
             Publish();
             if (seen.Count == 0)
             {

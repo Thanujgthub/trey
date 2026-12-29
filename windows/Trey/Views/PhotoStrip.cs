@@ -63,7 +63,7 @@ sealed class PhotoStrip : ScrollViewer
             Canvas.SetLeft(tile, Pad + i * Pitch);
         }
         // One the owner waits for stays, however far it is scrolled away.
-        foreach (var id in tiles.Keys.Where(id => !keep.Contains(id) && !(shots.Count > 0 && tiles[id].Asked)).ToList())
+        foreach (var id in tiles.Keys.Where(id => !keep.Contains(id) && !(tiles[id].Asked && shots.Any(s => s.Id == id))).ToList())
         {
             canvas.Children.Remove(tiles[id]);
             tiles.Remove(id);
@@ -80,6 +80,8 @@ sealed class PhotoTile : Button
     readonly TextBlock part = Ui.Text(Words.Part(0), 13, FontWeights.SemiBold);
     readonly Border back = new() { CornerRadius = new CornerRadius(12) };
     readonly double scale;
+    public const long PrefetchLimit = 32L << 20;
+    readonly Border? badge;
     readonly bool exact;
     BitmapSource? picture;
     int made;
@@ -91,13 +93,23 @@ sealed class PhotoTile : Button
 
     public string Id => shot.Id;
 
+    public bool Selected
+    {
+        set
+        {
+            if (badge is null) return;
+            badge.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(this, value ? Words.Selected : "");
+        }
+    }
+
     /// <summary>Exact: the picture is made for the very pixels of the tile and copied, not resampled, in every frame.</summary>
-    public PhotoTile(IShow bar, Shot shot, double size, double scale, bool exact = false)
+    public PhotoTile(IShow bar, Shot shot, double size, double scale, PhotoGrid? owner = null)
     {
         this.bar = bar;
         this.shot = shot;
         this.scale = scale;
-        this.exact = exact;
+        exact = owner is not null;
         Width = Height = size;
         Style = Ui.Res<Style>("Bare");
         Decode();
@@ -128,25 +140,56 @@ sealed class PhotoTile : Button
         part.VerticalAlignment = VerticalAlignment.Center;
         shade = new Border { Child = part, Background = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)), CornerRadius = new CornerRadius(12), Visibility = Visibility.Collapsed };
         grid.Children.Add(shade);
+        if (owner is not null)
+        {
+            var tick = Ui.Icon("Check", 16);
+            tick.Brush = Brushes.Black;
+            badge = new Border
+            {
+                Child = tick, Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Background = Ui.Brush("Ink"),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(8, 8, 0, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+            };
+            grid.Children.Add(badge);
+        }
         Content = grid;
         Ui.Name(this, $"{shot.Name}, {Words.Size(shot.Size)}");
         // Fetched while the pointer rests on it, so a drag starts at once. A long video only when it is asked for.
-        MouseEnter += (_, _) => { hover.BorderBrush = Ui.Brush("Ink2"); if (shot.Size < 32 << 20) rest.Start(); };
+        MouseEnter += (_, _) => { hover.BorderBrush = Ui.Brush("Ink2"); if (shot.Size < PrefetchLimit) rest.Start(); };
         MouseLeave += (_, _) => { hover.BorderBrush = Ui.Brush("Line"); rest.Stop(); };
         rest.Tick += async (_, _) => { rest.Stop(); await Fetch(); };
         PreviewMouseLeftButtonDown += (_, _) => dragged = false;
-        Click += async (_, _) => { if (!dragged && await Keep() is string path) Os.Open(path); };
+        // Enter after a drag is a click of its own.
+        PreviewKeyDown += (_, _) => dragged = false;
+        Click += async (_, _) =>
+        {
+            if (dragged || owner?.Clicked(shot, Keyboard.Modifiers) == true) return;
+            if (await Keep() is string path) Os.Open(path);
+        };
+        bool Held() => IsMouseCaptured && Mouse.LeftButton == MouseButtonState.Pressed;
         Ui.Draggable(this, async () =>
         {
             dragged = true;
-            var path = !shot.IsVideo && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? await Small() : await Keep();
-            if (path is null || !IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed) return;
+            bool smaller = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            IReadOnlyList<string> paths;
+            if (owner?.Selected(Id) == true && owner.SelectedCount > 1) paths = await Wait(owner.SelectedFiles(smaller, Held, p => part.Text = Words.Part(p)));
+            else
+            {
+                var path = smaller && !shot.IsVideo ? await Small() : await Keep(held: Held);
+                if (path is null) return;
+                paths = [path];
+            }
+            if (paths.Count == 0 || !Held()) return;
             ReleaseMouseCapture();
-            bar.DragOut(this, [path], picture);
+            bar.DragOut(this, paths, picture);
         });
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item(Words.Open, async () => { if (await Keep() is string path) Os.Open(path); }));
-        menu.Items.Add(Ui.Item(Words.Copy, async () => { if (await Keep() is string path) _ = Os.SetFiles([path]); }));
+        menu.Items.Add(Ui.Item(Words.Copy, async () =>
+        {
+            if (owner?.Selected(Id) == true) owner.CopySelection();
+            else if (await Keep() is string path) _ = Os.SetFiles([path]);
+        }));
         if (!shot.IsVideo) menu.Items.Add(Ui.Item(Words.CopySmaller, async () => { if (await Keep(false) is string path) Shows.CopySmaller(bar, path); }));
         menu.Items.Add(Ui.Item(Words.Show, async () => { if (await Keep() is string path) Os.ShowInFolder(path); }));
         bar.Menu(this, menu);
@@ -198,26 +241,35 @@ sealed class PhotoTile : Button
         return small;
     }
 
-    /// <summary>Its file: in the received folder, or only fetched.</summary>
-    async Task<string?> Keep(bool lasting = true)
+    /// <summary>The tile stays and says how far it is while the owner waits.</summary>
+    async Task<T> Wait<T>(Task<T> work)
     {
         Asked = true;
-        var fetch = Fetch();
-        if (await Task.WhenAny(fetch, Task.Delay(250)) != fetch)
+        if (await Task.WhenAny(work, Task.Delay(250)) != work)
         {
             line.Width = 0;
             shade.Visibility = Visibility.Visible;
         }
-        var why = await fetch;
-        shade.Visibility = Visibility.Collapsed;
-        Asked = false;
+        try { return await work; }
+        finally
+        {
+            shade.Visibility = Visibility.Collapsed;
+            Asked = false;
+        }
+    }
+
+    /// <summary>Its file: in the received folder, or only fetched.</summary>
+    /// <param name="held">False when a drag was let go meanwhile: then it is not kept.</param>
+    async Task<string?> Keep(bool lasting = true, Func<bool>? held = null)
+    {
+        var why = await Wait(Fetch());
         // The phone went away in between: a viewer that opens minutes later only startles.
-        if (!IsLoaded) return null;
+        if (!IsLoaded || why is null && held?.Invoke() == false) return null;
         try { if (why is null) return await (lasting ? bar.Trey.KeepAsync(shot) : bar.Trey.FetchAsync(shot)); }
         catch (Exception e)
         {
             App.Log(e);
-            why = Words.Why("unwritable", Direction.FromPhone);
+            why = Words.Why(e);
         }
         bar.Say(why, null, true);
         return null;

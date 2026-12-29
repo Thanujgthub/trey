@@ -162,11 +162,13 @@ class FakeHost(
         } catch (e: IOException) {
             return Opened.No("unreadable")
         }
+        val initialSize = file.length()
+        val initialMtime = file.lastModified()
         return Opened.Ready(object : Source {
             override val name = file.name
             override val mime = mimeOf(file)
-            override val size = file.length()
-            override val mtime = file.lastModified()
+            override val size = initialSize
+            override val mtime = initialMtime
 
             override fun read(buffer: ByteArray): Int {
                 val count = try {
@@ -177,6 +179,9 @@ class FakeHost(
                 if (count > 0) down.take(count)
                 return count
             }
+
+            override fun unchanged(): Boolean =
+                file.isFile && file.length() == initialSize && file.lastModified() == initialMtime
 
             override fun close() = reader.close()
         })
@@ -235,6 +240,32 @@ class FakeHost(
                 stream.close()
                 if (synchronized(this@FakeHost) { put.id in cancelled }) part.delete()
                 event("paused", "id" to put.id, "bytes" to part.length())
+            }
+
+            override fun readPrefix(offset: Long, onChunk: (ByteArray, Int) -> Unit): Boolean {
+                if (offset == 0L) return true
+                if (!part.isFile || part.length() < offset) return false
+                return try {
+                    part.inputStream().use { input ->
+                        val buf = ByteArray(1 shl 16)
+                        var left = offset
+                        while (left > 0L) {
+                            val want = minOf(buf.size.toLong(), left).toInt()
+                            val read = input.read(buf, 0, want)
+                            if (read < 0) return false
+                            onChunk(buf, read)
+                            left -= read
+                        }
+                    }
+                    true
+                } catch (_: IOException) {
+                    false
+                }
+            }
+
+            override fun discard() {
+                runCatching { stream.close() }
+                part.delete()
             }
         })
     }

@@ -9,7 +9,7 @@ namespace Trey;
 /// <summary>Sample data and scenes for looking at the bar without a phone.</summary>
 sealed class DemoTrey : ITrey, IPhoneSetup
 {
-    const string Photos = @".scratch\photos";
+    static readonly string Photos = Environment.GetEnvironmentVariable("TREY_DEMO_PHOTOS") ?? Path.Combine(AppContext.BaseDirectory, "photos");
     readonly string scene;
     readonly string[] files;
     readonly List<byte[]> thumbs = [];
@@ -27,10 +27,10 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         bool away = scene is "away" or "waiting" or "dropaway" or "forgot" or "again", shotless = scene is "empty" or "nophotos" or "nophotoaccess";
         Phone = unpaired ? new PhoneInfo(LinkState.Unpaired, null, null, false, Lane.None, false)
             : away ? new PhoneInfo(LinkState.Searching, "realme GT 6T", null, false, Lane.None, false) { Trouble = scene == "forgot" ? "unpaired" : null }
-            : new PhoneInfo(LinkState.Connected, scene.StartsWith("long", StringComparison.Ordinal) ? "Alexandra's extraordinarily long phone name, the second one" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess")
+            : new PhoneInfo(LinkState.Connected, scene.StartsWith("long", StringComparison.Ordinal) ? "Demo Phone with an extraordinarily long name" : "realme GT 6T", 82, false, Lane.Wifi, scene != "nophotoaccess")
             {
                 App = App.Version, Lacks = scene == "lacks" ? Lacks.Bar | Lacks.Copy | Lacks.Codes : Lacks.Nothing, Rings = scene == "ring",
-                Features = new HashSet<string>(["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock"], StringComparer.Ordinal),
+                Features = new HashSet<string>(["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"], StringComparer.Ordinal),
                 Charging = scene == "charging", QuietForMs = scene == "quiet" ? 900_000 : 0,
             };
         if (scene == "low") Phone = Phone with { Battery = 12 };
@@ -67,6 +67,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             items.Add(Item("example.com/design", ItemKind.Link, Direction.FromPhone, 5, text: "https://example.com/design"));
             items.Add(Item("Room 214, block C", ItemKind.Text, Direction.ToPhone, 60, text: "Room 214, block C"));
             if (scene == "pinned") items[^1] = items[^1] with { Pinned = true };
+            if (scene == "eta") items.Insert(0, Item("clip.mp4", ItemKind.Video, Direction.ToPhone, 0, ItemState.Moving, 3, 5400L << 20, 2290L << 20, 18L << 20));
         }
     }
 
@@ -107,7 +108,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         switch (scene)
         {
             case "tucked": island.SetFront(Front.Maximized); break;
-            case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again" or "link" or "pinned": island.SetOpen(true); break;
+            case "open" or "away" or "empty" or "nophotos" or "nophotoaccess" or "long" or "find" or "found" or "forgot" or "again" or "link" or "pinned" or "eta": island.SetOpen(true); break;
             case "settings" or "lacks" or "longsettings": island.ShowSettings(true); break;
             case "clips" or "note":
                 island.SetOpen(true);
@@ -164,10 +165,10 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             case "waiting": Put(Item("Resume final.pdf", ItemKind.File, Direction.ToPhone, 0, ItemState.Waiting)); break;
             case "private": ClipboardArrived?.Invoke("482913", true); break;
             case "code": Code("482913", "Demo Bank", "Messages"); break;
-            case "code4": Code("0042", "Swiggy", "Messages"); break;
+            case "code4": Code("0042", "City Eats", "Messages"); break;
             case "code5": Code("48291", "Uber", "Messages"); break;
-            case "code8": Code("12345678", "State Bank of India and its subsidiaries", "Messages by Google"); break;
-            case "longcode": Code("48291375", "Alexandra's extraordinarily long bank name, the second one", "Messages"); break;
+            case "code8": Code("12345678", "Demo Bank", "Messages by Google"); break;
+            case "longcode": Code("48291375", "Demo Bank with an extraordinarily long name", "Messages"); break;
             case "copiedpicture": Picture(false); break;
             case "linkcame": LinkArrived?.Invoke("https://www.example.com/design"); break;
             case "photo": Picture(false, true); break;
@@ -273,7 +274,10 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     public event Action<string, bool>? ClipboardArrived;
     public event Action<PhonePicture>? PictureArrived;
     public event Action<PhoneCode>? CodeArrived;
-    public TreySettings Settings { get; private set; } = new() { ReceivedFolder = @"Trey\Received" };
+    public TreySettings Settings { get; private set; } = new()
+    {
+        ReceivedFolder = Path.Combine(AppContext.BaseDirectory, "Received"),
+    };
     public event Action? SettingsChanged;
     public string TempFolder => Path.GetTempPath();
 
@@ -329,7 +333,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
         progress?.Report(0.42);
         return new TaskCompletionSource<string>().Task;
     }
-    public Task<string> KeepAsync(Shot shot, CancellationToken cancel = default) => FetchAsync(shot, null, cancel);
+    public Task<string> KeepAsync(Shot shot, CancellationToken cancel = default, string? batch = null, int batchOf = 1) => FetchAsync(shot, null, cancel);
     public void StartFinding() { }
     public void StopFinding() { }
 

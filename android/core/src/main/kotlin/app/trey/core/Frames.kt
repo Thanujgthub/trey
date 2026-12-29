@@ -75,10 +75,18 @@ internal class Conn(private val raw: Socket) {
 
     fun writeBody(buffer: ByteArray, count: Int) = output.write(buffer, 0, count)
 
+    fun writeBody(buffer: ByteArray, offset: Int, count: Int) = output.write(buffer, offset, count)
+
     fun flush() = output.flush()
+
+    @Volatile private var killed = false
+
+    /** Asked by long work that does not touch the connection, so that it ends with it. */
+    val isClosed: Boolean get() = killed || raw.isClosed
 
     /** Safe from any thread: closes the plain socket, so nothing can block on TLS. */
     fun kill() {
+        killed = true
         try {
             raw.close()
         } catch (_: IOException) {

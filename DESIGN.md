@@ -1,6 +1,6 @@
 # Trey design
 
-Mode: Operate. Picture: `design/mockup` (states and proportions). When this text and the picture disagree, this text wins.
+Mode: Operate. Picture: `docs/assets/trey-promo-poster.png` (states and proportions). When this text and the picture disagree, this text wins.
 
 ## Idea
 
@@ -36,7 +36,7 @@ Windows sizes (DIP): title 13 semibold, chip title 12.5 medium, secondary 11.5 t
 
 Radius: photo tile 12, chip 14, icon well 9, buttons fully round.
 
-Icons: `design/icons/*.svg` (Lucide, ISC). Stroke 1.75 on the 24 grid, round caps. No emoji, no other icon set.
+Icons: `design/icons/*.svg`, from [Lucide](https://lucide.dev) (ISC), some of them derived from [Feather](https://feathericons.com) (MIT); both licences are in `design/icons/LICENSE.txt`. Stroke 1.75 on the 24 grid, round caps. No emoji, no other icon set.
 
 ## The bar on Windows
 
@@ -79,8 +79,9 @@ Open bar, top to bottom:
 
 1. Header, 48 high: dot, phone name, secondary text (`82%, Wi-Fi`), optional `Open on phone` URL pill, then icon buttons 32 round: recent clips (RAM-only last 5, hidden from capture), quick note/dictation box (`Enter` sends without touching clipboard), camera/scan request, paste to phone, add files, received folder, open the window, settings. Every icon button has a tooltip.
 2. Photo strip: phone photos, newest first, tiles 92 x 92, gap 8, side padding 18, so a seventh peeks in; scrolls sideways with the wheel, the touchpad or a finger, more load as it scrolls. Video shows its length bottom right. Click opens, drag takes it into any app (`Shift+Drag` for a smaller EXIF-free JPEG), right-click gives Open, Copy, Copy smaller, Show in folder. When that takes longer than 250 ms, the tile goes under 45% black with the percentage on it, 13 semibold.
-3. Chips, 48 high: pinned items first (up to 4, kept across scrolls and auto-close), then things that crossed, newest first, both directions. Icon well 34 (thumbnail when there is one), name (a long file name is cut in the middle: `Final final real…27 (1).pdf`), one status line with a small arrow or tick. Click opens (text: copies again), drag works, right-click gives Open, Copy, Copy smaller, Pin/Unpin, Show in folder, Try again, Remove.
+3. Chips, 48 high: pinned items first (up to 4, kept across scrolls and auto-close), then things that crossed, newest first, both directions. Icon well 34 (thumbnail when there is one), name (a long file name is cut in the middle: `Final final real…27 (1).pdf`), one status line with a small arrow or tick. While a single file moves, that line ends with the time left: `42%, 18 MB/s, 3 min`. Click opens (text: copies again), drag works, right-click gives Open, Copy, Copy smaller, Pin/Unpin, Show in folder, Try again, Remove.
    More than three files sent in one move are one chip: `24 photos`, `7 of 24, 18 MB/s`, `3 of 24 failed`. Dragging or copying it takes all of them, cancelling it cancels the rest.
+   Text, links and recent clips can be dragged out, too: as text into an app that takes text, as a file into a folder, `.txt` for text and `.url` for a link.
 4. Nothing crossed yet: `Drop anything here. It lands on your phone.` in ink2, centred in the chip row.
 
 Settings, rows 46 high, two columns of the same width with 32 between them. A row whose thing the phone does not allow yet says `Needs the set-up by cable` instead of its second line.
@@ -88,10 +89,13 @@ Settings, rows 46 high, two columns of the same width with 32 between them. A ro
 | Left | Right |
 |---|---|
 | `Copy here, paste on phone` / `Text and pictures you copy on this laptop` | `Start with Windows` / `Connects by itself after a restart` |
-| `Copy on phone, paste here` / `Text and pictures you copy on the phone` | `Received files` / the folder; `Change` |
-| `Phone screenshots` / `A new one is ready to paste here` | `Set up the phone` / `By cable, only once`; `Open` |
-| `Codes from messages` / `Shown here when one arrives. Click copies it` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
-| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Trey 1.3.0`; `Quit` |
+| `Copy on phone, paste here` / `Text and pictures you copy on the phone` | `Bar follows the pointer` / `To the screen you are using` |
+| `Phone screenshots` / `A new one is ready to paste here` | `Shortcuts in every app` / `Alt+Shift with S send, P photo, T bar` |
+| `Codes from messages` / `Shown here when one arrives. Click copies it` | `Phone controls this laptop` / `Music, sound, lock and sleep` |
+| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Received files` / the folder; `Change` |
+| `Open links from the phone` / `In your browser, without asking first` | `Set up the phone` / `By cable, only once`; `Open` |
+| `Pause music for calls` / `It goes on after the call` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
+| `Battery of the phone` / `Says when it is low or full` | `Trey 1.4.0`; `Quit` |
 
 ## The window on Windows
 
@@ -114,6 +118,7 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 - **The logo is the connection light.** The phone's link is live while connected and ink3 while not. In the logo of the first start it is always live.
 - Chips: the same row as in the bar.
 - Photos: the same tiles as in the bar, in a grid: as many columns as fit with tiles of at least 148, at least 3, gap 8, side padding 28, 20 under the bar. The grid scrolls up and down under the round corners of the bar, more load as it scrolls. A slim scrollbar (6 wide, fill3, ink3 under the pointer) in the right margin.
+- **Several photos.** `Ctrl+Click` adds a photo to the selection or takes it out, `Shift+Click` selects everything from the last one clicked. `Ctrl+C` copies all selected, dragging one of them takes all. Copied or dragged together they are one batch, so more than three are one chip. A click without a key opens, as before, and Escape clears the selection first.
 - When the phone lacks something the cable can allow, or has an older Trey, the header has one more button before the others: `Set up`, primary.
 - The pairing panel is the bar's, 1.2 times as large.
 - Nothing to show: one line 17 semibold (Display), one line 13 ink2, sometimes one button, in the middle of the page.
@@ -129,7 +134,7 @@ A page like the settings, 652 wide, two columns. Opens from `Set up` in the head
 
 - Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
-- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.3.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.4.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
@@ -176,12 +181,16 @@ It grows downwards while it is open, so that nothing slides away under the finge
 - One screen. Edge to edge, black status bar area merging into the bar. Page background `#101113`. Dark only: it is the same black object as on the laptop.
 - The bar: black, bottom corners 32 dp, holds the logo 28 dp high as the connection light (as in the window on the laptop), laptop name (title large), settings button, and a sideways row of chips (58 dp high, radius 18, well 40).
 - Under it: grid of the phone's photos and videos, 3 columns, 3 dp gaps, newest first. **One tap sends.** The tile lifts and flies up into the bar, then shows a tick badge. Long press selects several; the pill at the bottom turns into `Send 4` with a close button.
-- Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`.
+- Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`. `Files` also offers `Send folder`: the folder goes as one ZIP.
+- **Send as note.** Text can go to the laptop with `Send as note`: it lands on the laptop's bar as an item and leaves both clipboards alone.
+- **Scan.** A document scan can have several pages: after each one `Add page`, `Retake` and `Send PDF`. All pages go as one PDF.
+- **Quick Settings tiles**: `Send Clipboard`, `Trey Quiet`, `Trey Edge Bar`.
+- **App shortcuts**, holding the icon in the launcher: `Send Clipboard`, `Last Photo`, `Scan Document`, `Quiet 15 min`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
 - Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar`, short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
-- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
+- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size and, while it is on, `Swipe to open`, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
 
 ## Motion
 
@@ -207,7 +216,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | not connected | `Looking for it` | `Looking for MY-LAPTOP` |
 | waiting item | `Goes when the phone is back` / `Comes when the phone is back` / `Goes once a phone is connected` | `Goes when the laptop is back` |
 | waiting its turn | `Up next` | `Up next` |
-| moving | `42%, 18 MB/s` | `42%, 18 MB/s` |
+| moving | `42%, 18 MB/s, 3 min` for a single file, `42%, 18 MB/s` for several | `42%, 18 MB/s` |
 | arrived | `From phone, 2 min` | `From laptop, 2 min` |
 | left | `On phone, 2 min` | `On laptop, 2 min` |
 | drop | `Drop to send` + `3 files, 24 MB` / `2 folders` / `3 things` / `Link` | |

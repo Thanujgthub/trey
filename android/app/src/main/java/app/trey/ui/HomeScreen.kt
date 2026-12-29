@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -97,12 +98,15 @@ import app.trey.Copying
 import app.trey.Direction
 import app.trey.LinkState
 import app.trey.LiveBar
+import app.trey.ShareActivity
+import app.trey.noteBody
 import app.trey.PhotoAccess
 import app.trey.R
 import app.trey.Shot
 import app.trey.TreyBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** The cards under the bar, one at a time. */
@@ -111,7 +115,7 @@ private enum class Asks { Ringing, Capture, Stay, Bar, Tap, Cable }
 private class Flight(val image: ImageBitmap?, val from: Offset, val side: Int)
 
 @Composable
-fun HomeScreen(bar: TreyBar) {
+fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: StateFlow<String?>) {
     val link by bar.link.collectAsStateWithLifecycle()
     val laptop by bar.laptop.collectAsStateWithLifecycle()
     val items by bar.items.collectAsStateWithLifecycle()
@@ -133,7 +137,20 @@ fun HomeScreen(bar: TreyBar) {
     var selection by rememberSaveable { mutableStateOf(longArrayOf()) }
     val selected = remember(selection) { selection.toSet() }
     BackHandler(selection.isNotEmpty()) { selection = longArrayOf() }
+    val openNote by composeNote.collectAsStateWithLifecycle()
+    var composing by rememberSaveable { mutableStateOf(false) }
+    var note by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(openNote) {
+        if (openNote) {
+            composing = true
+            composeNote.value = false
+        }
+    }
+    BackHandler(composing) { composing = false }
     var settings by rememberSaveable { mutableStateOf(false) }
+    // The sheet is a window of its own: while it has the focus, no shortcut is done.
+    val pending by shortcut.collectAsStateWithLifecycle()
+    LaunchedEffect(pending) { if (pending != null) settings = false }
 
     val capturing = remember(bar) { (bar as? LiveBar)?.captureAsk ?: MutableStateFlow<CaptureAsk?>(null) }
     val asked by capturing.collectAsStateWithLifecycle()
@@ -186,6 +203,36 @@ fun HomeScreen(bar: TreyBar) {
                     scaleY = 1f + bump.value * 4.dp.toPx() / size.height.coerceAtLeast(1f)
                 },
             )
+            Column(Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(horizontal = 12.dp)) {
+                if (composing) {
+                    OutlinedTextField(
+                        note, { note = noteBody(it) }, Modifier.fillMaxWidth(),
+                        label = { Text("Note for your laptop") }, minLines = 2, maxLines = 3,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton({ composing = false; note = "" }) { Text("Cancel") }
+                        Button(
+                            onClick = {
+                                bar.sendNote(note)
+                                note = ""
+                                composing = false
+                                message = "Note queued"
+                            },
+                            enabled = note.isNotBlank(),
+                        ) { Text("Send note") }
+                    }
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({ composing = true }) { Text("Send as note") }
+                        TextButton({
+                            start(context, android.content.Intent().setClassName(context, ShareActivity.FOLDER))
+                                ?.let { message = it }
+                        }) { Text("Send folder") }
+                    }
+                }
+            }
             val pinned = remember(items) { things(items).filter { set -> set.any { it.pinned } } }
             if (pinned.isNotEmpty()) {
                 val now = remember(items) { System.currentTimeMillis() }

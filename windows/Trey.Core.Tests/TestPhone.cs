@@ -34,7 +34,7 @@ internal sealed class TestPhone : IDisposable
     public IPEndPoint UdpEndPoint => (IPEndPoint)_udp.Client.LocalEndPoint!;
 
     public string? PairedPin;
-    public bool PairingOpen, SayYes = true, Photos = true;
+    public bool PairingOpen, SayYes = true, Photos = true, AnswerPhotos = true;
     public string? Code;
     public string App = "1.0.0";
     /// <summary>Sent only when set, as a phone before 1.2.0 sends none.</summary>
@@ -44,12 +44,18 @@ internal sealed class TestPhone : IDisposable
     /// <summary>Nobody answers, or hangs up at once.</summary>
     public volatile bool Away, HangUp;
     public int WelcomeDelay, PutBytesPerSecond;
+    /// <summary>How long it takes to hash what it holds already.</summary>
+    public int PrefixDelay;
     /// <summary>Downloads wait for it.</summary>
     public volatile TaskCompletionSource? HoldGets;
     /// <summary>Called while a file comes in.</summary>
     public Action<string, long>? PutAt;
     public long CutPutAfter = -1, CutGetAfter = -1;
-    public int Links, Pipes, Gets;
+    public int Links, Pipes, Gets, Questions;
+    /// <summary>How many times it does something wrong, of what only transfer-sha256 notices.</summary>
+    public int CorruptGets, AbortGets, CorruptPuts, WrongPrefixes;
+    /// <summary>What was asked on pipes, and what the laptop said after the bytes.</summary>
+    public readonly ConcurrentQueue<JsonObject> Requests = [], Dones = [];
     public readonly List<long> PutOffsets = [], GetOffsets = [];
     public readonly ConcurrentQueue<string> ClientPins = [];
     public readonly ConcurrentQueue<JsonObject> Messages = [];
@@ -59,6 +65,10 @@ internal sealed class TestPhone : IDisposable
     public readonly ConcurrentDictionary<string, JsonObject> Offers = [];
     /// <summary>Newest first.</summary>
     public readonly List<JsonObject> Roll = [];
+
+    bool Checks(JsonObject request) => request.Str("hash") == "sha256" && Features?.Any(f => f!.ToString() == "transfer-sha256") == true;
+    static bool Once(ref int times) => Volatile.Read(ref times) > 0 && Interlocked.Decrement(ref times) >= 0;
+    public static string Sha(ReadOnlySpan<byte> data) => Convert.ToHexStringLower(SHA256.HashData(data));
 
     public bool Linked => _link is not null;
     public IEnumerable<JsonObject> Of(string type) => Messages.Where(m => m.Str("t") == type);
@@ -212,7 +222,7 @@ internal sealed class TestPhone : IDisposable
                     break;
                 case "forget": PairedPin = null; return;
                 case "text" when m.Str("how") is "share" or "inbox": await SendAsync(new JsonObject { ["t"] = "got", ["id"] = m.Str("id") }); break;
-                case "photos":
+                case "photos" when AnswerPhotos:
                     var before = m["before"] is null ? long.MaxValue : m.Num("before");
                     var page = Roll.Where(s => s.Num("taken") < before).Take((int)m.Num("limit")).ToList();
                     for (var i = 0; i == 0 || i < page.Count; i += 10)
@@ -234,24 +244,42 @@ internal sealed class TestPhone : IDisposable
         {
             var request = await Wire.ReadAsync(ssl, _stop.Token);
             var id = request.Str("id");
+            Requests.Enqueue(request);
+            var check = Checks(request);
             if (request.Str("t") == "get")
             {
                 Interlocked.Increment(ref Gets);
                 var offset = (int)request.Num("offset");
                 lock (GetOffsets) GetOffsets.Add(offset);
+                if (check && offset > 0) await Task.Delay(PrefixDelay, _stop.Token);
                 if (HoldGets is { } hold) await hold.Task.WaitAsync(_stop.Token);
                 if (!Files.TryGetValue(id, out var data)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "no", ["why"] = "gone" }, _stop.Token); continue; }
                 var offer = Offers.GetValueOrDefault(id);
-                await Wire.WriteAsync(ssl, new JsonObject
+                var reset = check && (offset > data.Length || request["prefixSha256"] is not null && request.Str("prefixSha256") != Sha(data.AsSpan(0, offset)));
+                if (reset) offset = 0;
+                var reply = new JsonObject
                 {
                     ["t"] = "data", ["size"] = data.Length, ["mtime"] = offer?.Num("mtime") ?? 1_700_000_000_000, ["name"] = offer?.Str("name") ?? id, ["offset"] = offset,
-                }, _stop.Token);
+                };
+                if (check) reply["hash"] = "sha256";
+                if (reset) reply["reset"] = true;
+                await Wire.WriteAsync(ssl, reply, _stop.Token);
+                var good = Sha(data);
+                if (check && Once(ref CorruptGets))
+                {
+                    data = [.. data];
+                    data[^1] ^= 1;
+                }
                 var cut = Interlocked.Exchange(ref CutGetAfter, -1);
                 var send = cut >= 0 ? (int)cut : data.Length - offset;
                 cork.Cork();
                 await ssl.WriteAsync(data.AsMemory(offset, send), _stop.Token);
                 await cork.UncorkAsync(_stop.Token);
                 if (cut >= 0) return;
+                if (check)
+                    await Wire.WriteAsync(ssl, Once(ref AbortGets)
+                        ? new JsonObject { ["t"] = "done", ["aborted"] = true, ["why"] = "changed" }
+                        : new JsonObject { ["t"] = "done", ["sha256"] = good }, _stop.Token);
             }
             else if (request.Str("t") == "put")
             {
@@ -261,8 +289,18 @@ internal sealed class TestPhone : IDisposable
                 var into = Received.GetOrAdd(id, _ => new MemoryStream());
                 if (Saved.ContainsKey(id)) { await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved" }, _stop.Token); continue; }
                 into.Capacity = Math.Max(into.Capacity, (int)size);
+                if (check && Once(ref WrongPrefixes))
+                {
+                    await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "go", ["offset"] = 1, ["prefixSha256"] = new string('0', 64) }, _stop.Token);
+                    // Nothing may come after that.
+                    if (await ssl.ReadAsync(buffer, _stop.Token) > 0) Dones.Enqueue([]);
+                    return;
+                }
                 lock (PutOffsets) PutOffsets.Add(into.Length);
-                await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "go", ["offset"] = into.Length }, _stop.Token);
+                var go = new JsonObject { ["t"] = "go", ["offset"] = into.Length };
+                if (check && into.Length > 0) await Task.Delay(PrefixDelay, _stop.Token);
+                if (check && into.Length > 0) go["prefixSha256"] = Sha(into.GetBuffer().AsSpan(0, (int)into.Length));
+                await Wire.WriteAsync(ssl, go, _stop.Token);
                 var cut = Interlocked.Exchange(ref CutPutAfter, -1);
                 while (into.Length < size)
                 {
@@ -273,6 +311,20 @@ internal sealed class TestPhone : IDisposable
                     into.Write(buffer, 0, read);
                     if (PutBytesPerSecond > 0) await Task.Delay((int)(read * 1000L / PutBytesPerSecond), _stop.Token);
                     PutAt?.Invoke(id, into.Length);
+                }
+                if (cut >= size) return;
+                if (check)
+                {
+                    var done = await Wire.ReadAsync(ssl, _stop.Token);
+                    Dones.Enqueue(done);
+                    var why = done.Str("t") != "done" ? "bad" : done.Bool("aborted") ? "gone"
+                        : Once(ref CorruptPuts) || done.Str("sha256") != Sha(into.GetBuffer().AsSpan(0, (int)into.Length)) ? "corrupt" : null;
+                    if (why is not null)
+                    {
+                        into.SetLength(0);
+                        await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "no", ["why"] = why }, _stop.Token);
+                        continue;
+                    }
                 }
                 Saved[id] = request;
                 await Wire.WriteAsync(ssl, new JsonObject { ["t"] = "saved", ["where"] = "Download/Trey/x" }, _stop.Token);
@@ -303,6 +355,7 @@ internal sealed class TestPhone : IDisposable
             {
                 var got = await _udp.ReceiveAsync(_stop.Token);
                 var question = JsonNode.Parse(got.Buffer)!.AsObject();
+                Interlocked.Increment(ref Questions);
                 if (!PairingOpen && question.Str("who") != PairedPin?[..16]) continue;
                 // Whatever else is on the network may answer, too.
                 await _udp.SendAsync("""{"trey":1,"trey":1}"""u8.ToArray(), got.RemoteEndPoint, _stop.Token);

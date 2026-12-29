@@ -110,7 +110,17 @@ sealed class SetupView : Grid
             var words = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
             words.Children.Add(Wrapped(Words.Name(item.Part), 13, item.State == PartState.Waiting ? "Ink3" : "Ink", FontWeights.SemiBold));
             // One reason for several parts is said once.
-            if (item.State == PartState.Failed && item.Why != said) words.Children.Add(Wrapped(Words.SetupFailed(said = item.Why), 12, "Fail"));
+            if (item.State == PartState.Failed && item.Why != said)
+            {
+                words.Children.Add(Wrapped(Words.SetupFailed(said = item.Why), 12, "Fail"));
+                if (item.Why == "adb")
+                {
+                    var link = new Button { Style = Ui.Res<Style>("Link"), Content = Words.PlatformTools, Margin = new Thickness(-8, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+                    Ui.Name(link, Words.PlatformTools);
+                    link.Click += (_, _) => Os.OpenWebUrl("https://developer.android.com/tools/releases/platform-tools");
+                    words.Children.Add(link);
+                }
+            }
             else if (late && item == state.Items[0]) words.Children.Add(Wrapped(Words.MayAsk, 12, "Ink2"));
             var mark = Mark(item.State);
             mark.VerticalAlignment = VerticalAlignment.Top;

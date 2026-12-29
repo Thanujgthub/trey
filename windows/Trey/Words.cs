@@ -14,6 +14,8 @@ static class Words
     public const string Saved = "Saved. Drag it anywhere.", OnYourPhone = "On your phone", CopiedFromPhone = "Copied from phone", Copied = "Copied";
     public const string Open = "Open", Copy = "Copy", Show = "Show in folder", TryAgain = "Try again", Remove = "Remove", Cancel = "Cancel";
     public const string FindTitle = "Open Trey on your phone", FindSub = "It shows up here by itself when both are on the same Wi-Fi.";
+    public const string FindApart = "Some Wi-Fi keeps devices apart. Use the phone's hotspot or the cable.";
+    public const string PlatformTools = "Get Android SDK Platform-Tools", Selected = "Selected";
     public const string ForgotSub = "Open Trey there to connect again", AgainTitle = "Connect this phone?", AgainSub = "It does not know this laptop yet";
     public const string Connect = "Connect", Connecting = "Connecting", TypeAddress = "Type its address instead", AddressHint = "192.168.1.23", Address = "Phone address";
     public const string CompareTitle = "Same number on your phone?", Yes = "Yes, connect", No = "No", WaitingPhone = "Waiting for your phone";
@@ -93,7 +95,8 @@ static class Words
         "restart" => "The phone still refuses. Restart it, then try again",
         "gone" => "The cable came off. Plug it in and try again",
         "old" => "This phone needs Android 10 or newer",
-        "adb" => "Part of Trey is missing on this laptop. Install it again",
+        "adb" => "The cable needs adb from Google, and it is not on this laptop. Put its files in a folder \"adb\" beside Trey.exe, then try again",
+        "apk" => "The phone app that came with Trey is missing or cannot be read. Install Trey on this laptop again",
         _ => "That did not work. Try again",
     };
 
@@ -144,20 +147,34 @@ static class Words
     }
 
     public static int Percent(long done, long size) => size <= 0 ? 0 : (int)Math.Clamp(done * 100 / size, 0, 100);
-    static (string? Thing, long Speed) pace;
+    static (string? Thing, long Speed, long At) pace;
 
     static string Rate(IReadOnlyList<BarItem> set)
     {
         var thing = set.FirstOrDefault()?.Thing;
         var speed = set.Select(i => i.BytesPerSecond).DefaultIfEmpty().Max();
-        // Every file starts without a pace: until it has one, that of the file before it stays.
-        if (speed > 0) pace = (thing, speed);
-        else if (pace.Thing == thing) speed = pace.Speed;
+        var now = Environment.TickCount64;
+        // Every file of a batch starts without a pace: until it has one, that of the file before it stays. Not for long, and a single file without one stands still.
+        if (speed > 0) pace = (thing, speed, now);
+        else if (pace.Thing == thing && now - pace.At < 2000 && set[0].BatchOf > 1) speed = pace.Speed;
         // Slower than that it is a heap of tiny files: their count says more.
         return speed >= 100_000 ? $", {Size(speed)}/s" : "";
     }
 
-    public static string Moving(long done, long size, IReadOnlyList<BarItem> set) => $"{Percent(done, size)}%{Rate(set)}";
+    public static string Moving(long done, long size, IReadOnlyList<BarItem> set)
+    {
+        var line = $"{Percent(done, size)}%{Rate(set)}";
+        // Core measures half a second before giving a speed and resets it after a stall.
+        // Never estimate from a previous file's pace, or for one member of a batch.
+        if (set is [{ State: ItemState.Moving, BatchOf: 1, BytesPerSecond: >= 100_000 } item])
+        {
+            double seconds = (size - done) / (double)item.BytesPerSecond;
+            if (seconds >= 60) line += $", {Math.Ceiling(seconds / 60)} min";
+        }
+        return line;
+    }
+
+    public static string Photos(int count) => $"{count} photos";
     public static string Count(int done, int total) => $"{done} of {total}";
     public static string Files(int count) => count == 1 ? "1 file" : $"{count} files";
 
@@ -181,7 +198,7 @@ static class Words
     {
         int total = Shown(set);
         if (total == 1) return set[0].Kind == ItemKind.Link ? Short(set[0].Name) : set[0].Name;
-        return set.All(i => i.Kind == ItemKind.Photo) ? $"{total} photos" : set.All(i => i.Kind == ItemKind.Video) ? $"{total} videos" : Files(total);
+        return set.All(i => i.Kind == ItemKind.Photo) ? Photos(total) : set.All(i => i.Kind == ItemKind.Video) ? $"{total} videos" : Files(total);
     }
 
     static string Short(string link)
@@ -224,8 +241,13 @@ static class Words
         "full" => direction == Direction.FromPhone ? "This disk is full" : "The phone is full",
         "denied" => "No photo access on the phone",
         "unwritable" => "Could not save this file",
+        "corrupt" => "Damaged on the way. Try again",
         _ => "Could not read this file",
     };
+
+    /// <summary>Of a photo that could not be fetched or kept. What the phone and the pipe do not name is this laptop's own trouble with the file.</summary>
+    public static string Why(Exception e) =>
+        Why(e is IOException { Message: "gone" or "full" or "denied" or "corrupt" or "unreadable" or "bad" } ? e.Message : "unwritable", Direction.FromPhone);
 
     public static string Status(IReadOnlyList<BarItem> set, LinkState link)
     {

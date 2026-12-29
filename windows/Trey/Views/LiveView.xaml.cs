@@ -39,6 +39,11 @@ public partial class LiveView : UserControl
         Background = Brushes.Transparent;
         Ui.Draggable(this, () =>
         {
+            if (item is { State: ItemState.Done, Kind: ItemKind.Text or ItemKind.Link, Text: string text })
+            {
+                bar.DragText(this, text, item.Kind == ItemKind.Link, Masked);
+                return;
+            }
             var paths = picture is string file && File.Exists(file) ? [file] : ItemChip.Named(set.Where(i => i.State == ItemState.Done));
             if (paths.Count > 0) bar.DragOut(this, paths, (Well.Background as ImageBrush)?.ImageSource as BitmapSource);
         });

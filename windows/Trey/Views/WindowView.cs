@@ -1,6 +1,5 @@
 using System.Windows.Input;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Trey.Shell;
 
@@ -53,6 +52,7 @@ sealed class WindowView : UserControl, IShow
         SetResourceReference(LayoutTransformProperty, "Zoom");
 
         grid = new PhotoGrid(this, Home + 20);
+        grid.SelectionChanged += ShowStatus;
         chips = new ChipRow(this, 28, 20);
         pair = new PairView(this) { LayoutTransform = new ScaleTransform(1.2, 1.2), VerticalAlignment = VerticalAlignment.Top };
         // As high as with a phone found or a number to compare, so nothing above it moves then.
@@ -252,8 +252,6 @@ sealed class WindowView : UserControl, IShow
 
         logo.On = link == LinkState.Connected;
         name.Text = p.Name ?? "";
-        status.Text = Note?.Line ?? Words.Header(p, Trey.Settings.ShowShots);
-        status.Foreground = Ui.Brush((Note?.Fail ?? p.Trouble is not null) ? "Fail" : "Ink2");
         start.Visibility = Words.NeedsSetUp(p) ? Visibility.Visible : Visibility.Collapsed;
         this.link.Visibility = Shows.Link(Trey) is not null ? Visibility.Visible : Visibility.Collapsed;
         paste.Visibility = link == LinkState.Connected ? Visibility.Visible : Visibility.Collapsed;
@@ -271,7 +269,9 @@ sealed class WindowView : UserControl, IShow
 
         bool has = !unpaired && !asking && link == LinkState.Connected && Trey.Settings.ShowShots && p.HasShots && Trey.Shots.Count > 0;
         grid.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
-        grid.Show(has ? Trey.Shots : []);
+        // The link comes back by itself: what was selected is selected still.
+        grid.Show(has ? Trey.Shots : [], lost: link == LinkState.Searching);
+        ShowStatus();
         message.Visibility = has || unpaired || asking ? Visibility.Collapsed : Visibility.Visible;
         bool off = link == LinkState.Connected && !Trey.Settings.ShowShots;
         (title.Text, sub.Text) =
@@ -289,6 +289,13 @@ sealed class WindowView : UserControl, IShow
         // The words in the middle of the page stay clear of a bar that hangs further down.
         message.Margin = new Thickness(24, wantSetup ? high : Home, 24, 0);
         Grow(high, instant);
+    }
+
+    void ShowStatus()
+    {
+        var p = Trey.Phone;
+        status.Text = Note?.Line ?? (grid.SelectedCount > 1 && p.State == LinkState.Connected ? Words.Photos(grid.SelectedCount) : Words.Header(p, Trey.Settings.ShowShots));
+        status.Foreground = Ui.Brush((Note?.Fail ?? p.Trouble is not null) ? "Fail" : "Ink2");
     }
 
     bool Still => !IsLoaded || !SystemParameters.ClientAreaAnimation;
@@ -375,11 +382,13 @@ sealed class WindowView : UserControl, IShow
         drop.Visibility = Visibility.Visible;
     }
 
-    /// <summary>Keys nothing inside has taken: Escape leaves the settings, Ctrl+V does what Clipboard does.</summary>
+    /// <summary>Keys nothing inside has taken: Escape leaves the settings or lets go of the photos, Ctrl+C copies them, Ctrl+V does what Clipboard does.</summary>
     public void Key(KeyEventArgs e)
     {
         if (e.Key == System.Windows.Input.Key.Escape && wantSetup) ShowSetup(false);
         else if (e.Key == System.Windows.Input.Key.Escape && wantSettings) ShowSettings(false);
+        else if (e.Key == System.Windows.Input.Key.Escape && grid.SelectedCount > 0) grid.ClearSelection();
+        else if (e.Key == System.Windows.Input.Key.C && Keyboard.Modifiers == ModifierKeys.Control && grid.SelectedCount > 0 && !e.IsRepeat) grid.CopySelection();
         else if (e.Key == System.Windows.Input.Key.V && Keyboard.Modifiers == ModifierKeys.Control && !e.IsRepeat) Shows.Paste(this);
         else return;
         e.Handled = true;
@@ -412,7 +421,7 @@ sealed class WindowView : UserControl, IShow
         if (fill is not null) owner.ContextMenuOpening += (_, _) => fill(context);
     }
 
-    public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture) => Shows.Drag(this, source, paths, picture);
+    public void DuringDrag(Action drag) => drag();
 
     public void Modal(Action dialog) => dialog();
 

@@ -72,6 +72,9 @@ interface Source : Closeable {
     val size: Long
     val mtime: Long
     fun read(buffer: ByteArray): Int
+
+    /** False when the file changed since it was opened. Asked after the last byte. */
+    fun unchanged(): Boolean = true
 }
 
 sealed interface Opened {
@@ -88,6 +91,12 @@ interface Sink {
 
     /** The connection broke, keep what is there. */
     fun pause()
+
+    /** Hands the first [offset] bytes already held to [onChunk]. False when they cannot be read. */
+    fun readPrefix(offset: Long, onChunk: (ByteArray, Int) -> Unit): Boolean = false
+
+    /** What is there is wrong, drop it. */
+    fun discard() {}
 }
 
 sealed interface Receive {
@@ -125,6 +134,9 @@ interface PhoneHost {
     fun delivered(id: String)
     fun receive(put: Put): Receive
     fun received(id: String, done: Long, size: Long)
+
+    /** A long file is being hashed and no progress is told meanwhile: the phone must not fall asleep. */
+    fun busy() {}
 
     /** [secret]: only for the clipboard, never shown or kept. */
     fun text(id: String, text: String, how: String, secret: Boolean)

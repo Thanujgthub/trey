@@ -425,7 +425,7 @@ class Trey13CoreTest {
         // 1. welcome includes features and quietForMs, and host received peerFeatures.
         assertEquals(0L, welcome.getLong("quietForMs"))
         val welcomeFeatures = welcome.getJSONArray("features").let { arr -> List(arr.length()) { arr.getString(it) } }
-        assertEquals(host.advertisedFeatures, welcomeFeatures)
+        assertEquals(host.advertisedFeatures + "transfer-sha256", welcomeFeatures)
         assertEquals(laptopFeatures.toSet(), host.peerFeatureHistory.poll(5, TimeUnit.SECONDS))
         assertEquals(LaptopStatus(), host.laptopStatusHistory.poll(5, TimeUnit.SECONDS))
 

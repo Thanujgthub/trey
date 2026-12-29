@@ -28,6 +28,9 @@ internal sealed record Nic(IPAddress Address, IPAddress Mask, bool Wired, IReadO
             if (ip != mine) yield return new IPAddress(IPAddress.HostToNetworkOrder((int)ip) & uint.MaxValue);
     }
 
+    /// <summary>Its subnet may be asked address by address. Windows' own mobile hotspot has no gateway: there the laptop is the gateway.</summary>
+    public bool Searchable => Gateways.Count > 0 || Physical && !Wired && (Bits(Address) & 0xFFFF_0000) != 0xA9FE_0000;
+
     public IPAddress Broadcast => new([.. Address.GetAddressBytes().Zip(Mask.GetAddressBytes(), (a, m) => (byte)(a | ~m))]);
 }
 
@@ -127,6 +130,8 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
     public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel) =>
         [.. (await AdbListAsync(cancel)).Where(d => d.State == "device" && (emulators || !d.Serial.StartsWith("emulator-", StringComparison.Ordinal))).Select(d => d.Serial)];
 
+    public Task<bool> AdbMissingAsync(CancellationToken cancel) => adb.MissingAsync(cancel);
+
     /// <summary>What the adb server has on a cable, in whatever state.</summary>
     public async Task<IReadOnlyList<(string Serial, string State)>> AdbListAsync(CancellationToken cancel)
     {
@@ -190,9 +195,7 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
                 var gateways = properties.GatewayAddresses.Select(g => g.Address)
                     .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any)).ToArray();
                 var wired = nic.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet;
-                var physical = (wired || nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211)
-                    && !nic.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
-                    && !nic.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+                var physical = IsPhysical(nic.NetworkInterfaceType, nic.Description);
                 foreach (var u in properties.UnicastAddresses)
                     if (u.Address.AddressFamily == AddressFamily.InterNetwork && !u.IPv4Mask.Equals(IPAddress.Any))
                         list.Add(new Nic(u.Address, u.IPv4Mask, wired, gateways, physical));
@@ -200,6 +203,25 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
         }
         catch (NetworkInformationException) { }
         return list;
+    }
+
+    /// <summary>A virtual Wi-Fi adapter is the laptop's hotspot, on the same radio. A virtual Ethernet one leads to a virtual machine or a VPN.</summary>
+    internal static bool IsPhysical(NetworkInterfaceType type, string description) => type == NetworkInterfaceType.Wireless80211
+        || type is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+            && !description.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
+            && !description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether this laptop still has the address, on whatever interface: a link may run over a tunnel, which <see cref="Nics"/> leaves out.</summary>
+    public static bool IsMine(IPAddress address)
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus is OperationalStatus.Up or OperationalStatus.Unknown)
+                .Any(n => n.GetIPProperties().UnicastAddresses.Any(u => u.Address.Equals(address)));
+        }
+        // Not known is no reason to drop a link. The ping finds out.
+        catch (NetworkInformationException) { return true; }
     }
 
     public static Lane LaneOf(Target target, IReadOnlyList<Nic> nics)

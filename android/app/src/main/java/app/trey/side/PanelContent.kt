@@ -83,6 +83,7 @@ import app.trey.Kind
 import app.trey.LaptopInfo
 import app.trey.LinkState
 import app.trey.MainActivity
+import app.trey.ShareActivity
 import app.trey.PhotoAccess
 import app.trey.R
 import app.trey.Shot
@@ -183,7 +184,7 @@ fun PanelContent(
             Copies(clips, middle, copy = { copyText(context, it)?.let(say) }) {
                 claim()
                 bar.sendNote(it)
-                say(if (connected) "On your laptop" else "Goes when the laptop is back")
+                say("Note queued")
             }
         } else {
             Things(bar, sets, connected, say, close, open, middle, dragSet)
@@ -192,6 +193,15 @@ fun PanelContent(
             url?.let { { say(if (bar.openLinkOnLaptop(it)) "Opened on the laptop" else "Not sent, the laptop is away") } },
             camera = { capture(context, false)?.let(say) ?: close() },
             scan = { capture(context, true)?.let(say) ?: close() },
+            note = {
+                start(context, Intent(MainActivity.COMPOSE_NOTE).setClassName(context, MainActivity.SHORTCUTS)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))?.let(say) ?: close()
+            },
+            folder = {
+                start(context, Intent().setClassName(context, ShareActivity.FOLDER)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
+                    ?.let(say) ?: close()
+            },
             copies = { copies = !copies },
             copiesShown = copies,
             quiet = {
@@ -342,6 +352,8 @@ private fun More(
     openLink: (() -> Unit)?,
     camera: () -> Unit,
     scan: () -> Unit,
+    note: () -> Unit,
+    folder: () -> Unit,
     copies: () -> Unit,
     copiesShown: Boolean,
     quiet: (Long) -> Unit,
@@ -352,6 +364,8 @@ private fun More(
     if (openLink != null) PanelButton("Open on laptop", R.drawable.ic_external_link, Modifier, openLink)
     PanelButton("Camera", R.drawable.ic_camera, Modifier, camera)
     PanelButton("Scan", R.drawable.ic_scan_line, Modifier, scan)
+    PanelButton("Send as note", R.drawable.ic_file_text, Modifier, note)
+    PanelButton("Send folder", R.drawable.ic_file, Modifier, folder)
     PanelButton(if (copiesShown) "Back" else "Copies", R.drawable.ic_clipboard_list, Modifier, copies)
     PanelButton("Quiet 15 min", R.drawable.ic_moon, Modifier) { quiet(15 * 60_000L) }
     PanelButton("Quiet 1 h", R.drawable.ic_moon, Modifier) { quiet(3_600_000L) }

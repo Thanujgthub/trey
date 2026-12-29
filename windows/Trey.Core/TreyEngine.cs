@@ -142,7 +142,9 @@ public sealed partial class TreyEngine : ITrey
             // A laptop that only sleeps would never clean up otherwise.
             using var day = new PeriodicTimer(TimeSpan.FromDays(1));
             do Store.Clean(Items.Where(i => i.Pinned || i.State != ItemState.Done).Select(i => i.Path).OfType<string>()
-                    .Concat(ItemList.Pending.SelectMany(p => p.Paths)),
+                    .Concat(ItemList.Pending.SelectMany(p => p.Paths))
+                    // A long video over a slow link takes longer than what is new is spared.
+                    .Concat(ShotRoll.WaitingFetches().Select(f => f.Partial)),
                 Transfers.PartialFolder(Settings.ReceivedFolder), id => ItemList.Find(id) is { Item.State: not ItemState.Done });
             while (await day.WaitForNextTickAsync(Stopping));
         });
@@ -257,7 +259,8 @@ public sealed partial class TreyEngine : ITrey
             Battery = status["battery"] is null ? p.Battery : (int)Math.Clamp(status.Num("battery"), 0, 100),
             Charging = status.Bool("charging"),
             HasShots = photos,
-            App = status.Text("app", 32) is { Length: > 0 } app ? app : null,
+            // A status names only what changed. A phone that never said it is an old one.
+            App = status.Text("app", 32) is { Length: > 0 } app ? app : newLink ? null : p.App,
             Lacks = LacksOf(status), Features = features, QuietForMs = quiet,
             Call = features.Contains("call-state") ? p.Call : null,
             InCall = features.Contains("call-state") && p.InCall,
@@ -519,7 +522,7 @@ public sealed partial class TreyEngine : ITrey
             {
                 Store.Log("picture", e);
                 // A why of the protocol, never a message that may name files of this laptop.
-                if (!screenshot) Reply("failed", shot.Id, e.Message is "gone" or "full" or "denied" or "unreadable" or "bad" ? e.Message : "unwritable");
+                if (!screenshot) Reply("failed", shot.Id, e.Message is "gone" or "full" or "denied" or "unreadable" or "bad" or "corrupt" ? e.Message : "unwritable");
                 return;
             }
             if (!screenshot) Reply("got", shot.Id);
@@ -762,6 +765,7 @@ public sealed partial class TreyEngine : ITrey
             entry.DeletePartial(Store);
             entry.PartFolder = null;
         }
+        entry.Changes = 0;
         ItemList.Update(itemId, i => i with { State = ItemState.Waiting, Why = null, Done = 0 });
         Link.Poke();
         Link.Wake();
@@ -785,7 +789,8 @@ public sealed partial class TreyEngine : ITrey
     public Task<string> FetchAsync(Shot shot, IProgress<double>? progress = null, CancellationToken cancel = default) =>
         ShotRoll.FetchAsync(shot, progress, cancel);
 
-    public Task<string> KeepAsync(Shot shot, CancellationToken cancel = default) => ShotRoll.KeepAsync(shot, cancel);
+    public Task<string> KeepAsync(Shot shot, CancellationToken cancel = default, string? batch = null, int batchOf = 1) =>
+        ShotRoll.KeepAsync(shot, cancel, batch, batchOf);
 
     public void StartFinding() => Pairer.StartFinding();
     public void StopFinding() => Pairer.StopFinding();

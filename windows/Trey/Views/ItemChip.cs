@@ -60,6 +60,12 @@ sealed class ItemChip : Button
         flash.Tick += (_, _) => { flash.Stop(); Show(set); };
         Ui.Draggable(this, () =>
         {
+            if (set is [{ Kind: ItemKind.Text or ItemKind.Link, Text: string text } item])
+            {
+                ReleaseMouseCapture();
+                bar.DragText(this, text, item.Kind == ItemKind.Link);
+                return;
+            }
             var paths = Named(set);
             if (paths.Count == 0) return;
             ReleaseMouseCapture();

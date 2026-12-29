@@ -48,6 +48,11 @@ sealed class ClipRow : Grid
         var chip = new Button { Style = Ui.Res<Style>("Chip"), Height = 48, Margin = new Thickness(0, 0, 8, 0), Content = row };
         Ui.Name(chip, $"{Words.Copy}: {line}");
         chip.Click += (_, _) => Copy(clip);
+        Ui.Draggable(chip, () =>
+        {
+            chip.ReleaseMouseCapture();
+            bar.DragText(chip, clip.Text, clip.IsLink, Masked);
+        });
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item(Words.Copy, () => Copy(clip)));
         if (clip.IsLink) menu.Items.Add(Ui.Item(Words.Open, () => Os.OpenWebUrl(clip.Text)));

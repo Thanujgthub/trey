@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -13,15 +14,25 @@ android {
         applicationId = "app.trey"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.4.0"
     }
-    // Outside the repository on purpose; without it release builds are unsigned.
-    val keys = file("Keys/release.properties").takeIf { it.isFile }?.let { source ->
+    // Keys/release.properties outside the repository on purpose; without any key release builds are unsigned, or debug-signed with -Ptrey.debugSign.
+    val envStore = System.getenv("TREY_STORE_FILE")?.takeIf { it.isNotEmpty() }
+    val props = System.getenv("TREY_SIGNING_PROPS")?.takeIf { it.isNotEmpty() }?.let(::File)
+        ?: rootProject.projectDir.resolve("../../Keys/release.properties")
+    val keys = props.takeIf { envStore == null && it.isFile }?.let { source ->
         Properties().apply { source.inputStream().use(::load) }
     }
-    if (keys != null) signingConfigs.create("release") {
-        storeFile = file(keys.getProperty("storeFile"))
+    if (envStore != null) signingConfigs.create("release") {
+        // A relative path is meant from the repository's root.
+        storeFile = rootProject.projectDir.parentFile.resolve(envStore)
+        storePassword = System.getenv("TREY_STORE_PASSWORD")
+        keyAlias = System.getenv("TREY_KEY_ALIAS")
+        keyPassword = System.getenv("TREY_KEY_PASSWORD")
+    } else if (keys != null) signingConfigs.create("release") {
+        // A relative path is meant from where release.properties lies.
+        storeFile = props.absoluteFile.resolveSibling(keys.getProperty("storeFile"))
         storePassword = keys.getProperty("storePassword")
         keyAlias = keys.getProperty("keyAlias")
         keyPassword = keys.getProperty("keyPassword")
@@ -29,6 +40,7 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug").takeIf { providers.gradleProperty("trey.debugSign").isPresent }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

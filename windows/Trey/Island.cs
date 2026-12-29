@@ -934,10 +934,10 @@ sealed class Island : Grid, IShow
         }
     }
 
-    public void DragOut(DependencyObject source, IReadOnlyList<string> paths, BitmapSource? picture)
+    public void DuringDrag(Action drag)
     {
         dragOut = true;
-        try { Shows.Drag(this, source, paths, picture); }
+        try { drag(); }
         finally
         {
             dragOut = false;

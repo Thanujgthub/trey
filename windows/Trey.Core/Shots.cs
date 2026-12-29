@@ -11,6 +11,8 @@ internal sealed class Fetch(Shot shot, string path, CancellationTokenSource sour
     public Shot Shot { get; } = shot;
     public string Key => "fetch " + Path;
     public string Path { get; } = path;
+    /// <summary>What is here of it so far.</summary>
+    public string Partial => Path + ".part";
     public long Size = shot.Size, Mtime;
     public int Waiting;
     public CancellationToken Token { get; } = source.Token;
@@ -41,6 +43,8 @@ internal sealed class Shots(TreyEngine engine)
     readonly SemaphoreSlim _keeping = new(1, 1);
     List<Shot> _answer = [];
     bool _photos, _asked, _loading, _fresh, _ended;
+    /// <summary>The phone answers every question, in order. Only the answer to the last one counts.</summary>
+    int _unanswered;
 
     public IReadOnlyList<Shot> All { get; private set; } = [];
 
@@ -93,7 +97,7 @@ internal sealed class Shots(TreyEngine engine)
         Set([]);
     }
 
-    public void LinkDown() { lock (_gate) _loading = false; }
+    public void LinkDown() { lock (_gate) (_loading, _unanswered) = (false, 0); }
 
     public void More()
     {
@@ -106,6 +110,7 @@ internal sealed class Shots(TreyEngine engine)
     {
         if (!engine.Link.Connected) return;
         (_asked, _loading, _fresh, _answer) = (true, true, before is null, []);
+        _unanswered++;
         engine.Run(() => engine.Link.SendAsync(new JsonObject { ["t"] = "photos", ["before"] = before, ["limit"] = Page }));
     }
 
@@ -124,9 +129,9 @@ internal sealed class Shots(TreyEngine engine)
     {
         lock (_gate)
         {
-            if (!_loading) return;
-            _answer.AddRange(Parse(message).Select(s => s.Shot));
-            if (!message.Bool("end")) return;
+            if (_unanswered == 0) return;
+            if (_unanswered == 1) _answer.AddRange(Parse(message).Select(s => s.Shot));
+            if (!message.Bool("end") || --_unanswered > 0 || !_loading) return;
             _loading = false;
             _ended = _answer.Count < Page;
             Set(_fresh ? _answer : All.Concat(_answer));
@@ -219,7 +224,7 @@ internal sealed class Shots(TreyEngine engine)
     string? Already(Shot shot, string key) =>
         engine.ItemList.Kept(key) is { } path && new FileInfo(path) is { Exists: true } file && file.Length == shot.Size ? path : null;
 
-    public async Task<string> KeepAsync(Shot shot, CancellationToken cancel)
+    public async Task<string> KeepAsync(Shot shot, CancellationToken cancel = default, string? batch = null, int batchOf = 1)
     {
         var key = CacheKey(shot);
         if (Already(shot, key) is { } first) return first;
@@ -237,7 +242,7 @@ internal sealed class Shots(TreyEngine engine)
                 {
                     Id = shot.Id, Direction = Direction.FromPhone, Kind = Names.Kind(shot.Mime), Name = Path.GetFileName(target),
                     At = DateTimeOffset.Now, State = ItemState.Done, Size = shot.Size, Done = shot.Size, Path = target,
-                    Thumb = shot.Thumb.Length > 0 ? shot.Thumb : null,
+                    Thumb = shot.Thumb.Length > 0 ? shot.Thumb : null, Batch = batch, BatchOf = batch is null ? 1 : Math.Max(1, batchOf),
                 },
                 Mime = shot.Mime,
             });

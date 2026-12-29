@@ -1,5 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="clipboard"
+        android:icon="@drawable/shortcut_clipboard_paste"
+        android:shortcutShortLabel="@string/send_clipboard">
+        <intent
+            android:action="app.trey.action.SEND_CLIPBOARD"
+            android:targetPackage="app.trey"
+            android:targetClass="app.trey.Shortcuts" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="last_photo"
+        android:icon="@drawable/shortcut_image"
+        android:shortcutShortLabel="@string/last_photo">
+        <intent
+            android:action="app.trey.action.LAST_PHOTO"
+            android:targetPackage="app.trey"
+            android:targetClass="app.trey.Shortcuts" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan"
+        android:icon="@drawable/shortcut_scan_line"
+        android:shortcutShortLabel="@string/scan_document">
+        <intent
+            android:action="app.trey.action.SCAN_DOCUMENT"
+            android:targetPackage="app.trey"
+            android:targetClass="app.trey.Shortcuts" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quiet"
+        android:icon="@drawable/shortcut_moon"
+        android:shortcutShortLabel="@string/quiet_15">
+        <intent
+            android:action="app.trey.action.QUIET_15"
+            android:targetPackage="app.trey"
+            android:targetClass="app.trey.Shortcuts" />
+    </shortcut>
     <share-target android:targetClass="app.trey.ShareActivity">
         <data android:mimeType="*/*" />
         <category android:name="app.trey.category.LAPTOP" />

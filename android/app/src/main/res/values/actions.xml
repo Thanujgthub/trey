@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="send_clipboard">Send Clipboard</string>
+    <string name="last_photo">Last Photo</string>
+    <string name="scan_document">Scan Document</string>
+    <string name="quiet_15">Quiet 15 min</string>
+    <string name="quiet_mode">Trey Quiet</string>
+    <string name="edge_bar">Trey Edge Bar</string>
+    <string name="send_as_note">Send as note</string>
+</resources>

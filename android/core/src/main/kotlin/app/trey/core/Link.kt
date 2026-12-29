@@ -34,8 +34,8 @@ internal class Link(val conn: Conn, private val log: (String) -> Unit) {
     /** What the laptop said with `want`. It goes with this link. */
     @Volatile var wantsCodes = false
 
-    /** Set before start(), then only touched by the sender thread. */
-    var lastStatus: PhoneStatus? = null
+    /** The status and the name of the phone last told. Set before start(), then only touched by the sender thread. */
+    var lastStatus: Pair<PhoneStatus, String>? = null
 
     /** Camera roll queries and waiting offers, so a slow one does not delay `pong`. */
     val slow = serialExecutor("trey-shots")

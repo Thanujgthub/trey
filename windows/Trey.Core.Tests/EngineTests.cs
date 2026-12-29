@@ -545,7 +545,9 @@ public class EngineTests(ITestOutputHelper output)
     public async Task StartsAndStopsItsOwnAdb()
     {
         const int port = 5099;
-        const string exe = @".tools\android-sdk\platform-tools\adb.exe";
+        var sdk = Environment.GetEnvironmentVariable("ANDROID_HOME") ?? Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk");
+        var exe = Path.Combine(sdk, "platform-tools", "adb.exe");
         if (!File.Exists(exe)) return;
         var adb = new AdbServer(port, null);
         var clock = Stopwatch.StartNew();
@@ -609,10 +611,13 @@ public class EngineTests(ITestOutputHelper output)
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2));
     }
 
-    [Fact]
-    public async Task Throughput()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Throughput(bool check)
     {
         await using var rig = new Rig();
+        if (check) rig.Phone.Features = ["transfer-sha256"];
         var engine = await rig.Connected();
         const int size = 256 << 20;
         var data = new byte[size];
@@ -626,8 +631,8 @@ public class EngineTests(ITestOutputHelper output)
         rig.Phone.Offer("s-t", "down.bin", data);
         await Until(() => engine.Items.Any(i => i.Direction == Direction.FromPhone && i.State == ItemState.Done), 60);
         var down = 256 / clock.Elapsed.TotalSeconds;
-        var line = $"to phone {up:0} MB/s, from phone {down:0} MB/s";
+        var line = $"{(check ? "checked, " : "")}to phone {up:0} MB/s, from phone {down:0} MB/s";
         output.WriteLine(line);
-        File.WriteAllText(@".scratch\engine\throughput.txt", line);
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory, check ? "throughput-checked.txt" : "throughput.txt"), line);
     }
 }

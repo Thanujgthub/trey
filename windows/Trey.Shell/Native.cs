@@ -17,6 +17,7 @@ internal static partial class Native
     public static partial uint RegisterClipboardFormat(string name);
 
     [LibraryImport("kernel32")] private static partial nint GlobalAlloc(uint flags, nuint bytes);
+    [LibraryImport("kernel32")] public static partial nint GlobalFree(nint handle);
     [LibraryImport("kernel32")] public static partial nint GlobalLock(nint handle);
     [LibraryImport("kernel32")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GlobalUnlock(nint handle);
     [LibraryImport("kernel32")] public static partial nuint GlobalSize(nint handle);
