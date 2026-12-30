@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 private const val MAX_FINISHED = 500
 private const val MAX_CANCELS = 100
@@ -73,13 +74,18 @@ class Store(context: Context) {
             val json = JSONObject(text)
             json.optJSONObject("peer")?.let { savedPeer = Peer(it.getString("pin"), it.getString("name")) }
             val default = Prefs()
+            val sideAt = json.optDouble("sideAt", default.sideAt.toDouble()).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: default.sideAt
+            // Up to 1.4.0 the bar began at 40%, right where the thumb swipes Back. One the owner moved stays.
+            val moveUp = json.optInt("barSchema", 1) < 2 && abs(sideAt - 0.4f) < 0.005f
             savedPrefs = Prefs(
                 json.optBoolean("clipboard", true), json.optBoolean("shots", true),
                 json.optBoolean("copy", true), json.optBoolean("codes", true), json.optBoolean("bar", true),
                 if (json.optString("side") == "right") Side.Right else Side.Left,
-                json.optDouble("sideAt", default.sideAt.toDouble()).toFloat().coerceIn(0f, 1f),
+                if (moveUp) default.sideAt else sideAt,
                 SideSize.entries.firstOrNull { it.name.equals(json.optString("size"), true) } ?: default.sideSize,
                 json.optBoolean("swipeOpen"), json.optBoolean("autoOpenLinks"), json.optBoolean("savePictures"),
+                json.optDouble("panelAt").toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+                json.optBoolean("doubleTapOpen"), json.optBoolean("autoHideSide"),
             )
             hidden = json.optBoolean("hidden")
             quiet = json.optLong("quietUntil")
@@ -234,10 +240,14 @@ class Store(context: Context) {
                 .put("bar", savedPrefs.sideBar)
                 .put("side", savedPrefs.side.name.lowercase())
                 .put("sideAt", savedPrefs.sideAt.toDouble())
+                .put("barSchema", 2)
+                .put("panelAt", savedPrefs.panelAt?.toDouble())
                 .put("size", savedPrefs.sideSize.name.lowercase())
                 .put("swipeOpen", savedPrefs.swipeOpen)
                 .put("autoOpenLinks", savedPrefs.autoOpenLinks)
                 .put("savePictures", savedPrefs.saveLaptopPictures)
+                .put("doubleTapOpen", savedPrefs.doubleTapOpen)
+                .put("autoHideSide", savedPrefs.autoHideSide)
                 .put("hidden", hidden)
                 .put("quietUntil", quiet)
                 .put("items", list)

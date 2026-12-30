@@ -22,6 +22,9 @@ fun rest(size: SideSize) = when (size) {
 /** Snoozed by a flick: hardly there. */
 val tucked = Shape(3f, 40f, 2f, 1f)
 
+/** Out of sight until it is needed. */
+val ghost = Shape(0f, 0f, 0f, 0f)
+
 /** While the keyboard is open. */
 val typing = Shape(3f, 48f, 2f, 2f)
 

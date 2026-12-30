@@ -14,8 +14,8 @@ android {
         applicationId = "app.trey"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = 7
+        versionName = "1.4.1"
     }
     // Keys/release.properties outside the repository on purpose; without any key release builds are unsigned, or debug-signed with -Ptrey.debugSign.
     val envStore = System.getenv("TREY_STORE_FILE")?.takeIf { it.isNotEmpty() }

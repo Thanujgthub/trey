@@ -13,6 +13,7 @@ import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.DragEvent
@@ -48,12 +49,14 @@ import app.trey.ui.things
 import app.trey.ui.title
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.Reference
 
 private const val ASKED = "copyingAsked"
@@ -68,6 +71,19 @@ private const val PATIENCE = 30_000L
 /** While the keyboard is open the bar stays this high up at least, as a part of the screen. */
 private const val ABOVE_KEYS = 0.3f
 
+/** The keyboard's height is not known. */
+private const val UNKNOWN = -1
+
+/** Home or the recent apps were called: an overlay keeps the focus then, so nothing else tells. */
+@Suppress("DEPRECATION")
+private const val LEAVES = Intent.ACTION_CLOSE_SYSTEM_DIALOGS
+
+/** The owner has gone on to something else by then. */
+private const val STALE = 3_000L
+
+/** The open bar stands at least this far down, where the thumb is, until it is carried elsewhere. */
+private const val THUMB = 0.6f
+
 /** The bar at the edge of the phone, over every app. Lives as long as the service it is made with. */
 class SideBar(private val context: Context, private val bar: TreyBar) {
     fun start() {
@@ -77,10 +93,11 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         things.clear()
         window = windowContext()
         window.registerComponentCallbacks(configuration)
-        // Exported: "unlocked" comes from the system's screens, not the system itself. Only the system may send either.
+        // Exported: "unlocked" comes from the system's screens, not the system itself. Only the system may send these.
+        // From Android 12 on, that is: before, another app could at most close the open bar.
         ContextCompat.registerReceiver(
             window, screen,
-            IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) },
+            IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT); addAction(LEAVES) },
             ContextCompat.RECEIVER_EXPORTED,
         )
         scope.launch { combine(bar.prefs, bar.health, bar.sideAway, bar.link) { _, _, _, _ -> }.collect { evaluate() } }
@@ -88,6 +105,18 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         scope.launch { bar.ringing.collect { show() } }
         scope.launch { bar.copied.collect { handle?.flash() } }
         (bar as? LiveBar)?.let { live ->
+            scope.launch {
+                live.openAsk.collect { at ->
+                    @OptIn(ExperimentalCoroutinesApi::class)
+                    live.openAsk.resetReplayCache()
+                    if (SystemClock.uptimeMillis() - at > STALE) return@collect
+                    // The shade or a screen of Trey may still be going. Where the bar stays away, it does not open either.
+                    withTimeoutOrNull(2000) {
+                        while (handle?.isAttachedToWindow != true || fullScreen || bar.sideAway.value) delay(30)
+                        host.open()
+                    }
+                }
+            }
             scope.launch {
                 live.captureAsk.collect { ask ->
                     if (ask == null || System.currentTimeMillis() - ask.at > PATIENCE) return@collect
@@ -134,6 +163,9 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private var typing = false
 
+    // How much of the screen's bottom the keyboard takes. Only the open bar's window is large enough to be told.
+    private var keys = UNKNOWN
+
     // 0 is where the owner left it, 1 is out of the keyboard's way.
     private var lift = 0f
     private var glide: ValueAnimator? = null
@@ -158,10 +190,17 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         }
         handle?.settle()
         if (!on) {
+            keys(UNKNOWN)
             val wait = waiting ?: return
             waiting = null
             if (System.currentTimeMillis() - wait.at < PATIENCE) say(wait.note, wait.ms, wait.set, wait.tap)
         }
+    }
+
+    private fun keys(height: Int) {
+        if (keys == height) return
+        keys = height
+        panel?.stand()
     }
 
     private fun windowContext(): Context {
@@ -255,6 +294,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         glide?.cancel()
         lift = 0f
         typing = false
+        keys = UNKNOWN
         heldAt = null
         heldSide = null
     }
@@ -269,11 +309,11 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             params.width = 1
             params.height = 1
             params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
-        } else {
-            params.flags = params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            params.alpha = 0f
+            runCatching { wm.updateViewLayout(view, params) }
         }
-        runCatching { wm.updateViewLayout(view, params) }
         view.invalidate()
+        // Back from full screen this brings the size and the touches back, too.
         view.post { view.settle() }
     }
 
@@ -305,6 +345,19 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         return wanted.coerceIn(top + half, maxOf(top + half, height - bottom - half))
     }
 
+    /** Where the room for the open bar ends: the navigation bar or the keyboard begins there. */
+    private val floor get() = screenSize.second - maxOf(safe.second, keys)
+
+    /** The middle of the open bar, [panelHeightPx] tall: where the owner carried it, else within the thumb's reach. */
+    private fun panelCentre(panelHeightPx: Int): Float {
+        val prefs = bar.prefs.value
+        val half = panelHeightPx / 2f
+        val least = safe.first + half
+        // The keyboard is there and its height not known yet.
+        if (typing && keys == UNKNOWN) return least
+        return ((prefs.panelAt ?: maxOf(prefs.sideAt, THUMB)) * screenSize.second).coerceIn(least, maxOf(least, floor - half))
+    }
+
     private fun restHalf() = (rest(bar.prefs.value.sideSize).let { it.length / 2 + it.s }) * window.resources.displayMetrics.density
 
     /** Keeps the bar's new place, [centre] in pixels. */
@@ -317,12 +370,17 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     }
 
     private val host = object : Handle.Host {
-        override fun window(width: Int, height: Int, centre: Float) {
+        override fun window(width: Int, height: Int, centre: Float, touchable: Boolean) {
             val view = handle ?: return
             if (fullScreen) return
             val y = (centre - height / 2f).toInt()
             val gravity = Gravity.TOP or if (this@SideBar.right) Gravity.RIGHT else Gravity.LEFT
-            if (params.width == width && params.height == height && params.y == y && params.gravity == gravity) return
+            val flags = if (touchable) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
+            // Android 12 drops touches that go through a window more solid than 0.8, even one of a single pixel.
+            val alpha = if (!touchable && width <= 1 && height <= 1) 0f else 1f
+            if (params.width == width && params.height == height && params.y == y && params.gravity == gravity && params.flags == flags && params.alpha == alpha) return
+            params.flags = flags
+            params.alpha = alpha
             params.width = width
             params.height = height
             params.y = y
@@ -335,6 +393,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         override val reduced get() = !android.animation.ValueAnimator.areAnimatorsEnabled()
         override val away get() = fullScreen
         override val swipeOpen get() = bar.prefs.value.swipeOpen
+        override val doubleTapOpen get() = bar.prefs.value.doubleTapOpen
+        override val autoHide get() = bar.prefs.value.autoHideSide
         override val typing get() = this@SideBar.typing
         override val tucked get() = this@SideBar.tucked
 
@@ -384,6 +444,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         }
 
         override fun held(centre: Float, x: Float) {
+            val before = this@SideBar.right
             heldAt = centre
             val width = screenSize.first
             // Not at the middle: it must not flutter between the edges there.
@@ -392,7 +453,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
                 x < width * 0.4f -> Side.Left
                 else -> heldSide ?: bar.prefs.value.side
             }
-            handle?.settle()
+            if (this@SideBar.right == before) handle?.reposition() else handle?.settle()
         }
 
         override fun placed() {
@@ -472,11 +533,25 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         override val shape get() = handle?.shape ?: rest(bar.prefs.value.sideSize)
         override val screenHeight get() = screenSize.second
         override val safe get() = this@SideBar.safe
+        override val floor get() = this@SideBar.floor
+        override fun panelCentre(panelHeightPx: Int) = this@SideBar.panelCentre(panelHeightPx)
+
+        override fun keyboard(over: Int, seen: Boolean) {
+            // Not seen: closed, which the handle hears too, or this window stands above the keyboard now.
+            if (over > 0) keys(over + this@SideBar.safe.second)
+            // Seen and over nothing: it floats, and the bar may stand where it always does.
+            else if (seen && this@SideBar.typing) keys(0)
+        }
+
+        override val typing get() = this@SideBar.typing
+
         override fun centre(half: Float) = this@SideBar.centre(half)
         override fun layout(width: Int, height: Int) = this@SideBar.layout(width, height)
 
         override fun covering(covering: Boolean) {
             handle?.hidden = covering
+            // Closed: the next keyboard may be another one.
+            if (!covering) keys = UNKNOWN
         }
 
         override fun opened() {
@@ -489,11 +564,12 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             ownDrag = true
         }
 
-        override val typing get() = this@SideBar.typing
         override val screenWidth get() = screenSize.first
 
-        override fun moved(centre: Float, right: Boolean) {
-            place(centre, if (right) Side.Right else Side.Left)
+        override fun panelMoved(centre: Float, right: Boolean) {
+            val height = screenSize.second
+            if (height <= 0) return
+            bar.update(bar.prefs.value.copy(side = if (right) Side.Right else Side.Left, panelAt = (centre / height).coerceIn(0f, 1f)))
         }
 
         override fun claim() = this@SideBar.claim()
@@ -634,6 +710,11 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         override fun onReceive(c: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 panel?.closeNow()
+                return
+            }
+            if (intent.action == LEAVES) {
+                // Not for the shade: a tile closes it to open the bar.
+                if (intent.getStringExtra("reason") in setOf("homekey", "recentapps") && panel?.isOpen == true) panel?.close()
                 return
             }
             (bar as? LiveBar)?.expireQuiet()

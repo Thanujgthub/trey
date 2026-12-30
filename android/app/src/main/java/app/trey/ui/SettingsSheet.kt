@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,11 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.Copying
 import app.trey.LinkState
 import app.trey.PhotoAccess
+import app.trey.Side
 import app.trey.SideSize
 import app.trey.TreyBar
 
@@ -77,25 +81,28 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                 "Allow photos to see them here".takeIf { access == PhotoAccess.None },
             ) { bar.update(prefs.copy(shotsOnLaptop = it)) }
             Toggle("Codes on the laptop", prefs.codesOnLaptop, cable.takeIf { !health.codes }) { bar.update(prefs.copy(codesOnLaptop = it)) }
-            Toggle("Bar at the edge", prefs.sideBar, "Needs Display over other apps".takeIf { !health.mayDraw }) {
-                bar.update(prefs.copy(sideBar = it))
-            }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
-                SideSize.entries.forEach { size ->
-                    SegmentedButton(
-                        prefs.sideSize == size,
-                        { bar.update(prefs.copy(sideSize = size)) },
-                        SegmentedButtonDefaults.itemShape(size.ordinal, SideSize.entries.size),
-                        Modifier.heightIn(min = 48.dp),
-                        enabled = prefs.sideBar,
-                        // Without the tick all three words fit at large text.
-                        icon = {},
-                    ) { Text(size.name, maxLines = 1) }
-                }
-            }
+            Toggle(
+                "Bar at the edge", prefs.sideBar,
+                when {
+                    !health.mayDraw -> "Needs Display over other apps"
+                    prefs.autoHideSide -> "Shows when you drag, receive, or tap the tile."
+                    prefs.doubleTapOpen -> "Double-tap to open. Hold to move."
+                    else -> "Tap to open. Hold to move."
+                },
+            ) { bar.update(prefs.copy(sideBar = it)) }
             if (prefs.sideBar) {
-                Toggle("Swipe to open", prefs.swipeOpen, "Back does not work on the strip the bar covers.") {
-                    bar.update(prefs.copy(swipeOpen = it))
+                Choice(Side.entries, prefs.side) { bar.update(prefs.copy(side = it)) }
+                Toggle("Auto-hide until needed", prefs.autoHideSide, subtitle = "Open it from the notification or the Trey Edge Bar tile.") {
+                    bar.update(prefs.copy(autoHideSide = it))
+                }
+                if (!prefs.autoHideSide) {
+                    Choice(SideSize.entries, prefs.sideSize) { bar.update(prefs.copy(sideSize = it)) }
+                    Toggle("Double-tap to open", prefs.doubleTapOpen, subtitle = "Prevents accidental opens when holding the edge.") {
+                        bar.update(prefs.copy(doubleTapOpen = it))
+                    }
+                    Toggle("Swipe to open", prefs.swipeOpen, "Back does not work on the strip the bar covers.") {
+                        bar.update(prefs.copy(swipeOpen = it))
+                    }
                 }
             }
             Setting(
@@ -152,8 +159,32 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Toggle(label: String, on: Boolean, why: String? = null, change: (Boolean) -> Unit) = Row(
+private fun <T : Enum<T>> Choice(all: List<T>, picked: T, pick: (T) -> Unit) =
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
+        all.forEach { one ->
+            SegmentedButton(
+                picked == one,
+                { pick(one) },
+                SegmentedButtonDefaults.itemShape(one.ordinal, all.size),
+                Modifier.heightIn(min = 48.dp),
+                // Without the tick all the words fit at large text.
+                icon = {},
+            ) {
+                Text(
+                    one.name,
+                    maxLines = 1,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = MaterialTheme.typography.labelLarge.fontSize),
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+@Composable
+private fun Toggle(label: String, on: Boolean, why: String? = null, subtitle: String? = null, change: (Boolean) -> Unit) = Row(
     Modifier
         .fillMaxWidth()
         .toggleable(on, role = Role.Switch, onValueChange = change)
@@ -163,6 +194,7 @@ private fun Toggle(label: String, on: Boolean, why: String? = null, change: (Boo
 ) {
     Column(Modifier.weight(1f).padding(end = 16.dp)) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Ink2)
         // Only what is switched on can be missing something.
         if (why != null && on) Text(why, style = MaterialTheme.typography.bodyMedium, color = Ink2)
     }

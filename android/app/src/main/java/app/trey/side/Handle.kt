@@ -63,8 +63,10 @@ data class Face(
     val progress: Float? = null,
 )
 
-private const val DOUBLE_TAP = 300L
-private const val HOLD = 260L
+private const val DOUBLE_TAP = 350L
+
+/** Longer than a finger rests before it swipes Back. */
+private val HOLD = maxOf(400L, ViewConfiguration.getLongPressTimeout().toLong())
 private const val SLIDE = 180L
 private const val HOVER = 150L
 private const val IDLE = 5000L
@@ -76,8 +78,8 @@ private const val NEW_NOTE = 350L
 @SuppressLint("ViewConstructor")
 class Handle(context: Context, private val host: Host) : View(context) {
     interface Host {
-        /** The window has to be at least this large, in pixels, with its middle at [centre] of the screen's height. */
-        fun window(width: Int, height: Int, centre: Float)
+        /** The window has to be at least this large, in pixels, with its middle at [centre] of the screen's height. Not [touchable]: every touch goes to the app under it. */
+        fun window(width: Int, height: Int, centre: Float, touchable: Boolean)
 
         /** Where the middle of something [half] as long goes (its shoulders included), kept inside the safe area. */
         fun centre(half: Float): Float
@@ -87,6 +89,12 @@ class Handle(context: Context, private val host: Host) : View(context) {
 
         /** The owner wants the pull from the edge too: the system's back swipe then stays off the bar's middle. */
         val swipeOpen: Boolean
+
+        /** Two taps open it, not one. */
+        val doubleTapOpen: Boolean
+
+        /** Nothing is at the edge until something is dragged or has to be said. */
+        val autoHide: Boolean
 
         /** The keyboard is open. */
         val typing: Boolean
@@ -133,6 +141,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
             stir()
             // Its picture comes a moment later: no reason to begin again.
             if (before?.copy(picture = null) != value.note?.copy(picture = null)) {
+                lastTap = 0
                 if (value.note != null) {
                     noteAt = now()
                     shown = value.note
@@ -158,7 +167,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
             invalidate()
         }
 
-    private enum class State { Rest, Held, Note, Peek, Drop, Tucked, Typing }
+    private enum class State { Rest, Held, Note, Peek, Drop, Tucked, Typing, Ghost }
 
     private var state = State.Rest
     private var shown: Note? = null
@@ -205,7 +214,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         ViewCompat.addAccessibilityAction(this, "Other edge") { _, _ -> host.otherSide(); true }
         ViewCompat.addAccessibilityAction(this, "Snooze for 10 minutes") { _, _ -> host.snooze(); true }
         ViewCompat.addAccessibilityAction(this, "Dismiss") { _, _ -> host.dismissNote(); true }
-        // Also what a screen reader does: it opens at once. A finger taps twice.
+        // Also what a screen reader does: it opens at once, also while snoozed.
         setOnClickListener { if (face.note == null || !host.tapNote()) host.open() }
         if (Build.VERSION.SDK_INT >= 31) {
             setOnReceiveContentListener(arrayOf("image/*", "video/*", "audio/*", "text/*", "application/*")) { _, payload ->
@@ -242,6 +251,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
             State.Drop -> Shape(104f, dropLength(), 28f, 12f)
             State.Tucked -> tucked
             State.Typing -> typing
+            State.Ghost -> ghost
         }
     }
 
@@ -255,7 +265,10 @@ class Handle(context: Context, private val host: Host) : View(context) {
 
     /** The window for a shape, in pixels: what is drawn and what feels the finger. */
     private fun window(state: State, shape: Shape): Pair<Float, Float> = when (state) {
-        State.Rest, State.Held, State.Tucked, State.Typing -> dp(shape.depth + 14) to dp(shape.length + 24)
+        // Slim: what it covers is taken from the app under it.
+        State.Rest, State.Tucked, State.Typing -> dp((shape.depth + 7f).coerceIn(13f, 17f)) to dp(shape.length + 12)
+        State.Held -> dp(shape.depth + 14) to dp(shape.length + 24)
+        State.Ghost -> 1f to 1f
         State.Note -> dp(shape.depth + 2) to dp(shape.length + 2 * shape.s + 4)
         State.Peek -> dp(48f) to dp(peek.length + 64)
         State.Drop -> dp(122f) to dp(dropLength() + 24 + 4)
@@ -265,6 +278,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         dragging -> if (over) State.Drop else State.Peek
         holding -> State.Held
         face.note != null -> State.Note
+        host.autoHide -> State.Ghost
         host.tucked -> State.Tucked
         host.typing -> State.Typing
         else -> State.Rest
@@ -282,16 +296,12 @@ class Handle(context: Context, private val host: Host) : View(context) {
         invalidate()
     }
 
-    /** Only with "Swipe to open": otherwise the system's back swipe wins. */
+    /** Only with "Swipe to open" an inward swipe is the bar's: otherwise it is the system's Back, and nothing else. */
+    private val swipes get() = host.swipeOpen && !host.autoHide
+
     private fun exclude() {
-        systemGestureExclusionRects = if (host.swipeOpen && state == State.Rest && width > 0) {
-            val w = dp(16f).roundToInt()
-            val length = dp(rest(size).length).roundToInt()
-            val top = ((height - length) / 2).coerceAtLeast(0)
-            listOf(if (host.right) Rect(width - w, top, width, top + length) else Rect(0, top, w, top + length))
-        } else {
-            emptyList()
-        }
+        systemGestureExclusionRects =
+            if (swipes && state == State.Rest && width > 0) listOf(Rect(0, 0, width, height)) else emptyList()
     }
 
     /** The place moved, the shape did not. */
@@ -325,7 +335,8 @@ class Handle(context: Context, private val host: Host) : View(context) {
 
     private val moving get() = springs.any { !it.atRest } || leaveFrom != 0L
 
-    private fun place(w: Float, h: Float) = host.window(w.roundToInt(), h.roundToInt(), host.centre(half(target(state))))
+    private fun place(w: Float, h: Float) =
+        host.window(w.roundToInt(), h.roundToInt(), host.centre(half(target(state))), state != State.Ghost)
 
     private fun frame() {
         invalidate()
@@ -406,7 +417,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
     // Drawing
 
     override fun onDraw(canvas: Canvas) {
-        if (hidden || host.away) return
+        if (hidden || host.away || state == State.Ghost && !moving) return
         getLocationOnScreen(at)
         val shape = current()
         // In screen terms, so that a window that just changed its size draws in the same place.
@@ -633,6 +644,9 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private var downY = 0f
     private var downAt = 0L
 
+    // From the finger to the phone's edge, where an outward flick has to end.
+    private var room = 0f
+
     // Where the bar was taken, so that it does not jump to the finger.
     private var grab = 0f
     private var byHold = false
@@ -653,6 +667,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private fun lift() {
         removeCallbacks(hold)
         gesture = Gesture.Move
+        lastTap = 0
         holding = true
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         settle()
@@ -685,6 +700,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
                 downX = x
                 downY = y
                 downAt = event.eventTime
+                room = (if (host.right) width - 1f - event.x else event.x).coerceAtLeast(0f)
                 grab = y - host.centre(half(current()))
                 gesture = Gesture.None
                 byHold = false
@@ -701,8 +717,14 @@ class Handle(context: Context, private val host: Host) : View(context) {
                 if (gesture == Gesture.None) {
                     val note = face.note
                     when {
-                        note == null && dy >= dp(16f) && dy > 1.5f * abs(dx) -> lift()
-                        note == null && dx >= dp(12f) && dx > 1.5f * dy -> {
+                        // Back, whatever becomes of it: nothing here answers to the rest of this touch.
+                        !swipes && dx > slop && dx > dy -> {
+                            removeCallbacks(hold)
+                            gesture = Gesture.Over
+                        }
+                        // Steep: a thumb's arc is no slide along the edge.
+                        note == null && dy >= dp(20f) && dy > 2f * abs(dx) -> lift()
+                        swipes && note == null && dx >= dp(12f) && dx > 1.5f * dy -> {
                             removeCallbacks(hold)
                             gesture = Gesture.Pull
                             if (!host.tucked) host.prepare()
@@ -720,10 +742,14 @@ class Handle(context: Context, private val host: Host) : View(context) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)
-                track(event)
                 val up = event.actionMasked == MotionEvent.ACTION_UP
+                // A cancel would empty the tracker, and with it the speed.
+                if (up) track(event) else lastTap = 0
                 val dx = inward(x)
                 val dy = abs(y - downY)
+                // Android's Back takes any sideways touch at the edge, before a full slop: outward it is still ours.
+                val out = minOf(if (up) slop.toFloat() else slop / 2f, maxOf(dp(2f), room * 0.5f))
+                fun flung(least: Float) = -dx > out && speed() <= -least
                 when (gesture) {
                     Gesture.Move -> {
                         holding = false
@@ -735,10 +761,13 @@ class Handle(context: Context, private val host: Host) : View(context) {
                         val far = dx > dp(72f) || dx >= dp(24f) && speed() >= 400f
                         if (host.tucked) { if (up) host.wake() } else host.letGo(up && far)
                     }
-                    Gesture.Dismiss -> if (up && (-dx >= dp(40f) || speed() <= -400f)) host.dismissNote()
-                    Gesture.None -> if (up) {
-                        if (face.note == null && !host.tucked && -dx >= dp(10f) && -dx > dy && speed() <= -300f) host.snooze()
-                        else if (abs(x - downX) <= slop && dy <= slop) tap(event)
+                    Gesture.Dismiss -> if (up && -dx >= dp(40f) || flung(400f)) host.dismissNote()
+                    Gesture.None -> {
+                        val note = face.note
+                        if (note == null && !host.tucked && -dx > dy && flung(300f)) host.snooze()
+                        // Too near the edge, or taken too early, to have become a Dismiss.
+                        else if (note != null && note.button == null && -dx > dy && flung(400f)) host.dismissNote()
+                        else if (up && abs(x - downX) <= slop && dy <= slop) tap(event)
                     }
                     Gesture.Over -> Unit
                 }
@@ -755,13 +784,18 @@ class Handle(context: Context, private val host: Host) : View(context) {
         if (note != null) {
             if (now() - noteAt < NEW_NOTE) return
             if (note.button != null && button.contains(event.x, event.y)) host.pressButton() else performClick()
-        } else if (event.eventTime - lastTap <= DOUBLE_TAP) {
+            return
+        }
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (!host.tucked && !host.doubleTapOpen) {
+            performClick()
+        } else if (event.downTime - lastTap <= DOUBLE_TAP) {
             lastTap = 0
             if (host.tucked) host.wake() else performClick()
         } else {
             lastTap = event.eventTime
             // It felt that: once more.
-            depth.push(4f)
+            depth.push(if (host.tucked) 4f else 5f)
             frame()
         }
     }
@@ -779,6 +813,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
                 if (!host.dragStarted(event)) return true
                 removeCallbacks(hold)
                 gesture = Gesture.Over
+                lastTap = 0
                 holding = false
                 dragging = true
                 over = false

@@ -95,7 +95,7 @@ Settings, rows 46 high, two columns of the same width with 32 between them. A ro
 | `Show phone photos` / `Newest first, nothing is saved until you use it` | `Received files` / the folder; `Change` |
 | `Open links from the phone` / `In your browser, without asking first` | `Set up the phone` / `By cable, only once`; `Open` |
 | `Pause music for calls` / `It goes on after the call` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
-| `Battery of the phone` / `Says when it is low or full` | `Trey 1.4.0`; `Quit` |
+| `Battery of the phone` / `Says when it is low or full` | `Trey 1.4.1`; `Quit` |
 
 ## The window on Windows
 
@@ -134,7 +134,7 @@ A page like the settings, 652 wide, two columns. Opens from `Set up` in the head
 
 - Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
-- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.4.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.4.1`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
@@ -144,21 +144,23 @@ The laptop's bar, turned by a quarter: it hangs from the left edge over every ap
 
 | State | Size | r | s | Content |
 |---|---|---|---|---|
-| rest | 7 x 80 | 6 | 4 | a 2 x 28 line: live when connected, ink3 when not, fail after an unseen failure |
+| rest | 7 x 80, in a 14 dp touch strip tight to the bezel | 6 | 4 | a 2 x 28 line: live when connected, ink3 when not, fail after an unseen failure |
 | moving along | 10 x 92 | 8 | 5 | the same line |
 | live | up to 248 x 56 | 22 | 8 | one thing that arrived, left or failed, or a short note |
 | drop | 104 x 160 | 28 | 12 | laptop icon 28, `To laptop` |
 | drop, finger over it | 120 x 176 | 28 | 12 | the same, hairline ink3 |
-| open | 304 x what it holds, at most 62% of the screen | 28 | 12 | header, photos, things, buttons |
+| open | 304 x what it holds, at most 62% of the screen, centred at 60% of the height (thumb height: `max(sideAt, 60%)` until carried elsewhere) | 28 | 12 | header, photos, things, buttons |
 
 `Size` in the settings: small 5 x 60 with a line of 22, medium as above, large 12 x 104 with a line of 3 x 40.
 
 Behaviour:
 
-- Default place: left edge, its centre at 40% of the height. System Back gesture wins by default (no gesture exclusion unless the optional `Swipe to open` toggle is enabled, which excludes only `16 dp` by the bar length).
-- **Double-tap** opens it (first tap gives a 4 dp nudge; TalkBack click opens immediately). With `Swipe to open` on, pulling inwards past 72 dp (or 24 dp at >= 400 dp/s) also opens it. Closes on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off.
-- **Move from anywhere.** Direct vertical slide along the edge (`>= 16 dp`, committed after `180 ms`) OR a forgiving `260 ms` hold (drift up to `2×` touch slop) moves it immediately, preserving grab offset with `40/60%` side-flip hysteresis; `ACTION_CANCEL` reverts without saving. Once open, dragging the top grip / header moves the panel vertically and flips Left/Right live (`35%` travel); a dedicated settings icon opens Trey instead of hijacking the whole header.
+- Default place: upper-left, the left edge with its centre at `22%` of the height: a safe berth above the arcs of the thumb's Back swipe. Older saved places in the old Back zone (around 40%) are moved there once, and a place the owner chose elsewhere is kept. The resting touch strip is only `14 dp` wide and tight to the bezel, so it takes little of the edge from other apps. The system Back gesture wins by default: there is no gesture exclusion unless the optional `Swipe to open` toggle is enabled, which excludes only the slim resting box, `13–17 dp` wide (`14 dp × 92 dp` at Medium; bar length + `12 dp`).
+- **One tap** opens it by default (TalkBack click opens immediately). `Double-tap to open` (the first tap gives a `5 dp` nudge, `4 dp` while snoozed, and the second must follow within `350 ms`) and `Swipe to open` are optional: with `Swipe to open` on, pulling inwards past 72 dp (or 24 dp at >= 400 dp/s) also opens it. Closes on **Back**, on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off.
+- **Long-press to move.** Holding the bar for `>= 400 ms` (`max(400 ms, system long-press timeout)`) picks it up to move it; a normal tap or a pass of the Back swipe never does.
+- **Move from anywhere.** A steep vertical slide along the edge (`>= 20 dp`, `dy > 2× |dx|`, committed after `180 ms`) OR holding for `>= 400 ms` (`max(400 ms, system long-press timeout)`) moves it immediately, preserving grab offset with `40/60%` side-flip hysteresis; `ACTION_CANCEL` reverts without saving. The open panel is decoupled from the resting handle: it blooms at thumb height (`max(sideAt, 60%)`, centred, until carried elsewhere). Dragging its top grip / header carries the open panel (`panelAt`) vertically and can flip Left/Right live (`35%` travel, updating the shared edge), while the resting handle keeps its own vertical height (`sideAt`) and is not pulled down into the Back zone; when it closes the handle returns to its own place. A dedicated settings icon on the right opens Trey instead of hijacking the whole header.
 - **Zero app interruption.** While the keyboard (`ime()`) is open, the bar glides above the keyboard (`min(saved, 30%)`), shrinks to `3 × 48 dp` at `45%` opacity, ignores text-only drags, and holds non-ringing arrival notes until typing ends (max 30 s). After 5 s idle in rest, the mint line dims to `45%`. Outward flick on the handle snoozes it for 10 min; outward swipe on a live note dismisses it (twice in 10 s mutes notes for 15 min).
+- **Auto-hide until needed** (Ghost Mode, optional). At rest the bar is an invisible `1×1 px` untouchable window (`alpha = 0`, nothing drawn at the edge) that takes no touch at all. It wakes on a drag in progress, on an incoming item, from the `Trey Edge Bar` Quick Settings tile, or from `Open bar` in the notification, and goes back to sleep once it is idle.
 - **Drag.** Any system drag starts as a slim `10 × 92 dp` peek; it grows to `104 × 160 dp` only after `150 ms` hover. What is let go shrinks and leaves through the edge.
 - **Live** comes out of the edge for 3 s when something arrived from the laptop or failed, for 1.2 s when something dropped on it reached the laptop, and for 5 s for `Copying is off`. Tap opens what arrived (ignored for the first 350 ms), outward swipe dismisses (twice in 10 s mutes notes for 15 min), holding drags it into the app under it.
 - While something moves, the line fills with ink from top to bottom, on ink3.
@@ -168,7 +170,7 @@ Behaviour:
 
 Open, top to bottom, side padding 16:
 
-1. Header, 60 high: logo 24 as the connection light, laptop name (title medium), status in ink2. Tap opens Trey.
+1. Header, 60 high: logo 24 as the connection light, laptop name (title medium), status in ink2. Drag grip and header carry the panel; the settings icon on the right opens Trey.
 2. Only when something the owner wants is off: one line and `Allow`, height 48.
 3. The phone's newest photos, videos and screenshots, also those that came with WhatsApp: tiles 84, radius 12, gap 8, so a fourth peeks in; scrolls sideways. One tap sends: the tile lifts, shrinks and leaves through the edge with a tick under the finger, and gets the tick badge.
 4. What crossed, newest first, rows 56 high: well 40, name, status line as on the chips. Tap opens or copies it and closes the bar, holding it takes it out into any app that takes drops; the bar then makes itself small at once. Nothing yet: `Drag anything here. It lands on your laptop.`
@@ -187,10 +189,10 @@ It grows downwards while it is open, so that nothing slides away under the finge
 - **Quick Settings tiles**: `Send Clipboard`, `Trey Quiet`, `Trey Edge Bar`.
 - **App shortcuts**, holding the icon in the launcher: `Send Clipboard`, `Last Photo`, `Scan Document`, `Quiet 15 min`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
-- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar`, short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
+- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar` (`Open bar` takes its place while `Auto-hide until needed` is on, unless `Quiet` shows `Resume`), short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
-- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, `Bar at the edge` with its size and, while it is on, `Swipe to open`, then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
+- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, then `Bar at the edge` (with a live subtitle for what a tap does) and, while it is on: the `Left` / `Right` edge choice and `Auto-hide until needed` (always-visible subtitle: `Open it from the notification or the Trey Edge Bar tile.`); and only when `Auto-hide until needed` is off: the `Small` / `Medium` / `Large` size, `Double-tap to open` (always-visible subtitle: `Prevents accidental opens when holding the edge.`) and `Swipe to open` (shows its warning, `Back does not work on the strip the bar covers.`, when on). Then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
 
 ## Motion
 

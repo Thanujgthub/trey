@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.RequestDisallowInterceptTouchEvent
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
@@ -236,7 +237,15 @@ private fun Header(
     carry: (MotionEvent) -> Boolean,
     open: () -> Unit,
 ) = Box(Modifier.fillMaxWidth()) {
-    Column(Modifier.fillMaxWidth().pointerInteropFilter(onTouchEvent = carry), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Or a carry to the other edge would be taken for the swipe that closes the panel.
+    val alone = remember { RequestDisallowInterceptTouchEvent() }
+    Column(
+        Modifier.fillMaxWidth().pointerInteropFilter(alone) {
+            if (it.actionMasked == MotionEvent.ACTION_DOWN) alone(true)
+            carry(it)
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Box(Modifier.padding(top = 6.dp).size(width = 32.dp, height = 4.dp).background(Fill2, CircleShape))
         Row(
             Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 60.dp, top = 4.dp, bottom = 8.dp),

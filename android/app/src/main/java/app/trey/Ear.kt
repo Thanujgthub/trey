@@ -414,10 +414,12 @@ class Ear(private val context: Application, private val live: LiveBar) {
 /**
  * A screen nobody sees: it has the focus while Android asks whether Trey may read the device log.
  * With [SEND] it reads the clipboard itself: started from the notification, it also closes the shade a window would lie under.
+ * With [OPEN_PANEL] it opens the bar at the edge and is gone.
  */
 class AskActivity : Activity() {
     companion object {
         const val SEND = "app.trey.SEND"
+        const val OPEN_PANEL = "app.trey.OPEN_PANEL"
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -432,7 +434,22 @@ class AskActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState != null) finish()
+        if (savedInstanceState != null) finish() else openedPanel(intent)
+    }
+
+    private fun openedPanel(intent: Intent?): Boolean {
+        if (intent?.action != OPEN_PANEL) return false
+        if (live.peer() != null && Settings.canDrawOverlays(this)) {
+            live.startLink()
+            live.hideSide(false)
+            if (live.quiet) live.setQuiet(0)
+            live.openSidePanel()
+        } else {
+            // Trey's own screen asks for the laptop and the permission.
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        finish()
+        return true
     }
 
     override fun onStop() {
@@ -443,7 +460,7 @@ class AskActivity : Activity() {
     /** Left with Home in front of the question, which Android takes for a no: the next tap finds this one again. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (!left) return
+        if (openedPanel(intent) || !left) return
         left = false
         started = false
         live.ear.stop()
@@ -471,7 +488,8 @@ class AskActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(noQuestion)
-        live.ear.asked()
+        // The one that only opened the bar asked nothing: a question another one is showing goes on.
+        if (intent?.action != OPEN_PANEL) live.ear.asked()
         super.onDestroy()
     }
 }

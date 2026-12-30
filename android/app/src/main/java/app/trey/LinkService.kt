@@ -54,6 +54,8 @@ private data class Face(
     val mayDraw: Boolean,
     /** Whether the bar is hidden; null without a bar. */
     val hidden: Boolean?,
+    /** The bar shows nothing at the edge: it is opened from here. */
+    val opens: Boolean,
     val ask: Boolean,
     val quiet: Boolean,
 )
@@ -141,12 +143,13 @@ class LinkService : Service() {
         val wanted = bar.prefs.value
         val ask = health.copying == Copying.Ask && health.mayDraw && (wanted.clipboardToLaptop || wanted.sideBar) && bar.peer() != null
         val quiet = (bar.quietUntil.value - System.currentTimeMillis() + 59_999) / 60_000
+        val opens = wanted.sideBar && wanted.autoHideSide && health.mayDraw && !bar.sideHidden.value
         fun face(title: String, text: String? = null, percent: Int? = null) = Face(
             if (quiet > 0) "Quiet for $quiet min" else title,
             if (ask) "${if (wanted.clipboardToLaptop) "Copying" else "Bank-app hiding"} is off. Tap to allow it." else text, percent, bar.photoAccess.value != PhotoAccess.None,
             // Allowed only now: shown again, the system dropped the first one.
             health.notificationsAllowed, health.mayDraw,
-            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, ask, quiet > 0,
+            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, opens, ask, quiet > 0,
         )
         val sets = things(bar.items.value)
         val moving = sets.firstOrNull { set -> set.any { it.state == ItemState.Moving } }
@@ -194,6 +197,9 @@ class LinkService : Service() {
         // While quiet the bar is away anyway.
         if (face.quiet) {
             action(5, RESUME, "Resume")
+        } else if (face.opens) {
+            // In the place of "Hide the bar": three fit, and it is out of sight already.
+            note.addAction(0, "Open bar", PendingIntent.getActivity(this, 7, MainActivity.openPanel(this), flags))
         } else if (hidden != null) {
             action(4, if (hidden) SHOW else HIDE, if (hidden) "Show the bar" else "Hide the bar")
         }

@@ -2,18 +2,26 @@ package app.trey.side
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Recomposer
@@ -24,20 +32,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.AndroidUiDispatcher
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -60,12 +71,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val WIDE = 304f
 
-/** The open bar: its own window, made at the first touch and kept between openings, so the second one costs nothing. */
+/** The second tap of somebody used to two is not one on or beside the open bar. */
+private const val SECOND_TAP = 350L
+
+/**
+ * The open bar: its own window, made at the first touch and kept between openings, so the second one costs nothing.
+ * It is as tall as the screen has room, because the black grows out of the handle, which may be far above where it opens.
+ */
 class Panel(private val context: Context, private val bar: TreyBar, private val host: Host) :
     LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
     interface Host {
@@ -77,11 +95,22 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val screenWidth: Int
         val safe: Pair<Int, Int>
 
-        /** The keyboard is open. */
+        /** Pixels from the top of the screen to where the navigation bar or the keyboard begins. */
+        val floor: Int
+
+        /** The keyboard covers the last [over] pixels of the panel's window. [seen]: this window is told of it at all. */
+        fun keyboard(over: Int, seen: Boolean)
+
+        /** The keyboard of the app under it is open. */
         val typing: Boolean
 
-        /** The panel was carried to [centre] pixels from the top, and is now at the [right] edge or not. */
-        fun moved(centre: Float, right: Boolean)
+        /** The panel was carried to [centre] pixels from the top, and is now at the [right] edge or not. The handle keeps its height. */
+        fun panelMoved(centre: Float, right: Boolean)
+
+        /** Where the middle of the open panel goes, in pixels from the top of the screen. */
+        fun panelCentre(panelHeightPx: Int): Float
+
+        /** The middle of the handle. */
         fun centre(half: Float): Float
         fun layout(width: Int, height: Int): LayoutParams
 
@@ -109,17 +138,24 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private val fade = Animatable(0f)
     private val bump = Animatable(0f)
     private var from by mutableStateOf(Shape(0f, 0f, 0f, 0f))
+
+    // All in pixels from the top of the screen: the handle's middle, the window's top, the content's top, and where the room ends.
     private var centre by mutableStateOf(0f)
+    private var above by mutableIntStateOf(0)
     private var top by mutableIntStateOf(0)
-    private var height = 0
+    private var floor by mutableIntStateOf(0)
+
+    /** The content's. */
+    private var height by mutableIntStateOf(0)
     private var right by mutableStateOf(false)
     private var drawn by mutableStateOf(false)
     private var opening by mutableIntStateOf(0)
 
-    private var view: ComposeView? = null
+    private var view: Root? = null
     private var params: LayoutParams? = null
     private var added = false
     private var asked = 0
+    private var openedAt = 0L
 
     /** Open or on the way there. */
     var isOpen = false
@@ -140,13 +176,43 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private var downRight = false
     private var carried = false
 
+    // The window had the focus since it was made ready: only then can it lose it.
+    private var hadFocus = false
+
     init {
         saved.performRestore(null)
         lifecycle.currentState = Lifecycle.State.CREATED
         scope.launch { recomposer.runRecomposeAndApplyChanges() }
     }
 
-    private fun create() = ComposeView(context).also { view ->
+    private inner class Root : AbstractComposeView(context) {
+        @androidx.compose.runtime.Composable
+        override fun Content() = TreyTheme { this@Panel.Content() }
+
+        // Not a listener: Compose may put its own in that place.
+        override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+            if (Build.VERSION.SDK_INT >= 30) host.keyboard(insets.getInsets(WindowInsets.Type.ime()).bottom, insets.isVisible(WindowInsets.Type.ime()))
+            return super.dispatchApplyWindowInsets(insets)
+        }
+
+        // Home, another app or the shade took over.
+        override fun onWindowFocusChanged(has: Boolean) {
+            super.onWindowFocusChanged(has)
+            if (has) hadFocus = true
+            else if (hadFocus && isOpen && !host.typing && !carried && !draggedOut) close()
+        }
+
+        // Android 12 and older. From 13 on Back comes through [back].
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode != KeyEvent.KEYCODE_BACK || !isOpen) return super.dispatchKeyEvent(event)
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) close()
+            return true
+        }
+    }
+
+    private val back = if (Build.VERSION.SDK_INT >= 33) OnBackInvokedCallback { close() } else null
+
+    private fun create() = Root().also { view ->
         view.setViewTreeLifecycleOwner(this)
         view.setViewTreeSavedStateRegistryOwner(this)
         view.setViewTreeViewModelStoreOwner(this)
@@ -157,26 +223,35 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
             if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) close()
             false
         }
-        view.setContent { TreyTheme { Content() } }
     }
 
     /** The bar is being pulled or opened: the window is added, unseen and untouchable, to be ready. */
     fun prepare() {
         leaving?.cancel()
         asked++
+        if (!isOpen) {
+            hadFocus = false
+            carried = false
+            // The handle may have changed edges while the window was on its way out.
+            if (added) turn(host.right)
+        }
         if (added) return
         val view = view ?: create().also { view = it }
         right = host.right
         from = host.shape
         drawn = false
-        val params = host.layout(((WIDE + 4) * density).roundToInt(), LayoutParams.WRAP_CONTENT)
+        val (above, below) = host.safe
+        this.above = above
+        val params = host.layout(((WIDE + 4) * density).roundToInt(), host.screenHeight - above - below)
+        params.y = above
+        // It makes room for the keyboard itself.
+        params.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_TOUCHABLE
         params.title = "Trey open"
         // Android 12 drops touches that go through a window more solid than this.
         params.alpha = 0.8f
-        touching = false
         centre = host.centre(from.length / 2 * density)
-        place(params, true)
+        stand()
         this.params = params
         if (runCatching { wm.addView(view, params) }.isFailure) return
         added = true
@@ -184,34 +259,57 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         opening++
     }
 
-    private fun place(params: LayoutParams, centred: Boolean) {
-        val (above, below) = host.safe
-        // Out of the keyboard's way: as high as there is room.
-        val wanted = if (host.typing) above else if (centred) (centre - height / 2f).toInt() else top
-        top = wanted.coerceIn(above, maxOf(above, host.screenHeight - below - height))
-        params.y = top
+    /** Goes to its place: when it opens, and when the keyboard comes or goes. */
+    fun stand() {
+        floor = host.floor
+        // The finger has it.
+        if (carried) {
+            top = kept(top)
+            return
+        }
+        val next = kept((host.panelCentre(height) - height / 2f).roundToInt())
+        // A finger may be on the header already.
+        downTop += next - top
+        top = next
     }
+
+    @SuppressLint("RtlHardcoded")
+    private fun turn(onRight: Boolean) {
+        if (right == onRight) return
+        right = onRight
+        val params = params ?: return
+        params.gravity = Gravity.TOP or if (onRight) Gravity.RIGHT else Gravity.LEFT
+        if (added) runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    /** Between the status bar and what is at the bottom. */
+    private fun kept(top: Int) = top.coerceIn(above, maxOf(above, floor - height))
 
     private fun measured(size: Int) {
         if (size == height) return
         // Once it is seen it only grows downwards: nothing slides away under the finger.
         val centred = !drawn || height == 0
         height = size
-        val view = view ?: return
-        val params = params ?: return
-        place(params, centred)
-        if (added) view.post { if (added) runCatching { wm.updateViewLayout(view, params) } }
+        if (centred) stand() else top = kept(top)
         if (covering) cover()
     }
 
     private fun touchable(on: Boolean) {
         val view = view ?: return
         val params = params ?: return
+        val before = touching
         touching = on
-        params.flags = if (on) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
+        // With the focus it hears Back. ALT_FOCUSABLE_IM stays: the keyboard is still the app's under it.
+        val passive = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
+        params.flags = if (on) params.flags and passive.inv() else params.flags or passive
         // Untouchable and solid, it would swallow touches meant for the app under it.
         params.alpha = if (on) 1f else if (draggedOut) 0f else 0.8f
         if (added) runCatching { wm.updateViewLayout(view, params) }
+        if (Build.VERSION.SDK_INT >= 33 && before != on) {
+            val dispatcher = view.findOnBackInvokedDispatcher()
+            if (on) dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back!!)
+            else dispatcher?.unregisterOnBackInvokedCallback(back!!)
+        }
     }
 
     /** Two frames later the panel stands there and the handle can go. */
@@ -245,6 +343,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
 
     fun open() {
         if (!added) return
+        if (!isOpen) openedAt = SystemClock.uptimeMillis()
         isOpen = true
         asked++
         leaving?.cancel()
@@ -276,9 +375,15 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     fun close() {
         if (!added) return
         isOpen = false
+        hadFocus = false
         moving?.cancel()
         // At once: the app under it is the owner's again.
         touchable(false)
+        if (open.value == 1f) {
+            // The handle may have moved or said something since.
+            from = host.shape
+            centre = host.centre(from.length / 2 * density)
+        }
         val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
         moving = scope.launch {
             if (reduced) {
@@ -297,6 +402,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     fun closeNow() {
         if (!added || draggedOut) return
         isOpen = false
+        hadFocus = false
         asked++
         moving?.cancel()
         leaving?.cancel()
@@ -349,6 +455,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     }
 
     fun destroy() {
+        touchable(false)
         if (added) runCatching { wm.removeViewImmediate(view) }
         added = false
         lifecycle.currentState = Lifecycle.State.DESTROYED
@@ -358,17 +465,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     }
 
     /** The header carries the whole panel. Screen coordinates: the window moves under the finger. */
-    @SuppressLint("RtlHardcoded")
     private fun carry(event: MotionEvent): Boolean {
-        val view = view ?: return false
-        val params = params ?: return false
-        fun stand(y: Int, onRight: Boolean) {
-            val (above, below) = host.safe
-            top = y.coerceIn(above, maxOf(above, host.screenHeight - below - height))
-            right = onRight
-            params.y = top
-            params.gravity = Gravity.TOP or if (onRight) Gravity.RIGHT else Gravity.LEFT
-            if (added) runCatching { wm.updateViewLayout(view, params) }
+        fun carryTo(y: Int, onRight: Boolean) {
+            top = kept(y)
+            turn(onRight)
         }
         val dx = event.rawX - downX
         val dy = event.rawY - downY
@@ -384,13 +484,16 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 if (!carried && hypot(dx, dy) < ViewConfiguration.get(context).scaledTouchSlop) return true
                 carried = true
                 val far = host.screenWidth * 0.35f
-                stand(downTop + dy.toInt(), if (downRight) dx > -far else dx > far)
+                carryTo(downTop + dy.toInt(), if (downRight) dx > -far else dx > far)
             }
-            MotionEvent.ACTION_UP -> if (carried) {
-                centre = top + height / 2f
-                host.moved(centre, right)
+            MotionEvent.ACTION_UP -> {
+                if (carried) host.panelMoved(top + height / 2f, right)
+                carried = false
             }
-            MotionEvent.ACTION_CANCEL -> if (carried) stand(downTop, downRight)
+            MotionEvent.ACTION_CANCEL -> {
+                if (carried) carryTo(downTop, downRight)
+                carried = false
+            }
         }
         return true
     }
@@ -403,15 +506,29 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         }
     }
 
+    /** The black as it is drawn now, in dp. */
+    private fun black() = from.towards(Shape(WIDE, height / density - 24, 28f, 12f), open.value)
+
+    /** Its middle, in pixels from the window's top: from where the handle is to the middle of the content. */
+    private fun middle(): Float {
+        val start = centre - above
+        return start + (top - above + height / 2f - start) * open.value.coerceIn(0f, 1f)
+    }
+
+    private fun onBlack(at: Offset, width: Int): Boolean {
+        val shape = black()
+        val x = if (right) width - at.x else at.x
+        return x <= shape.depth * density && abs(at.y - middle()) <= (shape.length / 2 + shape.s) * density
+    }
+
     @androidx.compose.runtime.Composable
     private fun Content() {
         val reduced = reducedMotion()
         val path = remember { android.graphics.Path() }
-        val most = (host.screenHeight * 0.62f / density).dp
+        val most = (minOf(host.screenHeight * 0.62f, (floor - above).toFloat()) / density).dp
         Box(
             Modifier
-                .width((WIDE + 4).dp)
-                .onSizeChanged { measured(it.height) }
+                .fillMaxSize()
                 .semantics {
                     paneTitle = "Trey"
                     dismiss("Close") { close(); true }
@@ -419,19 +536,29 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 // Who sends several keeps it open.
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
+                        var second = false
                         while (true) {
-                            awaitPointerEvent(PointerEventPass.Initial)
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (leaving?.isActive == true) sent()
+                            val down = event.changes.firstOrNull { it.changedToDown() }
+                            if (down != null && SystemClock.uptimeMillis() - openedAt < SECOND_TAP) second = true
+                            if (second) {
+                                // All of this touch: a drag would begin from a press that is taken.
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) second = false
+                                continue
+                            }
+                            // Beside the black it is the same as outside the window.
+                            if (down == null || onBlack(down.position, size.width)) continue
+                            down.consume()
+                            if (isOpen) close()
                         }
                     }
                 }
                 .drawWithContent {
-                    if (!drawn) return@drawWithContent
-                    val p = open.value
-                    val tall = size.height / density
-                    val shape = from.towards(Shape(WIDE, tall - 24, 28f, 12f), p)
-                    // From where the handle is to the middle of this window.
-                    val cy = (centre - top) + (size.height / 2 - (centre - top)) * p.coerceIn(0f, 1f)
+                    if (!drawn || height == 0) return@drawWithContent
+                    val shape = black()
+                    val cy = middle()
                     fun outline(closed: Boolean, inset: Float) = path.notch(
                         cy, (shape.depth + bump.value) * density - inset, shape.length * density - 2 * inset,
                         shape.r * density, shape.s * density, closed,
@@ -451,9 +578,11 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                     var pulled = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { pulled = 0f },
-                        onDragEnd = { if (pulled > 60 * density) close() else open() },
-                        onDragCancel = { open() },
+                        // Back may have closed it under the finger.
+                        onDragEnd = { if (isOpen) if (pulled > 60 * density) close() else open() },
+                        onDragCancel = { if (isOpen) open() },
                     ) { _, by ->
+                        if (!isOpen) return@detectHorizontalDragGestures
                         pulled = (pulled + if (right) by else -by).coerceAtLeast(0f)
                         pull((1 - pulled / (WIDE * density)).coerceIn(0f, 1f))
                     }
@@ -464,8 +593,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 Box(
                     Modifier
                         .align(if (right) androidx.compose.ui.AbsoluteAlignment.TopRight else androidx.compose.ui.AbsoluteAlignment.TopLeft)
+                        .offset { IntOffset(0, top - above) }
                         .width(WIDE.dp)
                         .heightIn(max = most)
+                        .onSizeChanged { measured(it.height) }
                         .graphicsLayer {
                             alpha = fade.value
                             translationY = if (reduced) 0f else 6.dp.toPx() * (1 - fade.value)

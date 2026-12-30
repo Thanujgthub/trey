@@ -3,6 +3,7 @@ package app.trey
 import android.app.Activity
 import android.app.Application
 import android.app.Application.ActivityLifecycleCallbacks
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -61,6 +62,12 @@ class MainActivity : ComponentActivity() {
         private const val SCAN_DOCUMENT = "app.trey.action.SCAN_DOCUMENT"
         private const val QUIET_15 = "app.trey.action.QUIET_15"
         const val COMPOSE_NOTE = "app.trey.action.COMPOSE_NOTE"
+
+        /** Opens the bar over the app in front, by a screen nobody sees. In a task of its own, so that Trey's own screens stay where they are. */
+        fun openPanel(context: Context): Intent = Intent(context, AskActivity::class.java).setAction(AskActivity.OPEN_PANEL).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        )
     }
 
     // Waits until this screen has the focus. HomeScreen closes what holds it.

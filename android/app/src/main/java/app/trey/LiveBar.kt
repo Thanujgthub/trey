@@ -233,6 +233,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override val laptopInfo = MutableStateFlow(LaptopInfo())
     val captureAsk = MutableStateFlow<CaptureAsk?>(null)
 
+    /** The owner wants the bar open, since then (uptime). Kept until the bar took it: its service may only be starting. */
+    val openAsk = MutableSharedFlow<Long>(replay = 1)
+
     val quiet get() = quietUntil.value > System.currentTimeMillis()
 
     // A code that came while the laptop was not there, for a minute, in memory only.
@@ -688,6 +691,10 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         store.sideHidden = hidden
         sideHidden.value = hidden
         away()
+    }
+
+    override fun openSidePanel() {
+        openAsk.tryEmit(SystemClock.uptimeMillis())
     }
 
     override fun stopRinging() = ringer.stop()

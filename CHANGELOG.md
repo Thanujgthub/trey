@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.1 (2026-12-30)
+
+### Fixed
+- Phone: the edge bar no longer fights Android's Back gesture. Its default place is now the upper-left, at `22%` of the height, above the arcs of the thumb's Back swipe. The previous 40% default is migrated once to 22%; any place you chose yourself is kept.
+- Phone: the resting touch strip is only `14 dp` wide and tight to the bezel, so it takes far less of the edge from other apps.
+- Phone: the open panel no longer drags the resting handle into the Back zone. Carrying the open panel by its header keeps the handle at its own vertical height, while flipping `Left`/`Right` updates the edge.
+
+### Changed
+- Phone: one tap opens the bar by default. `Double-tap to open` and `Swipe to open` are optional settings.
+- Phone: long-press (`400 ms`) moves the bar.
+- Phone: the open panel blooms at thumb height (`60%`, centred), decoupled from the resting handle.
+- Phone: Back closes the open panel.
+- Windows and Android versions are both `1.4.1`.
+
+### Added
+- Phone: `Auto-hide until needed` (Ghost Mode). At rest the bar is an invisible `1×1 px` untouchable window; it wakes on a drag, on incoming items, from the Quick Settings tile, or from **Open bar** in the notification.
+
 ## 1.4.0 (2026-12-29)
 
 ### Added

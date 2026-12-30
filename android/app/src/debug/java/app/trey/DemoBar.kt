@@ -348,6 +348,8 @@ class DemoBar(private val context: Context) : TreyBar {
         sideAway.value = hidden
     }
 
+    override fun openSidePanel() {}
+
     override fun stopRinging() {
         ringing.value = false
     }

@@ -21,8 +21,8 @@ No account, no cloud, no telemetry. The originals cross: nothing is shrunk unles
 <a href="https://github.com/Thanujgthub/trey/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Thanujgthub/trey/ci.yml?branch=main&amp;style=flat-square&amp;label=ci" /></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f4c430?style=flat-square" /></a>
 
-<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.4.0"><img alt="Download v1.4.0" src="https://img.shields.io/badge/Download%20v1.4.0-16A765?style=for-the-badge" height="40" /></a>
-<a href="https://github.com/Thanujgthub/trey/releases/download/v1.4.0/Trey-Explainer.mp4"><img alt="Watch 2-min walkthrough" src="https://img.shields.io/badge/Watch%202--min%20walkthrough-0f172a?style=for-the-badge" height="40" /></a>
+<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.4.1"><img alt="Download v1.4.1" src="https://img.shields.io/badge/Download%20v1.4.1-16A765?style=for-the-badge" height="40" /></a>
+<a href="https://github.com/Thanujgthub/trey/releases/download/v1.4.1/Trey-Explainer.mp4"><img alt="Watch 2-min walkthrough" src="https://img.shields.io/badge/Watch%202--min%20walkthrough-0f172a?style=for-the-badge" height="40" /></a>
 <a href="#get-started"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-0f172a?style=for-the-badge" height="40" /></a>
 <a href="docs/PROTOCOL.md"><img alt="Wire protocol" src="https://img.shields.io/badge/Wire%20protocol-0f172a?style=for-the-badge" height="40" /></a>
 
@@ -56,7 +56,7 @@ Trey pairs one laptop with one phone. There is no iPhone, Mac or Linux version.
 
 Rest the mouse on the bar and it opens with the newest photos of the phone. Drop files, folders, pictures, text or links on it and they are on the phone.
 
-- **Checked end to end.** When both sides run 1.4.0, every file is compared by SHA-256 (`transfer-sha256`) before it counts as arrived. A resumed file is checked from its first byte, not only the part that came later.
+- **Checked end to end.** When both sides run 1.4.0 or newer, every file is compared by SHA-256 (`transfer-sha256`) before it counts as arrived. A resumed file is checked from its first byte, not only the part that came later.
 - **Safe on disk.** The laptop flushes what it receives to the disk with `Flush(true)` every 64 MiB, so a power cut costs little of a large file.
 - **Time left.** While a single file moves, the bar shows percent, speed and time left, such as `42%, 18 MB/s, 3 min`. Short transfers show no time, because it would be gone before you read it.
 - **Calls.** Music on the laptop pauses for a call on the phone and goes on after it. This needs the `release` APK and has its switch in the settings.
@@ -97,9 +97,17 @@ The window shows all photos of the phone, not only the newest. Drop anything any
 
 <img src="docs/assets/showcase-phone-edge.png" alt="Three phone screens: the bar resting at the edge over another app, a photo being dragged onto it, and the open bar with photos and tools." width="1000" />
 
-The same bar rests on the side of the phone, over every app. Android's Back swipe keeps working: double-tap opens the bar, and **Swipe to open** is there if you prefer it. Slide it up, down or to the other side, and flick it outward to hide it for ten minutes.
+The same bar rests on the side of the phone, over every app, and since 1.4.1 it stays out of Android's Back swipe:
 
-- **Quick Settings tiles.** `Send Clipboard` sends what you copied, `Trey Quiet` is silent for 15 minutes, `Trey Edge Bar` shows or hides the bar.
+- **Upper-left safe berth.** It starts at 22% of the height, above where the thumb's Back swipe arcs, in a slim 14 dp strip tight to the bezel. Phones that still had it in the old place are moved once.
+- **One tap opens it.** `Double-tap to open` and `Swipe to open` are there if you prefer them. Hold it for 400 ms to move it up, down or to the other side.
+- **Thumb-height bloom.** The open bar blooms around 60% of the height, within reach of the thumb. Drag its header to move the open bar's vertical height; the resting handle keeps its own vertical height and is never pulled into the Back zone. Dragging the header across to the other side flips `Left`/`Right` and updates the edge.
+- **Back closes it.** The Back gesture or button closes an open bar instead of leaving the app.
+- **Auto-hide until needed (Ghost Mode).** At rest the bar is an invisible `1×1 px` window that cannot be touched (nothing is drawn at the edge). It wakes when you drag something, when something arrives, from the `Trey Edge Bar` tile, or from **Open bar** in the notification.
+
+Flick it outward to hide it for ten minutes.
+
+- **Quick Settings tiles.** `Send Clipboard` sends what you copied, `Trey Quiet` is silent for 15 minutes, `Trey Edge Bar` shows or hides the bar, or opens the panel directly while `Auto-hide until needed` is on.
 - **Launcher shortcuts.** Hold Trey's icon for the clipboard, the last photo, a document scan or 15 quiet minutes.
 - **Send as note.** From the bar, from the share sheet, or from the menu Android shows for selected text.
 - **Send folder.** Pick a folder on the phone and it arrives on the laptop as one ZIP, packed as a stream so that memory stays small.
@@ -140,12 +148,12 @@ You need a laptop with Windows 11 and a phone with Android 10 or newer.
 
 ### Option A: the ready-made release
 
-**1. Laptop.** Download `Trey-v1.4.0-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.4.0). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
+**1. Laptop.** Download `Trey-v1.4.1-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.4.1). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
 
 `Trey.exe` is not signed, so SmartScreen warns about it. Compare the download with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\Trey-v1.4.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Trey-v1.4.1-win-x64.zip -Algorithm SHA256
 ```
 
 **2. `adb`, for the set-up by cable.** `adb.exe` comes from Google and is **not** in the ZIP. Trey uses the first one it finds:
@@ -174,7 +182,7 @@ There are two APKs of the same version. The set-up by cable picks the right one 
 
 | | Cable (`release`) | Manual (`hand`) |
 |---|---|---|
-| File on the release page | `Trey-v1.4.0-cable-release.apk`, also in the ZIP | `Trey-v1.4.0-hand.apk` |
+| File on the release page | `Trey-v1.4.1-cable-release.apk`, also in the ZIP | `Trey-v1.4.1-hand.apk` |
 | How it gets on the phone | **Set up** installs it from `phone\Trey.apk` in the ZIP | You copy it to the phone and tap it |
 | Needs `adb` and USB debugging | Yes, once | No |
 | Photos, files, folders, links, notes, scans | Yes | Yes |
@@ -342,7 +350,7 @@ Some makers add rules of their own to Android:
 | "The cable needs adb from Google" | See step 2 of [Option A](#option-a-the-ready-made-release) |
 | "App was denied access" on the phone | Android does that to an app that came as a file. Press **App info** on Trey's card, the three dots at the top, **Allow restricted settings**, then **Allow** on the card. |
 | "Trey pasted from your clipboard" at every copy | That is Android telling you that it works. Search the phone's settings for "clipboard access" to switch it off. |
-| The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: press **Show the bar** in the notification |
+| The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: press **Show the bar** in the notification (**Open bar** while `Auto-hide until needed` is on) |
 | It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |
 
 Not in the same place? With [Tailscale](https://tailscale.com) on both devices Trey works there, too.

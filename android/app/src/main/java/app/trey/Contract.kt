@@ -94,7 +94,7 @@ data class Prefs(
     val sideBar: Boolean = true,
     val side: Side = Side.Left,
     /** Its centre, as a part of the screen's height. */
-    val sideAt: Float = 0.4f,
+    val sideAt: Float = 0.22f,
     val sideSize: SideSize = SideSize.Medium,
     /** Optional edge-swipe-to-open with a slim gesture exclusion (off by default so Android Back wins). */
     val swipeOpen: Boolean = false,
@@ -102,6 +102,12 @@ data class Prefs(
     val autoOpenLinks: Boolean = false,
     /** Save incoming laptop clipboard pictures into Pictures/Trey automatically. */
     val saveLaptopPictures: Boolean = false,
+    /** The open bar's centre, as a part of the screen's height; null until the owner carried it somewhere. */
+    val panelAt: Float? = null,
+    /** One tap opens the bar, unless the owner wants two. */
+    val doubleTapOpen: Boolean = false,
+    /** Nothing at the edge until something is dragged or arrives, or the owner asks for the bar. */
+    val autoHideSide: Boolean = false,
 )
 
 /** Whether Trey hears that something is copied in another app. */
@@ -203,6 +209,9 @@ interface TreyBar {
 
     /** Until the owner shows it again. */
     fun hideSide(hidden: Boolean)
+
+    /** Opens the bar at the edge over whatever app is in front. */
+    fun openSidePanel()
     fun stopRinging()
 
     /** [id] is a thing or a batch: then what is left of it. */

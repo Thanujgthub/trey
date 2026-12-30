@@ -76,9 +76,9 @@ class QuietTile : ToggleTile() {
 }
 
 class EdgeBarTile : ToggleTile() {
-    override fun enabled() = combine(live.prefs, live.sideHidden, live.health, live.link) { prefs, hidden, can, _ ->
+    override fun enabled() = combine(live.prefs, live.sideHidden, live.health, live.link, live.quietUntil) { prefs, hidden, can, _, _ ->
         // The bar is there only while paired; the link tells when that changes.
-        live.peer() != null && prefs.sideBar && !hidden && can.mayDraw
+        live.peer() != null && prefs.sideBar && !hidden && !live.quiet && can.mayDraw
     }
 
     override fun onClick() {
@@ -86,7 +86,15 @@ class EdgeBarTile : ToggleTile() {
         val prefs = live.prefs.value
         val may = Settings.canDrawOverlays(this)
         val paired = live.peer() != null
-        val show = !paired || !may || !prefs.sideBar || live.sideHidden.value
+        // While quiet the bar is away: a tap brings it back.
+        val quiet = live.quiet
+        if (quiet) live.setQuiet(0)
+        if (paired && may && prefs.sideBar && prefs.autoHideSide && !live.sideHidden.value) {
+            // There is nothing at the edge to tap: the tile opens the bar.
+            show(MainActivity.openPanel(this))
+            return
+        }
+        val show = !paired || !may || !prefs.sideBar || live.sideHidden.value || quiet
         live.update(prefs.copy(sideBar = show))
         if (show) live.hideSide(false)
         // The bar lives in the service, which may not run.
