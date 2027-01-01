@@ -6,9 +6,9 @@
   <img src="docs/assets/wordmark-light.svg" alt="Trey" width="210" />
 </picture>
 
-# One bar on two screens.
+# One bar across many devices.
 
-**What you put on it on one device is on the other. What you copy on one, you paste on the other.**
+**What you put on it reaches the device you pick. What you copy on one, you paste across your devices.**
 
 Trey joins one Windows laptop and multiple Android phones, directly, over Wi-Fi, a cable or your own tunnel.<br />
 No account, no cloud, no telemetry. The originals cross: nothing is shrunk unless you ask for it.
@@ -28,9 +28,9 @@ No account, no cloud, no telemetry. The originals cross: nothing is shrunk unles
 
 <br />
 
-<img src="docs/assets/trey-promo-poster.png" alt="Trey on both devices: the black bar and the photo window on the laptop, the bar at the edge of the phone beside it." width="1000" />
+<img src="docs/assets/trey-promo-poster.png" alt="Trey across your devices: the black bar and the photo window on the laptop, the bar at the edge of the phone beside it." width="1000" />
 
-<sub>The same black bar on the laptop and on the phone. On this page the laptop pictures are captures of Trey 1.4.0, and the phone screens are drawn from its design. All photos and names are made up.</sub>
+<sub>The same dark glass bar on your Windows laptop and Android phones. On this page the laptop pictures are captures of Trey 1.4.0, and the phone screens are drawn from its design. All photos and names are made up.</sub>
 
 </div>
 
@@ -39,12 +39,12 @@ No account, no cloud, no telemetry. The originals cross: nothing is shrunk unles
 A photo you just took is already on the laptop's bar. Drag it out into the window where you need it. The phone can stay in your pocket.
 
 - **Anything crosses, both ways.** Photos, videos, files, folders, links and text, at any size.
-- **The clipboard is shared.** Copy text or a picture on one device and paste it on the other.
+- **The clipboard is shared.** Copy text or a picture on one device and paste it on your laptop or other enabled phones.
 - **Nothing gets lost.** Wi-Fi gone, laptop asleep, cable pulled: what was on its way waits and goes on where it stopped.
-- **The two find each other.** You pair once by comparing a six digit number. After that they connect by themselves.
+- **Your devices find each other.** You pair each phone once by comparing a six digit number. After that they connect by themselves.
 - **It stays out of the way.** The bar makes itself tiny in front of a maximized window and hides in full screen.
 
-On Windows, open **Settings → Phones → Pair another phone**. Select a phone there to choose where files go. Other phones stay connected. Enable clipboard sharing for each additional phone in the same menu. Both the sending and receiving clipboard switches apply. Private copies stay between the original phone and Windows. There is no iPhone, Mac or Linux version.
+On Windows, open **Settings → Phones → Pair another phone**. Select a phone there to choose where files go; other paired phones stay connected simultaneously. Enable clipboard sharing for each additional phone in the same menu (both the sending and receiving clipboard switches apply, with loop-free relay). Private copies stay between the original phone and Windows. There is no iPhone, Mac or Linux version.
 
 **On this page:** [Showcases](#showcases) · [Comparison](#how-it-compares) · [Get started](#get-started) · [Architecture](#architecture) · [Wire protocol](#wire-protocol-v1) · [Troubleshooting](#phones-and-troubleshooting) · [Security](#security-and-privacy)
 
@@ -129,7 +129,7 @@ The bar goes away over payment and bank apps, in full screen and in landscape. I
 | | Trey | Windows Phone Link | LocalSend | KDE Connect | Self-chat in a messenger |
 |---|---|---|---|---|---|
 | Account | None | Microsoft account | None | None | The messenger's account |
-| Path of your files | Directly between the two | Same Wi-Fi for drag and drop | Local network | Local network, or a VPN | Servers of the messenger |
+| Path of your files | Directly between your laptop and phones | Same Wi-Fi for drag and drop | Local network | Local network, or a VPN | Servers of the messenger |
 | Newest phone photos on the laptop by themselves | Yes, on the bar | Yes, in its app | No, you send them | By browsing the phone's storage | No, you send them |
 | Shared clipboard | Text and pictures, both ways | On selected phones | No sync | Text only. From Android 10 on, the phone's side needs a tap or a permission set by `adb` | No |
 | Large files | Any size, folders too | Drag and drop up to 512 MB per file, no folders | Files and folders | Files | Limited by the messenger, photos are often shrunk |
@@ -172,7 +172,7 @@ If there is none, **Set up** says so and has a button to Google's official [Plat
 
 <img src="docs/assets/showcase-setup-pairing.png" alt="Set up on the laptop, and the same six digit number on the laptop and on the phone." width="1000" />
 
-**5. Copying.** The phone asks whether Trey may read the device logs: press **Allow one-time access**. That is how it notices that you copied something in another app. Android asks again after every restart of the phone, and the bar at the edge then says **Copying is off**: tap it.
+**5. Copying.** The phone asks whether Trey may read the device logs: press **Allow one-time access**. That is how it notices that you copied something in another app. Android asks again after every restart of the phone; use **Set up** on the laptop (or one-tap **Clipboard** on the phone) whenever you need to re-allow log access.
 
 USB debugging can be switched off again after that.
 
@@ -359,7 +359,7 @@ Some makers add rules of their own to Android:
 | "Looking for it" for longer than a minute | Are both on the same Wi-Fi? Guest networks often keep devices apart: use the phone's hotspot or the cable. |
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same release. |
-| "Copying is off" | Tap it, then **Allow one-time access**. Refused by mistake? Android asks again after a minute. |
+| "Copying is off" / copies don't arrive after reboot | Android revokes one-time log access on restart. Re-run **Set up** on the laptop to re-prompt, or tap **Clipboard** on the phone (and on Windows, `Ctrl+V` can also pull on supported phones). |
 | "Needs the set-up by cable" | Press **Set up** in Trey's window |
 | "The cable needs adb from Google" | See step 2 of [Option A](#option-a-the-ready-made-release) |
 | "App was denied access" on the phone | Android does that to an app that came as a file. Press **App info** on Trey's card, the three dots at the top, **Allow restricted settings**, then **Allow** on the card. |
@@ -367,12 +367,12 @@ Some makers add rules of their own to Android:
 | The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: press **Show the bar** in the notification (**Open bar** while `Auto-hide until needed` is on) |
 | It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |
 
-Not in the same place? With [Tailscale](https://tailscale.com) on both devices Trey works there, too.
+Not in the same place? With [Tailscale](https://tailscale.com) on your devices Trey works there, too.
 
 ## Security and privacy
 
-- **No server of ours.** The two devices talk to each other and to nobody else. There is no account and no telemetry.
-- **Pinned on both sides.** Only the paired laptop and the paired phone can talk. A certificate from anyone else is refused.
+- **No server of ours.** Your devices talk directly to each other and to nobody else. There is no account and no telemetry.
+- **Pinned on both sides.** Only your paired laptop and paired phones can talk. A certificate from anyone else is refused.
 - **Said plainly.** Settings, history and thumbnails on the laptop are not encrypted by Trey. Whoever can read your user account's files can read them.
 - **Sensitive permissions.** The set-up by cable allows reading the device log, drawing over other apps and, in the `release` APK, reading notifications. The log is read for two things: that something was copied, and which app is in front. Nothing of it is kept or sent.
 
@@ -382,7 +382,7 @@ The whole model, and how to report a problem in private, is in [SECURITY.md](SEC
 
 | Read | For |
 |---|---|
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | How the two devices talk |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | How your devices talk |
 | [DESIGN.md](DESIGN.md) | How Trey looks and behaves |
 | [PRODUCT.md](PRODUCT.md) | What it is for, and what it is not |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
