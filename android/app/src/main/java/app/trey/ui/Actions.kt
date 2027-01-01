@@ -73,7 +73,7 @@ fun start(context: Context, intent: Intent): String? {
 
 /** Only other apps' content: never files of our own, never paths. */
 fun Context.allowed(uri: Uri) =
-    uri.scheme == "content" && uri.authority?.substringAfter('@')?.startsWith(packageName) == false
+    uri.scheme == "content" && uri.authority?.substringAfterLast('@')?.startsWith(packageName) == false
 
 /** Reads the clipboard now, while the app has focus. A private text goes to [secret]. */
 fun sendClipboard(
@@ -84,7 +84,7 @@ fun sendClipboard(
     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
     val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
     val uri = item?.uri
-    if (uri != null && uri.scheme == "content") {
+    if (uri != null && context.allowed(uri)) {
         bar.send(listOf(uri), runCatching { context.contentResolver.getType(uri) }.getOrNull())
         return null
     }

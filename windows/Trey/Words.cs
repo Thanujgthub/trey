@@ -66,7 +66,21 @@ static class Words
     public const string ShotsSwitchedOff = "Phone photos are switched off", ShowThem = "Show them";
     public const string NoPhotos = "No photos yet", NoPhotosSub = "New ones on the phone show up here by themselves.";
     public const string ShowApk = "No cable? Show Trey.apk", SetUpByCable = "Not on the phone yet? Set it up with the cable";
-    public const string Waits1 = "Waiting for the phone", Waits1Sub = "Use the cable you charge it with.", Look = "Look at the phone", LookSub = "Press Allow there.", ReadySub = "Trey does the rest.";
+    public const string Waits1 = "Waiting for the phone", Waits1Sub = "Use the cable you charge it with, or connect with wireless debugging.", Look = "Look at the phone", LookSub = "Press Allow there.", ReadySub = "Trey does the rest.";
+    public const string SetupOffline = "Phone is offline", SetupOfflineSub = "Reconnect the cable or toggle wireless debugging, then try again.";
+    public const string SetupAuthorizing = "Waiting for authorization", SetupAuthorizingSub = "Keep the phone unlocked while it checks this laptop.";
+    public const string SetupUnavailable = "Phone is not ready", SetupUnavailableSub = "Unlock the phone and return to the normal Android screen.";
+    public const string SetupError = "Could not reach the phone", SetupErrorSub = "Check the cable or wireless debugging connection.";
+    public const string SetupViaUsb = "USB debugging", SetupViaWifi = "Wireless debugging (Wi-Fi)";
+    public const string WirelessToggle = "Use wireless debugging (Wi-Fi)";
+    public const string WirelessHide = "Hide wireless debugging";
+    public const string WirelessPairTitle = "Pair with code (first time)";
+    public const string WirelessPairHint = "192.168.1.23:37123";
+    public const string WirelessCodeHint = "6-digit code";
+    public const string WirelessPair = "Pair";
+    public const string WirelessConnectTitle = "Connect endpoint";
+    public const string WirelessConnectHint = "192.168.1.23:41235";
+    public const string WirelessConnect = "Connect";
     public const string MayAsk = "The phone may ask whether to install it.";
     public const string OneTap = "One tap is left", OneTapSub = "The phone asks about device logs. Press Allow one-time access.", DebuggingOff = "USB debugging can be switched off again.";
 
@@ -93,7 +107,9 @@ static class Words
         "full" => "The phone is full",
         "guard" => "On the phone, switch on \"Disable permission monitoring\" in the developer options. Trey then goes on by itself",
         "restart" => "The phone still refuses. Restart it, then try again",
-        "gone" => "The cable came off. Plug it in and try again",
+        "gone" => "The connection was lost. Reconnect and try again",
+        "offline" => "The phone went offline. Reconnect USB or wireless debugging and try again",
+        "unauthorized" => "The phone stopped allowing debugging. Unlock it, allow this laptop, and try again",
         "old" => "This phone needs Android 10 or newer",
         "adb" => "The cable needs adb from Google, and it is not on this laptop. Put its files in a folder \"adb\" beside Trey.exe, then try again",
         "apk" => "The phone app that came with Trey is missing or cannot be read. Install Trey on this laptop again",

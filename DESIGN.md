@@ -4,9 +4,9 @@ Mode: Operate. Picture: `docs/assets/trey-promo-poster.png` (states and proporti
 
 ## Idea
 
-A black bar hangs from the edge of both screens. The edge is the opening between the two devices: things leave **through the edge** on one screen and come **out of the edge** on the other. That is the only expressive motion in the product.
+A dark glass-style bar hangs from the edge of both screens. The edge is the opening between devices: things leave **through the edge** on one screen and come **out of the edge** on the other. That is the only expressive motion in the product.
 
-The bar itself has no colour. Colour comes from the owner's photos. Two exceptions: mint for the living connection (the small dot, the phone's link in the logo), coral when something failed.
+The bar uses a restrained cool dark tint, reflective edge highlights and layered translucent surfaces. Photos remain the focus. Mint marks a living connection (the small dot, the phone's link in the logo), coral marks failure. Text stays opaque and readable. This treatment uses gradients and tint, not native background blur; never blur the text or lower the opacity of the whole window to simulate glass. Use opaque surfaces in high contrast, and retain reduced-motion behavior.
 
 On the laptop there are two ways in: the bar, which is always there, and the window, for whoever wants to see everything at once. The window is the phone app's screen in landscape: the same black bar on top, the phone's photos under it.
 
@@ -18,16 +18,17 @@ Copying is not a function of the bar. What is copied on one device is on the cli
 
 | Token | Value | Use |
 |---|---|---|
-| black | `#000000` | the bar, always solid, never blurred or translucent |
+| black | `#000000` | opaque fallback and text backing where contrast requires it |
+| glass surface | dark cool tinted gradient | primary bar and header, subtle translucency with reflective edge |
 | ink | `#FFFFFF` | primary text, icons in use, primary button fill (its text is black) |
-| ink2 | white 62% | secondary text |
-| ink3 | white 46% | hints, idle dot ring. Never smaller than 11.5 |
+| ink2 | opaque pale blue-gray | secondary text, readable independently of the desktop |
+| ink3 | opaque muted blue-gray | hints, idle dot ring. Never smaller than 11.5 |
 | fill1 | white 8% | chips, wells |
 | fill2 | white 12% | secondary buttons, hover on chips and icon buttons |
 | fill3 | white 18% | pressed |
 | line | white 13% | 1 px hairline around the bar so it reads on a black desktop |
 | live | `#5FE3A1` | connected dot, tucked line, the phone's link in the logo. Nothing else |
-| page | `#101113` | what lies under the bar: in the window and on the phone |
+| page | opaque dark cool gradient | gallery and app background |
 | fail | `#FF7A6B` | failure text and icon, dot and tucked line until the failure was seen. Nothing else |
 
 Type. Windows: `Segoe UI Variable Text` (codes: `Segoe UI Variable Display`). Android: system font through the Material type scale. Numbers that change use tabular figures.
@@ -59,7 +60,7 @@ Behaviour:
 
 - Default place: top edge, centre of the primary screen. The owner can drag the bar sideways along the top edge, by the closed bar or by the header of the open one; the place is remembered.
 - **Tucks** itself when the top edge of any window is under it, maximized or not, also behind a small window in front, so browser tabs stay clickable. **Hides** completely while a full-screen app is in front. Comes back by itself.
-- Opens when the pointer rests on it for 160 ms, 400 ms while tucked, or at once on click. A pointer that only passes does not open it. Closes 400 ms after the pointer leaves.
+- Opens when the pointer rests on it for 90 ms, including while tucked, or at once on click. A pointer that only passes does not open it. Closes 400 ms after the pointer leaves.
 - Never takes the keyboard by itself, only for typing an address and for a file dialog. It stays open as long as it has the keyboard, Escape closes it, and the app the owner was working in gets the keyboard back.
 - Grows with Windows' text size, as far as the screen has room.
 - Right-click anywhere on the bar gives Open Trey (the window), Settings and Quit, also while no phone is paired, and `Ring the phone` while it is connected.
@@ -196,8 +197,8 @@ It grows downwards while it is open, so that nothing slides away under the finge
 
 ## Motion
 
-- Bar shape: spring, response 0.34 s, damping 0.86 opening; response 0.26 s, damping 1.0 closing. Shape and content never pop.
-- Content: fades in over 140 ms, starting 50 ms after the shape, rising 6 px. Fades out in 80 ms.
+- Bar shape: spring, response 0.38 s, damping 0.94 opening; response 0.34 s, damping 1.0 closing. Content fades with smoothstep easing and rises without pixel snapping. Shape and content never pop.
+- Content: fades in over 140 ms, starting 50 ms after the shape, rising 6 px. Fades out in 140 ms, retaining its vertical position if closing interrupts its entrance.
 - Leaving through the edge: tile moves up past the edge in 260 ms, ease-in, shrinking to 72%, bar gives a 4 px bump. Arriving: comes down from the edge with the opening spring.
 - Everything else: 120 to 180 ms, ease-out. When the system asks for reduced motion, cross-fade only.
 

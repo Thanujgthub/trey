@@ -35,10 +35,12 @@ public static class SmallPicture
     /// <summary>Upright, and no larger than asked for.</summary>
     internal static BitmapSource Decode(byte[] bytes, int longest)
     {
-        var frame = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        using var metaStream = new MemoryStream(bytes);
+        var frame = BitmapFrame.Create(metaStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        using var imageStream = new MemoryStream(bytes);
         var image = new BitmapImage();
         image.BeginInit();
-        image.StreamSource = new MemoryStream(bytes);
+        image.StreamSource = imageStream;
         image.CacheOption = BitmapCacheOption.OnLoad;
         if (frame.PixelWidth >= frame.PixelHeight) image.DecodePixelWidth = Math.Min(frame.PixelWidth, longest);
         else image.DecodePixelHeight = Math.Min(frame.PixelHeight, longest);

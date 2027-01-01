@@ -113,9 +113,10 @@ internal class FolderZip(
         while (!names.add(Normalizer.normalize(name, Normalizer.Form.NFC).uppercase(Locale.ROOT))) {
             val dot = base.lastIndexOf('.')
             val suffix = " (${++index})"
-            name = if (dot > 0) {
-                fitName(base.substring(0, dot), 220 - suffix.length - base.substring(dot).toByteArray().size) + suffix + base.substring(dot)
-            } else fitName(base, 220 - suffix.length) + suffix
+            val ext = if (dot > 0 && base.length - dot <= 20) base.substring(dot) else ""
+            val room = (220 - suffix.length - ext.toByteArray(Charsets.UTF_8).size).coerceAtLeast(1)
+            name = if (ext.isNotEmpty()) fitName(base.substring(0, dot), room) + suffix + ext
+            else fitName(base, room) + suffix
         }
         return name
     }

@@ -9,7 +9,7 @@ The one contract between `windows/Trey.Core` and `android/core`. Change it here 
 
 ## 2. Identity
 
-- Each device makes one P-256 key and one self-signed X.509 certificate for it, once, valid 2020-01-01 to 2099-12-31. Subject `CN=Trey`. The names in it mean nothing.
+- Each Android device and each Windows phone profile makes one P-256 key and one self-signed X.509 certificate for it, once, valid 2020-01-01 to 2099-12-31. Subject `CN=Trey`. The names in it mean nothing.
 - `pin` = lowercase hex SHA-256 of the certificate's SubjectPublicKeyInfo (DER). 64 characters.
 - `id` = first 16 characters of `pin`.
 - Paired means: each side has stored the other's `pin`.
@@ -85,6 +85,8 @@ Messages on the link, any time, either direction unless marked:
 | `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` `how?` `paste?` | the phone put a file on the bar, fetch it. `how:"copy"` is a copied picture; `how:"capture"` with optional `paste:true` is a fresh photo or PDF scan requested for the laptop clipboard |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
+| `clipboard.get` | L→P | `id` | Both advertise `clipboard-pull`. Read once on the authenticated link with the same privacy and quiet checks as automatic copying. |
+| `clipboard.result` | P→L | `id`, `secret`, optional `text` or `data` | Same live link and request only. Text up to 1 MiB or non-private base64 PNG/JPEG up to 3,000,000 decoded bytes. Empty means unavailable. No queue, history or relay. Windows expires requests after 1.25 seconds. |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
 | `text` | both | `id text how` `secret?` `old?` | `how` is `copy` (put on the clipboard), `share` (same, and show it as an item), or `inbox` (bar item only, ≤ 16 KiB UTF-8, leaves both clipboards untouched). `old:true` marks a queued `share` replay older than 60 s so the receiver keeps it in history without overwriting the clipboard. `secret:true` comes with `copy` only |
 | `link.open` | both | `id url` | ask the other device to open an absolute `http`/`https` URL (≤ 4096 bytes, no credentials/control chars). Acked with `got` or `failed` (`why:"bad"`). Never writes clipboards; 5-min in-memory ID dedupe |
@@ -249,9 +251,13 @@ TLS and pins are the same on every lane. When a better lane appears, running tra
 
 At most three pipes carry something with more than 16 MiB left. The fourth is for small things, so a photo does not wait behind films.
 
-## 11. Set-up by cable
+## 11. Set-up over ADB
 
-Some things only the Android Debug Bridge can allow. The laptop does it once, when its owner asks for it, on a phone that is on the cable with USB debugging on. Every step is read back afterwards; one that the phone refuses does not stop the others.
+The default setup transport is USB. Current source also supports explicit Android Wireless debugging pairing and connection from the setup page. This is separate from Trey's normal Wi-Fi transfer protocol and does not alter its mutual-TLS pairing requirements.
+
+Wireless setup enumerates authorized ADB network transports as well as USB devices. Cable discovery and lane selection continue to exclude wireless ADB transports, so a wireless debugging connection is never classified as a cable. Pairing uses the phone's pairing endpoint and six-digit code; connection uses its separately displayed connect endpoint. The code is passed to `adb pair` over stdin, not argv, and is neither logged nor persisted. Only the existing user-invoked setup grants the permissions described below.
+
+Some things only the Android Debug Bridge can allow. The laptop does it once, when its owner asks for it, on a phone authorized over USB or Wireless debugging. Every step is read back afterwards; one that the phone refuses does not stop the others.
 
 | What | Command (`adb -s <serial>`) |
 |---|---|

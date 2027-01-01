@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Windows: explicit Android Wireless debugging pairing and connection in phone setup. Pairing codes use a masked field and are passed to adb over stdin, never command-line arguments.
+
+### Fixed
+- Windows: complete ADB command writes and clearer offline/authorization diagnostics during setup.
+- Windows: invalid wireless input no longer clears another wireless action's busy state.
+
+### Changed
+- Android: shared dark glass-style surfaces with solid fallbacks for low-memory devices and high-contrast text.
+- Windows: dark glass-style surfaces, reflective borders and brighter opaque text, with opaque high-contrast fallbacks.
+- Windows: the bar opens after 90 ms of hover in both normal and tucked states (previously 160 ms and 400 ms).
+- Windows: smoother opening spring with less bounce, eased content fades and continuous content movement.
+- Windows: gentler closing spring and a longer content fade, without a position jump when closing interrupts opening.
+
 ## 1.4.1 (2026-12-30)
 
 ### Fixed

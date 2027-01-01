@@ -56,7 +56,6 @@ private data class Face(
     val hidden: Boolean?,
     /** The bar shows nothing at the edge: it is opened from here. */
     val opens: Boolean,
-    val ask: Boolean,
     val quiet: Boolean,
 )
 
@@ -141,15 +140,14 @@ class LinkService : Service() {
         val bar = live
         val health = bar.health.value
         val wanted = bar.prefs.value
-        val ask = health.copying == Copying.Ask && health.mayDraw && (wanted.clipboardToLaptop || wanted.sideBar) && bar.peer() != null
         val quiet = (bar.quietUntil.value - System.currentTimeMillis() + 59_999) / 60_000
         val opens = wanted.sideBar && wanted.autoHideSide && health.mayDraw && !bar.sideHidden.value
         fun face(title: String, text: String? = null, percent: Int? = null) = Face(
             if (quiet > 0) "Quiet for $quiet min" else title,
-            if (ask) "${if (wanted.clipboardToLaptop) "Copying" else "Bank-app hiding"} is off. Tap to allow it." else text, percent, bar.photoAccess.value != PhotoAccess.None,
+            text, percent, bar.photoAccess.value != PhotoAccess.None,
             // Allowed only now: shown again, the system dropped the first one.
             health.notificationsAllowed, health.mayDraw,
-            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, opens, ask, quiet > 0,
+            bar.sideHidden.value.takeIf { wanted.sideBar && health.mayDraw }, opens, quiet > 0,
         )
         val sets = things(bar.items.value)
         val moving = sets.firstOrNull { set -> set.any { it.state == ItemState.Moving } }
@@ -166,8 +164,7 @@ class LinkService : Service() {
     private fun notification(face: Face): Notification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val quiet = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
-        val open = if (face.ask) Intent(this, AskActivity::class.java).addFlags(quiet) else Intent(this, MainActivity::class.java)
-        val app = PendingIntent.getActivity(this, 0, open, flags)
+        val app = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
         val send = if (face.mayDraw) {
             Intent(this, AskActivity::class.java).setAction(AskActivity.SEND).addFlags(quiet or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         } else {

@@ -1,7 +1,6 @@
 package app.trey.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
@@ -51,7 +52,7 @@ import app.trey.R
 import app.trey.Shot
 
 /** A composed tile: where it is and the size its picture was loaded at. */
-class Placed(val at: LayoutCoordinates, val px: Int)
+class Placed(var at: LayoutCoordinates, var px: Int)
 
 /** [tiles] holds the composed tiles, so a picture can lift off from its real place. */
 @Composable
@@ -80,6 +81,7 @@ fun PhotoGrid(
     BoxWithConstraints(modifier) {
         val columns = if (maxWidth >= 600.dp) 5 else 3
         val px = with(LocalDensity.current) { ((maxWidth - 3.dp * (columns - 1)) / columns).roundToPx() }
+        val selecting = selected.isNotEmpty()
         LazyVerticalGrid(
             GridCells.Fixed(columns),
             state = grid,
@@ -88,11 +90,13 @@ fun PhotoGrid(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             items(shots, key = { it.id }, contentType = { "shot" }) { shot ->
-                Tile(shot, px, sent[shot.uri], selected, tiles, tap, hold)
+                Tile(shot, px, sent[shot.uri], selecting, shot.id in selected, tiles, tap, hold)
             }
         }
     }
 }
+
+private val TileRounded = RoundedCornerShape(12.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -100,14 +104,13 @@ private fun Tile(
     shot: Shot,
     px: Int,
     item: BarItem?,
-    selection: Set<Long>,
+    selecting: Boolean,
+    picked: Boolean,
     tiles: MutableMap<Long, Placed>,
     tap: (Shot) -> Unit,
     hold: (Shot) -> Unit,
 ) {
-    val selecting = selection.isNotEmpty()
-    val picked = shot.id in selection
-    val inset by animateDpAsState(if (picked) 8.dp else 0.dp, tween(150), label = "inset")
+    val pickProgress by animateFloatAsState(if (picked) 1f else 0f, openSpring(0.001f), label = "pick")
     DisposableEffect(shot.id) { onDispose { tiles.remove(shot.id) } }
     val label = remember(shot) {
         if (shot.isVideo) "Video, ${day(shot.taken, "d MMMM")}, ${length(shot.lengthMs)}"
@@ -117,7 +120,15 @@ private fun Tile(
     Box(
         Modifier
             .aspectRatio(1f)
-            .onPlaced { tiles[shot.id] = Placed(it, px) }
+            .onPlaced { coords ->
+                val existing = tiles[shot.id]
+                if (existing != null) {
+                    existing.at = coords
+                    existing.px = px
+                } else {
+                    tiles[shot.id] = Placed(coords, px)
+                }
+            }
             .background(Fill1)
             .combinedClickable(
                 onClickLabel = if (selecting) "Select" else "Send to laptop",
@@ -132,7 +143,17 @@ private fun Tile(
                 else item?.let { stateDescription = it.status(true, System.currentTimeMillis()) }
             },
     ) {
-        Thumb(shot.uri, px, Modifier.matchParentSize().padding(inset).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)))
+        Thumb(
+            shot.uri, px,
+            Modifier.matchParentSize().graphicsLayer {
+                val p = pickProgress
+                val s = 1f - 0.12f * p
+                scaleX = s
+                scaleY = s
+                shape = if (p > 0.01f) TileRounded else RectangleShape
+                clip = p > 0.01f
+            },
+        )
         val badge = !selecting && item != null
         if (shot.isVideo) {
             Text(

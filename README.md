@@ -10,7 +10,7 @@
 
 **What you put on it on one device is on the other. What you copy on one, you paste on the other.**
 
-Trey joins one Windows laptop and one Android phone, directly, over Wi-Fi, a cable or your own tunnel.<br />
+Trey joins one Windows laptop and multiple Android phones, directly, over Wi-Fi, a cable or your own tunnel.<br />
 No account, no cloud, no telemetry. The originals cross: nothing is shrunk unless you ask for it.
 
 <a href="https://github.com/Thanujgthub/trey/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Thanujgthub/trey?style=flat-square&amp;logo=github" /></a>
@@ -44,7 +44,7 @@ A photo you just took is already on the laptop's bar. Drag it out into the windo
 - **The two find each other.** You pair once by comparing a six digit number. After that they connect by themselves.
 - **It stays out of the way.** The bar makes itself tiny in front of a maximized window and hides in full screen.
 
-Trey pairs one laptop with one phone. There is no iPhone, Mac or Linux version.
+On Windows, open **Settings → Phones → Pair another phone**. Select a phone there to choose where files go. Other phones stay connected. Enable clipboard sharing for each additional phone in the same menu. Both the sending and receiving clipboard switches apply. Private copies stay between the original phone and Windows. There is no iPhone, Mac or Linux version.
 
 **On this page:** [Showcases](#showcases) · [Comparison](#how-it-compares) · [Get started](#get-started) · [Architecture](#architecture) · [Wire protocol](#wire-protocol-v1) · [Troubleshooting](#phones-and-troubleshooting) · [Security](#security-and-privacy)
 
@@ -140,7 +140,7 @@ The bar goes away over payment and bank apps, in full screen and in landscape. I
 
 <sub>As of December 2026. Sources: Microsoft on <a href="https://support.microsoft.com/help/4539429">moving content</a> and <a href="https://support.microsoft.com/help/4531293">requirements</a>, the <a href="https://github.com/localsend/localsend">LocalSend repository</a>, and the <a href="https://userbase.kde.org/KDEConnect">KDE Connect handbook</a>. Something wrong or out of date? Open an issue.</sub>
 
-Choose Phone Link if you want to answer messages and calls on the laptop, LocalSend if you send files between many devices, and KDE Connect if your computer runs Linux. Choose Trey if you move things between one laptop and one phone all day.
+Choose Phone Link if you want to answer messages and calls on the laptop, LocalSend if you send files between many devices, and KDE Connect if your computer runs Linux. Choose Trey if you move things between your laptop and phones all day.
 
 ## Get started
 
@@ -202,6 +202,20 @@ There are two APKs of the same version. The set-up by cable picks the right one 
 ### Option B: build from source
 
 You need JDK 17, the .NET 10 SDK, the Android SDK with Platform 36, and Git Bash. `ANDROID_HOME` defaults to `%LOCALAPPDATA%\Android\Sdk`.
+
+#### Wireless debugging setup in current source (unreleased)
+
+Normal Trey Wi-Fi transfers do not require Android Wireless debugging. Wireless debugging is an alternative to the USB cable for installing and configuring the phone app.
+
+1. Put both devices on the same Wi-Fi. On the phone, open Developer options, then **Wireless debugging**.
+2. In Trey's **Set up the phone** page, expand **Wireless debugging**. On the phone, choose **Pair device with pairing code**.
+3. Enter that dialog's IP address and pairing port, then its six-digit code in Trey's masked code field. Press **Pair**.
+4. Return to the phone's main Wireless debugging page. Enter its **IP address and port** in Trey's connect field, then press **Connect**. The connect port is usually different from the pairing port.
+5. Once the phone is ready, press **Set up** and respond to any authorization or log-access prompts on the phone.
+
+These controls use an installed Android SDK `adb`. Wireless ADB remains a Wi-Fi transport; it is never reported as a USB cable. Pairing codes are not saved or passed in command-line arguments. Released v1.4.1 binaries do not include these new controls.
+
+#### Build commands
 
 ```bash
 git clone https://github.com/Thanujgthub/trey.git

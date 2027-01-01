@@ -6,7 +6,7 @@ namespace Trey.Views;
 public partial class SettingsView : UserControl
 {
     readonly IShow bar;
-    readonly CheckBox mirror = new(), take = new(), screenshots = new(), codes = new(), shots = new(), autostart = new(),
+    readonly CheckBox mirror = new(), take = new(), pullOnPaste = new(), screenshots = new(), codes = new(), shots = new(), autostart = new(),
         links = new(), pause = new(), battery = new(), follow = new(), hotkeys = new(), control = new();
     readonly TextBlock folder = Sub(), phone = Ui.Text("", 13, FontWeights.SemiBold), lane = Sub(), takeSub, codesSub, shotsSub, hotkeysSub;
     readonly Button forget, ring;
@@ -23,8 +23,48 @@ public partial class SettingsView : UserControl
         Back.Click += (_, _) => bar.ShowSettings(false);
         var trey = bar.Trey;
 
+        if (trey is TreyHub hub)
+        {
+            Phones.Visibility = Visibility.Visible;
+            var menu = new ContextMenu { PlacementTarget = Phones, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            bar.Menu(Phones, menu, Fill);
+            Phones.Click += (_, _) => { Fill(menu); menu.IsOpen = true; };
+
+            void Fill(ContextMenu list)
+            {
+                list.Items.Clear();
+                var devices = hub.Devices;
+                foreach (var device in devices)
+                {
+                    var name = device.Phone.Name ?? "Pair a phone";
+                    var item = Ui.Item($"{name} \u2022 {device.Phone.State}", () =>
+                    {
+                        Calm();
+                        hub.SelectPhone(device.Id);
+                        bar.ShowSettings(false);
+                    });
+                    item.IsChecked = device.Id == hub.ActiveDeviceId;
+                    list.Items.Add(item);
+                }
+                var selected = devices.Single(d => d.Id == hub.ActiveDeviceId);
+                if (selected.Phone.State == LinkState.Unpaired) return;
+                list.Items.Add(new Separator());
+                var share = Ui.Item(selected.ShareClipboard ? "Turn off clipboard sharing" : "Turn on clipboard sharing", () =>
+                    hub.SetClipboardSharing(selected.Id, !selected.ShareClipboard));
+                share.IsChecked = selected.ShareClipboard;
+                list.Items.Add(share);
+                list.Items.Add(Ui.Item("Pair another phone", () =>
+                {
+                    Calm();
+                    hub.AddPhone();
+                    bar.ShowSettings(false);
+                }));
+            }
+        }
+
         Switch(Left, mirror, Words.Mirror, Words.MirrorSub, on => trey.Update(trey.Settings with { MirrorClipboard = on }));
         takeSub = Switch(Left, take, Words.Take, Words.TakeSub, on => trey.Update(trey.Settings with { TakeClipboard = on }));
+        Switch(Left, pullOnPaste, "Fetch phone clipboard with Ctrl+V", "Paste from the selected phone when available", on => trey.Update(trey.Settings with { PullClipboardOnPaste = on }));
         Switch(Left, screenshots, Words.Screenshots, Words.ScreenshotsSub, on => trey.Update(trey.Settings with { TakeScreenshots = on }));
         codesSub = Switch(Left, codes, Words.Codes, Words.CodesSub, on => trey.Update(trey.Settings with { ShowCodes = on }));
         shotsSub = Switch(Left, shots, Words.Shots, Words.ShotsSub, on => trey.Update(trey.Settings with { ShowShots = on }));
@@ -131,9 +171,28 @@ public partial class SettingsView : UserControl
     {
         var s = bar.Trey.Settings;
         var p = bar.Trey.Phone;
+        if (bar.Trey is TreyHub hub)
+        {
+            var selected = hub.Devices.Single(d => d.Id == hub.ActiveDeviceId);
+            var label = new DockPanel();
+            var arrow = new TextBlock { Text = " \u25BE", VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(arrow, Dock.Right);
+            label.Children.Add(arrow);
+            label.Children.Add(new TextBlock { Text = $"Phones \u2022 {p.Name ?? "Pairing"}", TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            Phones.Content = label;
+            Ui.Name(Phones, "Select file destination and clipboard sharing");
+            mirror.IsEnabled = take.IsEnabled = selected.ShareClipboard;
+            pullOnPaste.IsEnabled = selected.ShareClipboard && s.TakeClipboard && s.GlobalHotkeys;
+            Phones.ToolTip = selected.ShareClipboard ? "Select file destination" : "Clipboard off · Open to enable sharing";
+        }
+        else
+        {
+            pullOnPaste.IsEnabled = s.TakeClipboard && s.GlobalHotkeys;
+        }
         mirror.IsChecked = s.MirrorClipboard;
         shots.IsChecked = s.ShowShots;
         take.IsChecked = s.TakeClipboard;
+        pullOnPaste.IsChecked = s.PullClipboardOnPaste;
         screenshots.IsChecked = s.TakeScreenshots;
         codes.IsChecked = s.ShowCodes;
         takeSub.Text = p.Lacks.HasFlag(Lacks.Copy) ? Words.NeedsCable : Words.TakeSub;

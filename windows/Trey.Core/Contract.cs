@@ -125,6 +125,7 @@ public sealed record TreySettings
 
     /// <summary>What is copied on the phone goes on this laptop's clipboard.</summary>
     public bool TakeClipboard { get; init; } = true;
+    public bool PullClipboardOnPaste { get; init; } = true;
 
     /// <summary>So does a new screenshot there.</summary>
     public bool TakeScreenshots { get; init; } = true;

@@ -5,6 +5,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,13 +65,13 @@ fun PairScreen(bar: TreyBar) {
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
     }
 
-    Box(Modifier.fillMaxSize().background(Page)) {
+    Box(Modifier.fillMaxSize().glassPage()) {
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .fillMaxSize(0.88f)
                 .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-                .background(Black)
+                .glassSurface()
                 .safeDrawingPadding(),
         ) {
             val least = maxHeight
@@ -78,8 +79,8 @@ fun PairScreen(bar: TreyBar) {
                 pairing,
                 Modifier.fillMaxSize(),
                 transitionSpec = {
-                    val enter = if (reduced) fadeIn(tween(140)) else fadeIn(tween(140, 50)) + slideInVertically(tween(140, 50)) { 16 }
-                    (enter togetherWith fadeOut(tween(80))).using(SizeTransform(clip = false))
+                    val enter = if (reduced) fadeIn(tween(140)) else fadeIn(tween(180, 15, FastOutSlowInEasing)) + slideInVertically(tween(180, 15, FastOutSlowInEasing)) { 16 }
+                    (enter togetherWith fadeOut(tween(100, easing = FastOutSlowInEasing))).using(SizeTransform(clip = false))
                 },
                 // Saying yes changes the page a little, not all of it.
                 contentKey = { it::class },

@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 class Trey13CoreTest {
     private val servers = ArrayList<PhoneServer>()
 
-    private class Host13 : TestHost() {
+    private open class Host13 : TestHost() {
         @Volatile var advertisedFeatures: List<String> = listOf(
             "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock",
         )
@@ -60,6 +60,8 @@ class Trey13CoreTest {
             events.add("linkOpen $id $url")
             return true
         }
+
+        override fun readClipboard(reply: (String?, Boolean, ByteArray?) -> Unit) = reply("private", true, null)
 
         override fun quietSet(ms: Long) {
             quietForMs = ms
@@ -125,6 +127,114 @@ class Trey13CoreTest {
             }
             return super.open(id, offset)
         }
+    }
+
+    @Test fun pullReturnsOnlyCorrelatedPrivateText() {
+        val host = Host13()
+        host.advertisedFeatures = listOf("clipboard-pull")
+        val (link, _) = openLink(server(host), host, features = host.advertisedFeatures)
+        link.send(msg("clipboard.get", "id" to "pull-1"))
+        val response = link.expect("clipboard.result")
+        assertEquals("pull-1", response.getString("id"))
+        assertEquals("private", response.getString("text"))
+        assertTrue(response.getBoolean("secret"))
+        assertFalse(response.has("data"))
+
+        host.quietForMs = 60_000L
+        link.send(msg("clipboard.get", "id" to "pull-2"))
+        val quietResponse = link.expect("clipboard.result")
+        assertEquals("pull-2", quietResponse.getString("id"))
+        assertFalse(quietResponse.getBoolean("secret"))
+        assertFalse(quietResponse.has("text"))
+        assertFalse(quietResponse.has("data"))
+    }
+
+    @Test fun clipboardPullEnforcesUtf8AndJsonLimitsDropsSecretAndEncodesBase64WithoutStatus() {
+        val statusCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val nextReply = java.util.concurrent.atomic.AtomicReference<Triple<String?, Boolean, ByteArray?>>(Triple(null, false, null))
+        val host = object : Host13() {
+            override fun status(): PhoneStatus {
+                statusCalls.incrementAndGet()
+                return super.status()
+            }
+            override fun canPullClipboard(): Boolean = true
+            override fun isQuiet(): Boolean = quietForMs > 0L
+            override fun readClipboard(reply: (String?, Boolean, ByteArray?) -> Unit) =
+                nextReply.get().let { reply(it.first, it.second, it.third) }
+        }
+        host.advertisedFeatures = listOf("clipboard-pull")
+        val (link, _) = openLink(server(host), host, features = host.advertisedFeatures)
+        val baselineStatusCalls = statusCalls.get()
+
+        // 1. Multi-byte UTF-8 overflow (400k chars = 1.2M bytes > 1,048,576) drops text and clears secret.
+        nextReply.set(Triple("中".repeat(400_000), true, null))
+        link.send(msg("clipboard.get", "id" to "pull-utf8"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-utf8", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("text"))
+            assertFalse(it.has("data"))
+        }
+
+        // 2. JSON-escape overflow (800k NUL chars = 800KB UTF-8, > 4MB JSON) drops text and clears secret.
+        nextReply.set(Triple("\u0000".repeat(800_000), true, null))
+        link.send(msg("clipboard.get", "id" to "pull-json"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-json", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("text"))
+            assertFalse(it.has("data"))
+        }
+
+        // 3. Empty text with secret=true does not emit secret=true.
+        nextReply.set(Triple("", true, null))
+        link.send(msg("clipboard.get", "id" to "pull-empty"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-empty", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("text"))
+            assertFalse(it.has("data"))
+        }
+
+        // 4. Image bytes are Base64-encoded on trey-send with secret=false.
+        val samplePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+        nextReply.set(Triple(null, false, samplePng))
+        link.send(msg("clipboard.get", "id" to "pull-img"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-img", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("text"))
+            assertTrue(samplePng.contentEquals(java.util.Base64.getDecoder().decode(it.getString("data"))))
+        }
+
+        // 5. Empty image bytes and secret=true images are dropped without emitting data or secret=true.
+        nextReply.set(Triple(null, false, ByteArray(0)))
+        link.send(msg("clipboard.get", "id" to "pull-empty-img"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-empty-img", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("data"))
+        }
+        nextReply.set(Triple(null, true, samplePng))
+        link.send(msg("clipboard.get", "id" to "pull-secret-img"))
+        link.expect("clipboard.result").let {
+            assertEquals("pull-secret-img", it.getString("id"))
+            assertFalse(it.getBoolean("secret"))
+            assertFalse(it.has("data"))
+        }
+
+        // 6. None of the clipboard.get calls invoked host.status().
+        assertEquals(baselineStatusCalls, statusCalls.get())
+
+        // 7. Boundary checks on fitsClipboardText().
+        assertTrue(fitsClipboardText("a".repeat(MAX_CLIPBOARD_TEXT_BYTES)))
+        assertFalse(fitsClipboardText("a".repeat(MAX_CLIPBOARD_TEXT_BYTES + 1)))
+        assertTrue(fitsClipboardText("\uD83D\uDE00".repeat(262_144)))
+        assertFalse(fitsClipboardText("\uD83D\uDE00".repeat(262_145)))
+        assertTrue(fitsClipboardText("\u0000".repeat(698_880)))
+        assertFalse(fitsClipboardText("\u0000".repeat(698_881)))
+        assertTrue(fitsClipboardText("\u2028".repeat(349_525)))
+        assertFalse(fitsClipboardText("\u2028".repeat(349_526)))
     }
 
     private fun server(host: Host13 = Host13(), port: Int = 0): PhoneServer =

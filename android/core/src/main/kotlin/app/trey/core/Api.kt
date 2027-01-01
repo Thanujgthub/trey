@@ -150,7 +150,14 @@ interface PhoneHost {
     /** Laptop asked to set timed quiet mode (0 resumes). */
     fun quietSet(ms: Long) {}
 
+    /** Lightweight check for clipboard pull eligibility without building a full [PhoneStatus]. */
+    fun canPullClipboard(): Boolean = "clipboard-pull" in status().features
+
+    /** Lightweight check for timed quiet mode without building a full [PhoneStatus]. */
+    fun isQuiet(): Boolean = status().quietForMs > 0L
+
     /** Laptop asked the phone to capture a photo or document scan. */
+    fun readClipboard(reply: (String?, Boolean, ByteArray?) -> Unit) = reply(null, false, null)
     fun captureAsked(scan: Boolean) {}
 
     /** Latest laptop battery and media state. */

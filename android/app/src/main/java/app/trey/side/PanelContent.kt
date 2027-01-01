@@ -5,9 +5,15 @@ import android.content.Intent
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,7 +83,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.trey.BarItem
 import app.trey.ClipItem
-import app.trey.Copying
 import app.trey.Direction
 import app.trey.ItemState
 import app.trey.Kind
@@ -104,6 +109,8 @@ import app.trey.ui.day
 import app.trey.ui.icon
 import app.trey.ui.length
 import app.trey.ui.openItem
+import app.trey.ui.openSpring
+import app.trey.ui.reducedMotion
 import app.trey.ui.share
 import app.trey.ui.start
 import app.trey.ui.status
@@ -133,7 +140,6 @@ fun PanelContent(
     val laptop by bar.laptop.collectAsStateWithLifecycle()
     val items by bar.items.collectAsStateWithLifecycle()
     val health by bar.health.collectAsStateWithLifecycle()
-    val prefs by bar.prefs.collectAsStateWithLifecycle()
     val info by bar.laptopInfo.collectAsStateWithLifecycle()
     val clips by bar.recentClips.collectAsStateWithLifecycle()
     var copies by remember { mutableStateOf(false) }
@@ -149,11 +155,13 @@ fun PanelContent(
     val say: (String) -> Unit = { line = it }
 
     val sets = remember(items) { things(items) }
-    val pinned = sets.filter { set -> set.any { it.pinned } }
+    val pinned = remember(sets) { sets.filter { set -> set.any { it.pinned } } }
     // The newest link copied or sent here.
-    val url = (clips.firstOrNull()?.takeIf { it.isLink && !it.fromLaptop }?.text
-        ?: items.firstOrNull { it.kind == Kind.Link && it.direction == Direction.ToLaptop }?.text)
-        ?.trim()?.takeIf { connected && "link-open" in info.features && isValidWebUrl(it) }
+    val url = remember(clips, sets, connected, info.features) {
+        (clips.firstOrNull()?.takeIf { it.isLink && !it.fromLaptop }?.text
+            ?: items.firstOrNull { it.kind == Kind.Link && it.direction == Direction.ToLaptop }?.text)
+            ?.trim()?.takeIf { connected && "link-open" in info.features && isValidWebUrl(it) }
+    }
     val dragSet: (List<BarItem>, android.graphics.Bitmap?) -> Unit = { set, picture ->
         val clip = clipOf(set)
         if (clip != null && drag(view, clip, picture, set.title())) dragOut()
@@ -170,25 +178,33 @@ fun PanelContent(
             openApp(context)
             close()
         }
-        when {
-            !health.mayRunInBackground -> Off("Trey may be stopped in the background") { allowBackground(context); close() }
-            (prefs.clipboardToLaptop || prefs.sideBar) && health.copying == Copying.Ask ->
-                Off(if (prefs.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off") { bar.askCopying(); close() }
-        }
+        if (!health.mayRunInBackground) Off("Trey may be stopped in the background") { allowBackground(context); close() }
         if (pinned.isNotEmpty()) Pinned(pinned, open, dragSet)
         if (connected && info.canControl) LaptopStrip(info, bar::laptopCommand)
         Photos(bar, items, right, say, openApp = { openApp(context); close() }, claim, sent, takeBump) { shot, picture ->
             if (drag(view, clipOf(shot.name, listOf(shot.mime), listOf(shot.uri)), picture, shot.name)) dragOut()
         }
         val middle = Modifier.weight(1f, fill = false)
-        if (copies) {
-            Copies(clips, middle, copy = { copyText(context, it)?.let(say) }) {
-                claim()
-                bar.sendNote(it)
-                say("Note queued")
+        val reduced = reducedMotion()
+        AnimatedContent(
+            copies,
+            middle,
+            transitionSpec = {
+                val enter = if (reduced) fadeIn(tween(120))
+                else fadeIn(tween(160, 15, FastOutSlowInEasing)) + slideInVertically(tween(160, 15, FastOutSlowInEasing)) { it / 16 }
+                enter togetherWith fadeOut(tween(90, easing = FastOutSlowInEasing))
+            },
+            label = "panelMiddle",
+        ) { showCopies ->
+            if (showCopies) {
+                Copies(clips, Modifier.fillMaxWidth(), copy = { copyText(context, it)?.let(say) }) {
+                    claim()
+                    bar.sendNote(it)
+                    say("Note queued")
+                }
+            } else {
+                Things(bar, sets, connected, say, close, open, Modifier.fillMaxWidth(), dragSet)
             }
-        } else {
-            Things(bar, sets, connected, say, close, open, middle, dragSet)
         }
         More(
             url?.let { { say(if (bar.openLinkOnLaptop(it)) "Opened on the laptop" else "Not sent, the laptop is away") } },
@@ -438,19 +454,20 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
     val px = with(LocalDensity.current) { 84.dp.roundToPx() }
     val leave = remember { Animatable(0f) }
     val back = remember { Animatable(1f) }
-    var x by remember { mutableStateOf(0f) }
+    var flying by remember { mutableStateOf(false) }
+    val x = remember { FloatArray(1) }
     val label = remember(shot) {
         if (shot.isVideo) "Video, ${day(shot.taken, "d MMMM")}, ${length(shot.lengthMs)}"
         else "Photo, ${day(shot.taken, "d MMMM")}"
     }
     Box(
         Modifier
-            .zIndex(if (leave.value > 0f) 1f else 0f)
-            .onPlaced { x = it.positionInRoot().x }
+            .zIndex(if (flying) 1f else 0f)
+            .onPlaced { x[0] = it.positionInRoot().x }
             .graphicsLayer {
                 val t = leave.value
                 translationY = -10.dp.toPx() * minOf(1f, t * 4)
-                translationX = (if (right) (WIDTH.dp.toPx() - x) else -(x + size.width)) * t
+                translationX = (if (right) (WIDTH.dp.toPx() - x[0]) else -(x[0] + size.width)) * t
                 scaleX = 1f - 0.28f * t
                 scaleY = scaleX
                 alpha = back.value
@@ -465,9 +482,10 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
                 onClick = {
                     view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
                     scope.launch {
+                        flying = true
                         try {
                             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                                leave.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
+                                leave.animateTo(1f, tween(240, easing = CubicBezierEasing(0.32f, 0f, 0.67f, 0f)))
                             }
                         } finally {
                             // Also when the row was moved on and the tile is gone.
@@ -475,7 +493,8 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
                         }
                         back.snapTo(0f)
                         leave.snapTo(0f)
-                        back.animateTo(1f, tween(140))
+                        flying = false
+                        back.animateTo(1f, tween(160))
                     }
                 },
             )
@@ -536,7 +555,9 @@ private fun Things(
     }
     val list = rememberLazyListState()
     // The newest is on top each time it opens or something new comes.
-    LaunchedEffect(sets.first().first().thing) { list.scrollToItem(0) }
+    LaunchedEffect(sets.first().first().thing) {
+        if (list.firstVisibleItemIndex in 1..3) list.animateScrollToItem(0) else list.scrollToItem(0)
+    }
     val px = with(LocalDensity.current) { 40.dp.roundToPx() }
     LazyColumn(modifier, list) {
         items(sets, key = { it.first().thing }) { set ->
@@ -553,7 +574,7 @@ private fun Things(
             val arrived = whole.lastOrNull()?.takeIf { it.direction == Direction.FromLaptop && it.uri != null }
             Row(
                 Modifier
-                    .animateItem()
+                    .animateItem(placementSpec = openSpring())
                     .fillMaxWidth()
                     .combinedClickable(
                         role = Role.Button,
