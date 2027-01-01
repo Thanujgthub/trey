@@ -96,7 +96,7 @@ Settings, rows 46 high, two columns of the same width with 32 between them. A ro
 | `Show phone photos` / `Newest first, nothing is saved until you use it` | `Received files` / the folder; `Change` |
 | `Open links from the phone` / `In your browser, without asking first` | `Set up the phone` / `By cable, only once`; `Open` |
 | `Pause music for calls` / `It goes on after the call` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
-| `Battery of the phone` / `Says when it is low or full` | `Trey 1.4.1`; `Quit` |
+| `Battery of the phone` / `Says when it is low or full` | `Trey 1.5.0`; `Quit` |
 
 ## The window on Windows
 
@@ -135,7 +135,7 @@ A page like the settings, 652 wide, two columns. Opens from `Set up` in the head
 
 - Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
-- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.4.1`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.5.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 

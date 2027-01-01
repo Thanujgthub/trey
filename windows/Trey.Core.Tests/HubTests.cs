@@ -18,7 +18,7 @@ public class HubTests
             Directory.CreateDirectory(Root);
             Hub = Open();
         }
-        public TreyHub Open() => new(new TreyOptions(Path.Combine(Root, "data"), "HUB", "1.4.1", Path.Combine(Root, "received")), options =>
+        public TreyHub Open() => new(new TreyOptions(Path.Combine(Root, "data"), "HUB", "1.5.0", Path.Combine(Root, "received")), options =>
         {
             var id = options.DataFolder == Path.Combine(Root, "data") ? "legacy" : Path.GetFileName(options.DataFolder);
             IdentityFolders.Add(options.DataFolder);
@@ -267,7 +267,7 @@ public class HubTests
         await hub.DisposeAsync();
 
         // Open without auto-creating peer.json for unusedId so it stays genuinely unpaired.
-        var opts = new TreyOptions(Path.Combine(network.Root, "data"), "HUB", "1.4.1", Path.Combine(network.Root, "received"));
+        var opts = new TreyOptions(Path.Combine(network.Root, "data"), "HUB", "1.5.0", Path.Combine(network.Root, "received"));
         network.Hub = new TreyHub(opts, o =>
         {
             var id = o.DataFolder == opts.DataFolder ? "legacy" : Path.GetFileName(o.DataFolder);

@@ -21,7 +21,7 @@ No account, no cloud, no telemetry. The originals cross: nothing is shrunk unles
 <a href="https://github.com/Thanujgthub/trey/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Thanujgthub/trey/ci.yml?branch=main&amp;style=flat-square&amp;label=ci" /></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f4c430?style=flat-square" /></a>
 
-<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.4.1"><img alt="Download v1.4.1" src="https://img.shields.io/badge/Download%20v1.4.1-16A765?style=for-the-badge" height="40" /></a>
+<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.5.0"><img alt="Download v1.5.0" src="https://img.shields.io/badge/Download%20v1.5.0-16A765?style=for-the-badge" height="40" /></a>
 <a href="https://github.com/Thanujgthub/trey/releases/download/v1.4.1/Trey-Explainer.mp4"><img alt="Watch 2-min walkthrough" src="https://img.shields.io/badge/Watch%202--min%20walkthrough-0f172a?style=for-the-badge" height="40" /></a>
 <a href="#get-started"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-0f172a?style=for-the-badge" height="40" /></a>
 <a href="docs/PROTOCOL.md"><img alt="Wire protocol" src="https://img.shields.io/badge/Wire%20protocol-0f172a?style=for-the-badge" height="40" /></a>
@@ -148,12 +148,12 @@ You need a laptop with Windows 11 and a phone with Android 10 or newer.
 
 ### Option A: the ready-made release
 
-**1. Laptop.** Download `Trey-v1.4.1-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.4.1). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
+**1. Laptop.** Download `Trey-v1.5.0-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.5.0). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
 
 `Trey.exe` is not signed, so SmartScreen warns about it. Compare the download with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\Trey-v1.4.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Trey-v1.5.0-win-x64.zip -Algorithm SHA256
 ```
 
 **2. `adb`, for the set-up by cable.** `adb.exe` comes from Google and is **not** in the ZIP. Trey uses the first one it finds:
@@ -182,7 +182,7 @@ There are two APKs of the same version. The set-up by cable picks the right one 
 
 | | Cable (`release`) | Manual (`hand`) |
 |---|---|---|
-| File on the release page | `Trey-v1.4.1-cable-release.apk`, also in the ZIP | `Trey-v1.4.1-hand.apk` |
+| File on the release page | `Trey-v1.5.0-cable-release.apk`, also in the ZIP | `Trey-v1.5.0-hand.apk` |
 | How it gets on the phone | **Set up** installs it from `phone\Trey.apk` in the ZIP | You copy it to the phone and tap it |
 | Needs `adb` and USB debugging | Yes, once | No |
 | Photos, files, folders, links, notes, scans | Yes | Yes |
@@ -203,7 +203,7 @@ There are two APKs of the same version. The set-up by cable picks the right one 
 
 You need JDK 17, the .NET 10 SDK, the Android SDK with Platform 36, and Git Bash. `ANDROID_HOME` defaults to `%LOCALAPPDATA%\Android\Sdk`.
 
-#### Wireless debugging setup in current source (unreleased)
+#### Wireless debugging setup
 
 Normal Trey Wi-Fi transfers do not require Android Wireless debugging. Wireless debugging is an alternative to the USB cable for installing and configuring the phone app.
 
@@ -213,7 +213,7 @@ Normal Trey Wi-Fi transfers do not require Android Wireless debugging. Wireless 
 4. Return to the phone's main Wireless debugging page. Enter its **IP address and port** in Trey's connect field, then press **Connect**. The connect port is usually different from the pairing port.
 5. Once the phone is ready, press **Set up** and respond to any authorization or log-access prompts on the phone.
 
-These controls use an installed Android SDK `adb`. Wireless ADB remains a Wi-Fi transport; it is never reported as a USB cable. Pairing codes are not saved or passed in command-line arguments. Released v1.4.1 binaries do not include these new controls.
+These controls use an installed Android SDK `adb`. Wireless ADB remains a Wi-Fi transport; it is never reported as a USB cable. Pairing codes are not saved or passed in command-line arguments.
 
 #### Build commands
 
