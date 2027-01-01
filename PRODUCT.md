@@ -14,7 +14,7 @@ People who regularly move photos, videos, files, links and copied text between a
 
 ## Product Purpose
 
-Trey is one bar that lives on both screens. What you put on it on one device is on the other. Success: getting a photo from phone to laptop takes one move, needs no account and no internet, and the two devices reconnect by themselves without being asked.
+Trey is one bar that lives across your Windows laptop and Android phones. What you put on it reaches the device you pick, and copies sync across enabled devices. Success: getting a photo from phone to laptop takes one move, needs no account and no internet, and paired devices reconnect by themselves without being asked.
 
 ## Positioning
 
@@ -22,7 +22,7 @@ Not a "send to" tool. The laptop bar already shows the newest phone photos, live
 
 ## Operating Context
 
-Both devices on the same home Wi-Fi (2.4 GHz, a "Public" network profile in Windows), or joined by USB cable, phone hotspot, or Tailscale. The laptop often has maximized windows, so the bar must step aside. Other edge bars may already be parked on a screen edge.
+Your laptop and phones on the same home Wi-Fi (2.4 GHz, a "Public" network profile in Windows), or joined by USB cable, phone hotspot, or Tailscale. The laptop often has maximized windows, so the bar must step aside. Other edge bars may already be parked on a screen edge.
 
 ## Capabilities and Constraints
 

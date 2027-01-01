@@ -4,7 +4,7 @@ Mode: Operate. Picture: `docs/assets/trey-promo-poster.png` (states and proporti
 
 ## Idea
 
-A dark glass-style bar hangs from the edge of both screens. The edge is the opening between devices: things leave **through the edge** on one screen and come **out of the edge** on the other. That is the only expressive motion in the product.
+A dark glass-style bar hangs from the edge of every paired screen. The edge is the opening between devices: things leave **through the edge** on one screen and come **out of the edge** on another. That is the only expressive motion in the product.
 
 The bar uses a restrained cool dark tint, reflective edge highlights and layered translucent surfaces. Photos remain the focus. Mint marks a living connection (the small dot, the phone's link in the logo), coral marks failure. Text stays opaque and readable. This treatment uses gradients and tint, not native background blur; never blur the text or lower the opacity of the whole window to simulate glass. Use opaque surfaces in high contrast, and retain reduced-motion behavior.
 
@@ -163,11 +163,10 @@ Behaviour:
 - **Zero app interruption.** While the keyboard (`ime()`) is open, the bar glides above the keyboard (`min(saved, 30%)`), shrinks to `3 × 48 dp` at `45%` opacity, ignores text-only drags, and holds non-ringing arrival notes until typing ends (max 30 s). After 5 s idle in rest, the mint line dims to `45%`. Outward flick on the handle snoozes it for 10 min; outward swipe on a live note dismisses it (twice in 10 s mutes notes for 15 min).
 - **Auto-hide until needed** (Ghost Mode, optional). At rest the bar is an invisible `1×1 px` untouchable window (`alpha = 0`, nothing drawn at the edge) that takes no touch at all. It wakes on a drag in progress, on an incoming item, from the `Trey Edge Bar` Quick Settings tile, or from `Open bar` in the notification, and goes back to sleep once it is idle.
 - **Drag.** Any system drag starts as a slim `10 × 92 dp` peek; it grows to `104 × 160 dp` only after `150 ms` hover. What is let go shrinks and leaves through the edge.
-- **Live** comes out of the edge for 3 s when something arrived from the laptop or failed, for 1.2 s when something dropped on it reached the laptop, and for 5 s for `Copying is off`. Tap opens what arrived (ignored for the first 350 ms), outward swipe dismisses (twice in 10 s mutes notes for 15 min), holding drags it into the app under it.
+- **Live** comes out of the edge for 3 s when something arrived from the laptop or failed, and for 1.2 s when something dropped on it reached the laptop. Tap opens what arrived (ignored for the first 350 ms), outward swipe dismisses (twice in 10 s mutes notes for 15 min), holding drags it into the app under it.
 - While something moves, the line fills with ink from top to bottom, on ink3.
 - What is copied on the phone and went to the laptop runs once along the line as a short light, 400 ms.
 - **Stays away** while a full-screen app or a game is in front, in landscape, over payment and bank apps (which one is in front Trey knows only while copying is allowed), on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.
-- When copying waits for the owner, live says `Copying is off` / `Tap to allow it` for 8 s after the phone was unlocked, three times at most.
 
 Open, top to bottom, side padding 16:
 
@@ -190,7 +189,7 @@ It grows downwards while it is open, so that nothing slides away under the finge
 - **Quick Settings tiles**: `Send Clipboard`, `Trey Quiet`, `Trey Edge Bar`.
 - **App shortcuts**, holding the icon in the launcher: `Send Clipboard`, `Last Photo`, `Scan Document`, `Quiet 15 min`.
 - Sharing from any other app to Trey shows only a small black bar dropping from the top edge with the thumbnail and `On your laptop`, and goes away by itself.
-- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar` (`Open bar` takes its place while `Auto-hide until needed` is on, unless `Quiet` shows `Resume`), short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress. When copying waits for the owner, its text is `Copying is off. Tap to allow it.`
+- Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar` (`Open bar` takes its place while `Auto-hide until needed` is on, unless `Quiet` shows `Resume`), short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress.
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
 - Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, then `Bar at the edge` (with a live subtitle for what a tap does) and, while it is on: the `Left` / `Right` edge choice and `Auto-hide until needed` (always-visible subtitle: `Open it from the notification or the Trey Edge Bar tile.`); and only when `Auto-hide until needed` is off: the `Small` / `Medium` / `Large` size, `Double-tap to open` (always-visible subtitle: `Prevents accidental opens when holding the edge.`) and `Swipe to open` (shows its warning, `Back does not work on the strip the bar covers.`, when on). Then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
@@ -248,7 +247,6 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | set-up not finished | button `Set up` | |
 | the phone rings | `Ringing` / button `Stop` | `Your laptop is looking for this phone` / button `Stop` |
 | copying needs the cable | | `Copy here, paste on the laptop` / `Needs the cable once: press Set up in Trey on the laptop.` |
-| copying waits for a tap | | `Copying is off` / `Tap to allow it` / `Android asks this again after every restart.` |
 | it was refused a moment ago | | `Android asks again in a minute` |
 | copying comes later | | `Arrives when you leave the app you copied in.` |
 | the bar is not allowed | | `Bar at the edge` / `Drag things onto it from any app.` / button `Allow` |
