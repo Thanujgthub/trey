@@ -10,7 +10,7 @@ Windows: C# / .NET 10 / WPF. Phone: Kotlin / Jetpack Compose, native Android. No
 
 ## Users
 
-People who regularly move photos, videos, files, links and copied text between one Windows 11 laptop and one Android phone, and today send them to themselves on WhatsApp.
+People who regularly move photos, videos, files, links and copied text between a Windows 11 laptop and one or more Android phones, and today send them to themselves on WhatsApp.
 
 ## Product Purpose
 
@@ -28,9 +28,9 @@ Both devices on the same home Wi-Fi (2.4 GHz, a "Public" network profile in Wind
 
 - Photos, videos, any file, folders, text and links, both directions, any size, resumable.
 - App, data and received files stay together where Trey is unpacked, so nothing of them lands on drive C unless Trey does.
-- One phone is paired with one laptop.
+- One Windows laptop can pair with multiple Android phones concurrently (`TreyHub`), with per-device clipboard sharing and loop-free text/image relay.
 - All paired traffic in transit is encrypted with pinned mutual TLS (TLS 1.3 / 1.2) and only the paired devices can talk.
-- Undecided: iPhone support, more than two devices, transfer over the open internet without Tailscale.
+- Undecided: iPhone support, transfer over the open internet without Tailscale.
 
 ## Brand Commitments
 
