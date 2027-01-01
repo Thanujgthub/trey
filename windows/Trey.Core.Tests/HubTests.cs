@@ -333,7 +333,7 @@ public class HubTests
         await first.SendAsync(first.Status("status"));
         await Until(() => hub.Devices.Single(d => d.Id == "legacy").Phone.Supports("call-state"));
         await first.SendAsync(new JsonObject { ["t"] = "call", ["on"] = true, ["from"] = "Alice", ["app"] = "Phone" });
-        await Until(() => hub.AnyCallActive);
+        await Until(() => { lock (callEvents) return hub.AnyCallActive && callEvents.Count == 1; });
         Assert.True(hub.AnyCallActive);
 
         // Switching to idle phone keeps AnyCallActive true; hanging up inactive phone clears it.
