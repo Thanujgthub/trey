@@ -69,7 +69,10 @@ class Notices(private val context: Context) {
             note.setContentText(text.take(200)).setContentTitle("From laptop")
             if (item.kind == Kind.Link) {
                 val link = Uri.parse(text.trim()).normalizeScheme()
-                note.setContentIntent(open(Intent(Intent.ACTION_VIEW, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
+                // The text comes from the other device: only web links may start an activity.
+                if (link.scheme == "http" || link.scheme == "https") {
+                    note.setContentIntent(open(Intent(Intent.ACTION_VIEW, link).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
+                }
             }
         }
         manager.notify(item.id, 1, note.build())

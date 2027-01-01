@@ -8,7 +8,7 @@ namespace Trey.Core;
 public sealed partial class TreyEngine
 {
     const int NoteMax = 16 << 10;
-    static readonly string[] Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
+    static readonly string[] Features = ["clipboard-pull", "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
     readonly Dictionary<string, long> _opened = [];
     readonly byte[] _clipSalt = RandomNumberGenerator.GetBytes(32);
     byte[]? _mirrored, _received, _private;
@@ -69,6 +69,11 @@ public sealed partial class TreyEngine
         Events.Post(() => ClipsChanged?.Invoke());
     }
 
+    internal void ProtectClip(string text)
+    {
+        lock (_gate) RememberSecret(text, ClipHash(text));
+    }
+
     void RememberSecret(string text, byte[] hash)
     {
         _private = hash;
@@ -87,7 +92,7 @@ public sealed partial class TreyEngine
     }
 
     // The lifetime identifies the specific session, including reconnects to the same phone.
-    void QueueCopy(CancellationToken session, Func<JsonObject?> prepare, bool deliberate = false)
+    void QueueCopy(CancellationToken session, Func<JsonObject?> prepare, bool deliberate = false, bool checkMirror = true)
     {
         var revision = _mirrorRevision;
         var mirror = Settings.MirrorClipboard;
@@ -96,18 +101,22 @@ public sealed partial class TreyEngine
             lock (_gate)
             {
                 if (_disposed || revision != _mirrorRevision || !Link.Connected || Link.Lifetime != session ||
-                    Settings.MirrorClipboard != mirror || !deliberate && !Settings.MirrorClipboard) return Task.CompletedTask;
+                    (checkMirror && Settings.MirrorClipboard != mirror) ||
+                    (!deliberate && ((checkMirror && !Settings.MirrorClipboard) || ClipboardAllowed?.Invoke() == false))) return Task.CompletedTask;
                 return prepare() is { } frame ? Link.SendAsync(frame, session) : Task.CompletedTask;
             }
         });
     }
 
-    public void MirrorClipboard(string text)
+    public void MirrorClipboard(string text) => SendClipboard(text, relay: false);
+    internal void RelayClipboard(string text) => SendClipboard(text, relay: true);
+
+    void SendClipboard(string text, bool relay)
     {
         if (string.IsNullOrEmpty(text) || Encoding.UTF8.GetByteCount(text) > ClipboardMax) return;
         lock (_gate)
         {
-            if (!Settings.MirrorClipboard || !Link.Connected) return;
+            if ((!relay && !Settings.MirrorClipboard) || !Link.Connected) return;
             var session = Link.Lifetime;
             var hash = ClipHash(text);
             if (hash.AsSpan().SequenceEqual(_mirrored) || hash.AsSpan().SequenceEqual(_received) || hash.AsSpan().SequenceEqual(_private)) return;
@@ -120,7 +129,7 @@ public sealed partial class TreyEngine
             {
                 if (_receivedVersion == recvVer) _received = null;
                 return TextMessage(NewId("c"), text, "copy");
-            });
+            }, checkMirror: !relay);
         }
     }
 
@@ -146,6 +155,59 @@ public sealed partial class TreyEngine
             return true;
         }
     }
+
+    string? pullId;
+    TaskCompletionSource<PulledClip?>? pendingPull;
+
+    internal async Task<PulledClip?> PullAsync()
+    {
+        var completion = new TaskCompletionSource<PulledClip?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken session;
+        string id;
+        lock (_gate)
+        {
+            session = Link.Lifetime;
+            if (pendingPull != null || _disposed || !Link.Connected || !Phone.Supports("clipboard-pull")) return null;
+            id = NewId("pull");
+            pullId = id;
+            pendingPull = completion;
+        }
+        try
+        {
+            // Send directly so clipboard.get never queues behind large queued clipboard images/texts.
+            _ = Link.SendAsync(new JsonObject { ["t"] = "clipboard.get", ["id"] = id }, session).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully || !t.Result) completion.TrySetResult(null);
+            }, TaskScheduler.Default);
+            var clip = await completion.Task.WaitAsync(TimeSpan.FromMilliseconds(1250), session);
+            return session == Link.Lifetime && !session.IsCancellationRequested ? clip : null;
+        }
+        catch (Exception e) when (e is TimeoutException or OperationCanceledException) { return null; }
+        finally { lock (_gate) { pullId = null; pendingPull = null; } }
+    }
+
+    void PullResult(JsonObject message, string id)
+    {
+        TaskCompletionSource<PulledClip?>? target;
+        lock (_gate)
+        {
+            if (pendingPull == null || pullId != id) return;
+            target = pendingPull;
+        }
+        var text = message.Str("text");
+        var secret = message.Bool("secret");
+        PulledClip? clip = null;
+        if (text.Length > 0 && !text.Contains('\0') && Encoding.UTF8.GetByteCount(text) <= ClipboardMax)
+            clip = new(text, secret, null);
+        else if (!secret && message.Base64("data") is { Length: > 0 and <= PictureMax } image && IsPngOrJpeg(image))
+            clip = new(null, false, image);
+        target.TrySetResult(clip);
+    }
+
+    static bool IsPngOrJpeg(byte[] bytes) =>
+        bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A
+        || bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
 
     bool SendFeature(string feature, JsonObject frame)
     {

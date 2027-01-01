@@ -16,7 +16,7 @@ enum BarState { Hidden, Tucked, Rest, Live, Drop, Open, Find, Compare, Settings 
 /// <summary>The bar itself: decides its state in one place, moves the shape, shows the right view.</summary>
 sealed class Island : Grid, IShow
 {
-    public const double CanvasWidth = 720, CanvasHeight = 460;
+    public const double CanvasWidth = 720, CanvasHeight = 496;
 
     public ITrey Trey { get; }
     public BarState State { get; private set; } = BarState.Hidden;
@@ -28,7 +28,7 @@ sealed class Island : Grid, IShow
     public bool Manual;
 
     double screen;
-    readonly System.Windows.Shapes.Path fill = new() { Fill = Brushes.Black }, hair = new() { StrokeThickness = 1, IsHitTestVisible = false };
+    readonly System.Windows.Shapes.Path fill = new(), hair = new() { StrokeThickness = 1, IsHitTestVisible = false };
     readonly Grid content = new();
     readonly Spring w = new(64), h = new(0), r = new(4), s = new(3), cx = new(CanvasWidth / 2), lift = new(0);
     readonly Border ghost = new() { Width = 56, Height = 56, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
@@ -106,7 +106,8 @@ sealed class Island : Grid, IShow
         System.Windows.Documents.TextElement.SetFontFamily(this, Ui.Res<FontFamily>("Font"));
         System.Windows.Documents.TextElement.SetForeground(this, Brushes.White);
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
-        hair.Stroke = Ui.Brush("Line");
+        fill.Fill = SystemParameters.HighContrast ? Brushes.Black : Ui.Brush("GlassSurface");
+        hair.Stroke = SystemParameters.HighContrast ? Brushes.White : Ui.Brush("GlassEdge");
 
         open = new OpenView(this);
         live = new LiveView(this);
@@ -346,15 +347,15 @@ sealed class Island : Grid, IShow
             BarState.Rest => (104, 28, 13, 7),
             BarState.Live => (348, 64, 24, 10),
             BarState.Drop => (400, 148, 28, 12),
-            BarState.Open => (652, open.Height, 28, 12),
+            BarState.Open => (652, open.Height, 36, 14),
             BarState.Find or BarState.Compare => (420, pair.Height, 28, 12),
-            BarState.Settings => (652, settings.Height, 28, 12),
+            BarState.Settings => (652, settings.Height, 36, 14),
             _ => (64, 0, 4, 3),
         };
-        // Opening has a little bounce, closing has none.
+        // Opening eases into place with very little bounce, closing has none.
         bool growing = width * height > w.Target * h.Target;
         if (width != w.Target || height != h.Target)
-            foreach (var spring in new[] { w, h, r, s, cx }) spring.Tune(growing ? 0.34 : 0.26, growing ? 0.86 : 1.0);
+            foreach (var spring in new[] { w, h, r, s, cx }) spring.Tune(growing ? 0.38 : 0.34, growing ? 0.94 : 1.0);
         w.Target = width;
         h.Target = height;
         r.Target = radius;
@@ -467,16 +468,18 @@ sealed class Island : Grid, IShow
         foreach (var view in alpha.Keys.ToList())
         {
             double a = alpha[view];
-            // In: 140 ms after a 50 ms wait, rising 6. Out: 80 ms.
-            a = view == shown ? (shownFor > 0.05 ? Math.Min(1, a + dt / 0.14) : a) : Math.Max(0, a - dt / 0.08);
+            // In: 140 ms after a 50 ms wait, rising 6. Out: 140 ms.
+            a = view == shown ? (shownFor > 0.05 ? Math.Min(1, a + dt / 0.14) : a) : Math.Max(0, a - dt / 0.14);
             alpha[view] = a;
-            double eased = 1 - (1 - a) * (1 - a);
+            double eased = a * a * (3 - 2 * a);
             view.Opacity = eased;
             view.IsHitTestVisible = view == shown;
             if (a == 0 && view != shown) view.Visibility = Visibility.Collapsed;
             var move = (TranslateTransform)view.RenderTransform;
             move.X = Snapped(cx.Value - view.Width / 2);
-            move.Y = view == shown && !Reduced ? Snapped(6 * (1 - eased)) : 0;
+            // Keep an outgoing view where it was if closing interrupts its entrance.
+            if (Reduced) move.Y = 0;
+            else if (view == shown) move.Y = 6 * (1 - eased);
         }
     }
 
@@ -582,8 +585,6 @@ sealed class Island : Grid, IShow
 
     /// <summary>What came while the laptop was locked, or a link waiting for unlock or quiet to end.</summary>
     Action? late;
-    string? waitingLink;
-    bool wasQuiet;
 
     static bool IsLocked => Os.Wake?.Locked == true;
 
@@ -649,30 +650,34 @@ sealed class Island : Grid, IShow
     public Note? Calling => Trey.Phone is { IsQuiet: false, Call: { } call } ? new Note(Words.IncomingCall, Words.Caller(call), false) { Icon = "PhoneIncoming", Hidden = true } : null;
 
     const int Low = 15;
-    PhoneCall? called;
-    int? power;
-    bool lowTold, fullTold;
+    sealed class PhoneAlerts { public PhoneCall? Called; public int? Power; public bool LowTold, FullTold, WasQuiet; public string? WaitingLink; }
+    readonly Dictionary<string, PhoneAlerts> alerts = [];
+    string? alertDevice;
 
     void PhoneSays()
     {
         var p = Trey.Phone;
-        if (p.State == LinkState.Unpaired) waitingLink = null;
-        if (wasQuiet && !p.IsQuiet) ShowWaitingLink();
-        wasQuiet = p.IsQuiet;
-        if (p.Call != called)
+        var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
+        bool switched = id != alertDevice;
+        alertDevice = id;
+        if (p.State == LinkState.Unpaired) { alerts.Remove(id); return; }
+        if (!alerts.TryGetValue(id, out var state)) alerts[id] = state = new PhoneAlerts();
+        if (!switched && state.WasQuiet && !p.IsQuiet) ShowWaitingLink();
+        state.WasQuiet = p.IsQuiet;
+        if (p.Call != state.Called)
         {
-            called = p.Call;
-            if (Calling is { } calling) Tell(calling.Aloud);
+            state.Called = p.Call;
+            if (!switched && Calling is { } calling) Tell(calling.Aloud);
         }
         if (p.State != LinkState.Connected || p.Battery is not int now || IsLocked) return;
         bool low = now <= Low && !p.Charging, full = now >= 100 && p.Charging;
         // Only what happens while it is connected: how it was found is on the bar anyway.
-        bool tell = power is not null && Trey.Settings.BatteryAlerts && !p.IsQuiet;
-        bool tellLow = tell && low && !lowTold, tellFull = tell && full && !fullTold;
-        power = now;
+        bool tell = !switched && state.Power is not null && Trey.Settings.BatteryAlerts && !p.IsQuiet;
+        bool tellLow = tell && low && !state.LowTold, tellFull = tell && full && !state.FullTold;
+        state.Power = now;
         // It wavers by a percent or two.
-        lowTold = low || lowTold && now <= Low + 5;
-        fullTold = full || fullTold && now >= 95;
+        state.LowTold = low || state.LowTold && now <= Low + 5;
+        state.FullTold = full || state.FullTold && now >= 95;
         if (tellLow) Show(new Note(Words.BatteryLow(now), Words.ChargeIt, false) { Icon = "BatteryLow" }, 5);
         else if (tellFull) Show(new Note(Words.BatteryFull, Words.Unplug, false) { Icon = "Zap" }, 5);
     }
@@ -681,7 +686,9 @@ sealed class Island : Grid, IShow
     {
         if (Quiet || IsLocked)
         {
-            waitingLink = url;
+            var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
+            if (!alerts.TryGetValue(id, out var state)) alerts[id] = state = new PhoneAlerts();
+            state.WaitingLink = url;
             return;
         }
         if (Trey.Settings.AutoOpenLinks && !ask) Os.OpenWebUrl(url);
@@ -690,8 +697,9 @@ sealed class Island : Grid, IShow
 
     void ShowWaitingLink()
     {
-        if (waitingLink is not { } url || Quiet || IsLocked) return;
-        waitingLink = null;
+        var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
+        if (!alerts.TryGetValue(id, out var state) || state.WaitingLink is not { } url || Quiet || IsLocked) return;
+        state.WaitingLink = null;
         LinkCame(url, ask: true);
     }
 
@@ -839,7 +847,7 @@ sealed class Island : Grid, IShow
     {
         restAt = at;
         openTimer.Stop();
-        openTimer.Interval = TimeSpan.FromMilliseconds(State == BarState.Tucked ? 400 : 160);
+        openTimer.Interval = TimeSpan.FromMilliseconds(90);
         openTimer.Start();
     }
 

@@ -65,17 +65,17 @@ fun Path.notch(cy: Float, depth: Float, length: Float, radius: Float, shoulder: 
     return this
 }
 
-/** A damped spring, as on the laptop (Motion.cs). Stiffness and damping ratio from DESIGN.md. */
+/** A damped spring, matched to Theme.kt so Handle and Panel share identical physics. */
 class Spring(var value: Float) {
     var target = value
     private var velocity = 0f
-    private var k = 341f
+    private var k = 380f
     private var c = 0f
 
     fun to(to: Float, opening: Boolean) {
         target = to
-        k = if (opening) 341f else 584f
-        c = 2 * (if (opening) 0.86f else 1f) * sqrt(k)
+        k = if (opening) 380f else 520f
+        c = 2 * (if (opening) 0.88f else 1f) * sqrt(k)
     }
 
     fun jump(to: Float = target) {
@@ -88,7 +88,7 @@ class Spring(var value: Float) {
         value += by
     }
 
-    val atRest get() = abs(target - value) < 0.1f && abs(velocity) < 2f
+    val atRest get() = abs(target - value) < 0.02f && abs(velocity) < 0.5f
 
     fun step(seconds: Float) {
         if (atRest) return jump()

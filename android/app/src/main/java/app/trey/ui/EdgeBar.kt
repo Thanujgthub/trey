@@ -29,7 +29,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -69,9 +68,9 @@ fun EdgeBar(title: String, status: String, icon: Int, thumb: ImageBitmap?, progr
                 .widthIn(max = 420.dp)
                 .fillMaxWidth(0.92f)
                 .clip(shape)
-                .background(Black)
+                .glassSurface()
                 // It floats over other apps: the hairline keeps it readable on a black one.
-                .border(1.dp, Color(0x21FFFFFF), shape)
+                .border(1.dp, GlassLine, shape)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(12.dp)
                 .semantics(mergeDescendants = true) { if (progress == null) liveRegion = LiveRegionMode.Polite },

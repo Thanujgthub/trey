@@ -12,12 +12,16 @@ internal sealed class FakeShell : IDisposable
     readonly TcpListener _listener;
 
     public volatile string Serial = "abc123", Status = "device";
+    /// <summary>Optional extra wireless entry returned alongside <see cref="Serial"/> in host:devices.</summary>
+    public volatile string? ExtraLine;
+    public volatile string TransportSerial = "";
     public int Sdk = 35;
     public string? Installed;
     public string Refusal = "", Guarded = "no such thing", PullAt = "no such thing";
     /// <summary>What realme's switch leaves behind.</summary>
     public volatile string Monitoring = "";
     public bool Nonsense;
+    public bool FailTransport;
     /// <summary>This often a setting is still the old one.</summary>
     public int Behind;
     public readonly List<string> Commands = [];
@@ -59,11 +63,13 @@ internal sealed class FakeShell : IDisposable
             var first = await Read();
             if (first == "host:devices")
             {
-                var list = Status.Length == 0 ? "" : $"192.168.1.11:5555\tdevice\n{Serial}\t{Status}\n";
+                var list = (ExtraLine is { Length: > 0 } extra ? extra + "\n" : "")
+                    + (Status.Length == 0 ? "" : $"{Serial}\t{Status}\n");
                 await Say($"OKAY{list.Length:x4}{list}");
                 return;
             }
-            if (first != "host:transport:" + Serial || Status != "device") { await Say("FAIL0000"); return; }
+            var allowed = TransportSerial.Length > 0 ? TransportSerial : Serial;
+            if (FailTransport || first != "host:transport:" + allowed || Status != "device") { await Say("FAIL0000"); return; }
             await Say("OKAY");
             var command = (await Read())["exec:".Length..];
             await Say("OKAY");

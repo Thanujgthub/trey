@@ -1,6 +1,14 @@
 package app.trey.ui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -33,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,14 +68,14 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
     ModalBottomSheet(
         close,
         containerColor = Black,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val cable = "Needs the cable once: press Set up in Trey on the laptop."
             val copying = when (health.copying) {
-                Copying.On -> null
+                Copying.On, Copying.Ask -> null
                 Copying.Late -> "Arrives when you leave the app you copied in."
-                Copying.Ask -> "Copying is off"
                 Copying.Cable -> cable
             }
             Toggle("Copy here, paste on the laptop", prefs.clipboardToLaptop, copying) { bar.update(prefs.copy(clipboardToLaptop = it)) }
@@ -90,18 +100,25 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                     else -> "Tap to open. Hold to move."
                 },
             ) { bar.update(prefs.copy(sideBar = it)) }
-            if (prefs.sideBar) {
-                Choice(Side.entries, prefs.side) { bar.update(prefs.copy(side = it)) }
-                Toggle("Auto-hide until needed", prefs.autoHideSide, subtitle = "Open it from the notification or the Trey Edge Bar tile.") {
-                    bar.update(prefs.copy(autoHideSide = it))
-                }
-                if (!prefs.autoHideSide) {
-                    Choice(SideSize.entries, prefs.sideSize) { bar.update(prefs.copy(sideSize = it)) }
-                    Toggle("Double-tap to open", prefs.doubleTapOpen, subtitle = "Prevents accidental opens when holding the edge.") {
-                        bar.update(prefs.copy(doubleTapOpen = it))
+            val reduced = reducedMotion()
+            val expandSpec = if (reduced) fadeIn(tween(120)) else expandVertically(openSpring(IntSize.VisibilityThreshold)) + fadeIn(tween(180, easing = FastOutSlowInEasing))
+            val shrinkSpec = if (reduced) fadeOut(tween(80)) else shrinkVertically(closeSpring(IntSize.VisibilityThreshold)) + fadeOut(tween(120, easing = FastOutSlowInEasing))
+            AnimatedVisibility(prefs.sideBar, enter = expandSpec, exit = shrinkSpec) {
+                Column {
+                    Choice(Side.entries, prefs.side) { bar.update(prefs.copy(side = it)) }
+                    Toggle("Auto-hide until needed", prefs.autoHideSide, subtitle = "Open it from the notification or the Trey Edge Bar tile.") {
+                        bar.update(prefs.copy(autoHideSide = it))
                     }
-                    Toggle("Swipe to open", prefs.swipeOpen, "Back does not work on the strip the bar covers.") {
-                        bar.update(prefs.copy(swipeOpen = it))
+                    AnimatedVisibility(!prefs.autoHideSide, enter = expandSpec, exit = shrinkSpec) {
+                        Column {
+                            Choice(SideSize.entries, prefs.sideSize) { bar.update(prefs.copy(sideSize = it)) }
+                            Toggle("Double-tap to open", prefs.doubleTapOpen, subtitle = "Prevents accidental opens when holding the edge.") {
+                                bar.update(prefs.copy(doubleTapOpen = it))
+                            }
+                            Toggle("Swipe to open", prefs.swipeOpen, "Back does not work on the strip the bar covers.") {
+                                bar.update(prefs.copy(swipeOpen = it))
+                            }
+                        }
                     }
                 }
             }
@@ -133,7 +150,7 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                 }
                 if (!sure) FilledTonalButton({ sure = true }, Modifier.heightIn(min = 48.dp)) { Text("Forget") }
             }
-            if (sure) {
+            AnimatedVisibility(sure, enter = expandSpec, exit = shrinkSpec) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

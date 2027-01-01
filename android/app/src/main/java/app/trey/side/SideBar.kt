@@ -1,6 +1,5 @@
 package app.trey.side
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -26,7 +25,6 @@ import android.view.WindowManager.LayoutParams
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.ContextCompat
 import app.trey.BarItem
-import app.trey.Copying
 import app.trey.Direction
 import app.trey.ItemState
 import app.trey.Kind
@@ -58,8 +56,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.Reference
-
-private const val ASKED = "copyingAsked"
 
 private const val SNOOZE = 10 * 60_000L
 private const val MUTE = 15 * 60_000L
@@ -129,13 +125,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
                 }
             }
         }
-        scope.launch {
-            bar.health.collect {
-                if (it.copying != Copying.Ask) copyAsk = false
-                if (it.copying == Copying.On) store.edit().remove(ASKED).apply()
-                show()
-            }
-        }
     }
 
     fun stop() {
@@ -152,7 +141,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private var scope: CoroutineScope? = null
     private lateinit var window: Context
     private val wm get() = window.getSystemService(WindowManager::class.java)
-    private val store by lazy { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
 
     private var handle: Handle? = null
     private var panel: Panel? = null
@@ -168,7 +156,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     // 0 is where the owner left it, 1 is out of the keyboard's way.
     private var lift = 0f
-    private var glide: ValueAnimator? = null
 
     private var snoozedUntil = 0L
     private var snooze: Job? = null
@@ -179,16 +166,10 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private fun typing(on: Boolean) {
         if (typing == on) return
+        val before = handle?.let { centre(it.half(it.shape)) }
         typing = on
-        glide?.cancel()
-        glide = ValueAnimator.ofFloat(lift, if (on) 1f else 0f).setDuration(180).apply {
-            addUpdateListener {
-                lift = it.animatedValue as Float
-                handle?.reposition()
-            }
-            start()
-        }
-        handle?.settle()
+        lift = if (on) 1f else 0f
+        if (before != null) handle?.slideFrom(before) else handle?.settle()
         if (!on) {
             keys(UNKNOWN)
             val wait = waiting ?: return
@@ -291,7 +272,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         handle = null
         fullScreen = false
         // Without the handle nobody hears that the keyboard closed.
-        glide?.cancel()
         lift = 0f
         typing = false
         keys = UNKNOWN
@@ -439,7 +419,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         }
 
         override fun open() {
-            panel().prepare()
+            panel().prepare(touchable = true)
             panel?.open()
         }
 
@@ -485,11 +465,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             tap?.let {
                 clearNote()
                 it()
-                return true
-            }
-            if (noteIsCopyAsk) {
-                clearNote()
-                bar.askCopying()
                 return true
             }
             val item = arrived ?: return false
@@ -606,8 +581,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private var arrivedSet: List<BarItem>? = null
     private val arrived get() = arrivedSet?.lastOrNull()
     private var picture: Pair<Uri, android.graphics.Bitmap>? = null
-    private var copyAsk = false
-    private val noteIsCopyAsk get() = copyAsk && !bar.ringing.value && note == null
 
     private fun news(items: List<BarItem>) {
         val sets = things(items)
@@ -682,7 +655,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         note = null
         tap = null
         arrivedSet = null
-        copyAsk = false
         show()
     }
 
@@ -697,7 +669,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             note = when {
                 bar.ringing.value -> Note("Your laptop is looking for this phone", "", R.drawable.ic_bell_ring, button = "Stop")
                 note != null -> note
-                copyAsk -> Note(if (bar.prefs.value.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off", "Tap to allow it", R.drawable.ic_clipboard_paste)
                 else -> null
             },
             light = if (unseen) Light.Fail else if (connected) Light.Live else Light.Off,
@@ -719,16 +690,6 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             }
             (bar as? LiveBar)?.expireQuiet()
             handle?.settle()
-            val asked = store.getInt(ASKED, 0)
-            if (bar.health.value.copying != Copying.Ask || !(bar.prefs.value.clipboardToLaptop || bar.prefs.value.sideBar) || asked >= 3 || handle == null) return
-            store.edit().putInt(ASKED, asked + 1).apply()
-            copyAsk = true
-            show()
-            scope?.launch {
-                delay(5000)
-                copyAsk = false
-                show()
-            }
         }
     }
 

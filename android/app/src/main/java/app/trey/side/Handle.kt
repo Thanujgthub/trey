@@ -199,10 +199,22 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private val title = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val status = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val inside = Path()
+    private val mirror = Matrix()
+    private val shaderMatrix = Matrix()
     private val box = RectF()
+    private val well = RectF()
     private val button = RectF()
     private val at = IntArray(2)
     private val icons = HashMap<Int, Drawable>()
+    private var cachedNote: Note? = null
+    private var cachedLaid: Laid? = null
+    private var cachedFontScale = 0f
+    private var cachedBitmap: Bitmap? = null
+    private var cachedShader: BitmapShader? = null
+    private var cachedWordsAway = false
+    private var cachedWordsFont = 0f
+    private var cachedWords: Words? = null
 
     init {
         contentDescription = "Trey"
@@ -297,12 +309,15 @@ class Handle(context: Context, private val host: Host) : View(context) {
     }
 
     /** Only with "Swipe to open" an inward swipe is the bar's: otherwise it is the system's Back, and nothing else. */
-    private val swipes get() = host.swipeOpen && !host.autoHide
+    private val swipes get() = host.swipeOpen && !host.autoHide && !host.typing
 
     private fun exclude() {
         systemGestureExclusionRects =
-            if (swipes && state == State.Rest && width > 0) listOf(Rect(0, 0, width, height)) else emptyList()
+            if (swipes && (state == State.Rest || state == State.Tucked) && width > 0) listOf(Rect(0, 0, width, height)) else emptyList()
     }
+
+    private var slideFromY: Float? = null
+    private var slideProgress = 1f
 
     /** The place moved, the shape did not. */
     fun reposition() {
@@ -310,6 +325,32 @@ class Handle(context: Context, private val host: Host) : View(context) {
         val goal = window(state, target(state))
         place(maxOf(goal.first, if (moving) width.toFloat() else 0f), maxOf(goal.second, if (moving) height.toFloat() else 0f))
         invalidate()
+    }
+
+    /** Glides vertically from [oldCentre] to the new target inside one window resize instead of updating WindowManager every frame. */
+    fun slideFrom(oldCentre: Float) {
+        if (!isAttachedToWindow) return
+        val goal = target(wanted)
+        val newCentre = host.centre(half(goal))
+        if (host.reduced || abs(newCentre - oldCentre) < 1f) {
+            slideFromY = null
+            slideProgress = 1f
+            settle()
+            return
+        }
+        val current = slideFromY?.let { it + (newCentre - it) * slideProgress } ?: oldCentre
+        slideFromY = current
+        slideProgress = 0f
+        settle()
+        val fromSpan = window(state, current())
+        val goalSpan = window(state, goal)
+        val spanW = maxOf(fromSpan.first, goalSpan.first, width.toFloat())
+        val spanHalf = maxOf(fromSpan.second, goalSpan.second) / 2f
+        val top = minOf(current, newCentre) - spanHalf
+        val bottom = maxOf(current, newCentre) + spanHalf
+        val mid = (top + bottom) / 2f
+        host.window(spanW.roundToInt(), (bottom - top).roundToInt(), mid, state != State.Ghost)
+        frame()
     }
 
     /** Grows the window first, then lets the springs bring the shape there; it gets small once they rest. */
@@ -329,11 +370,13 @@ class Handle(context: Context, private val host: Host) : View(context) {
         exclude()
         val goal = window(next, to)
         val from = window(next, current())
-        place(maxOf(goal.first, if (moving) width.toFloat() else from.first), maxOf(goal.second, if (moving) height.toFloat() else from.second))
+        val w = maxOf(goal.first, if (moving) width.toFloat() else from.first)
+        val h = maxOf(goal.second, if (moving) height.toFloat() else from.second)
+        if (slideFromY == null) place(w, h)
         frame()
     }
 
-    private val moving get() = springs.any { !it.atRest } || leaveFrom != 0L
+    private val moving get() = springs.any { !it.atRest } || leaveFrom != 0L || slideFromY != null
 
     private fun place(w: Float, h: Float) =
         host.window(w.roundToInt(), h.roundToInt(), host.centre(half(target(state))), state != State.Ghost)
@@ -348,11 +391,16 @@ class Handle(context: Context, private val host: Host) : View(context) {
 
     private val tick: Choreographer.FrameCallback = Choreographer.FrameCallback { time ->
         posted = false
-        val dt = if (last == 0L) 0.016f else ((time - last) / 1e9f).coerceAtMost(0.05f)
+        val framePeriod = 1f / (display?.refreshRate?.coerceAtLeast(60f) ?: 60f)
+        val dt = if (last == 0L) framePeriod else ((time - last) / 1e9f).coerceAtMost(0.05f)
         last = time
         springs.forEach { it.step(dt) }
         val t = now()
         var more = springs.any { !it.atRest }
+        if (slideFromY != null) {
+            slideProgress = minOf(1f, slideProgress + dt / 0.22f)
+            if (slideProgress >= 1f) slideFromY = null else more = true
+        }
         val goal = if (face.note != null && !dragging && !holding) 1f else 0f
         if (fade != goal && (goal == 0f || t >= fadeFrom)) {
             fade = if (goal > fade) minOf(1f, fade + dt / 0.14f) else maxOf(0f, fade - dt / 0.08f)
@@ -404,6 +452,13 @@ class Handle(context: Context, private val host: Host) : View(context) {
         dragging = false
         over = false
         leaveFrom = 0
+        slideFromY = null
+        slideProgress = 1f
+        cachedNote = null
+        cachedLaid = null
+        cachedBitmap = null
+        cachedShader = null
+        cachedWords = null
         removeCallbacks(hold)
         removeCallbacks(expand)
         removeCallbacks(idle)
@@ -421,7 +476,13 @@ class Handle(context: Context, private val host: Host) : View(context) {
         getLocationOnScreen(at)
         val shape = current()
         // In screen terms, so that a window that just changed its size draws in the same place.
-        val cy = host.centre(half(shape)) - at[1]
+        val targetCy = host.centre(half(shape))
+        val slideStart = slideFromY
+        val cy = if (slideStart != null) {
+            val u = 1f - slideProgress
+            val eased = 1f - u * u * u
+            slideStart + (targetCy - slideStart) * eased - at[1]
+        } else targetCy - at[1]
         val right = host.right
 
         canvas.save()
@@ -429,7 +490,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         path.notch(cy, dp(shape.depth), dp(shape.length), dp(shape.r), dp(shape.s), true)
         fill.color = Black.toArgb()
         canvas.drawPath(path, fill)
-        val inside = Path(path)
+        inside.set(path)
         path.notch(cy, dp(shape.depth) - 0.5f, dp(shape.length) - 1f, dp(shape.r), dp(shape.s), false)
         stroke.color = if (state == State.Drop) Ink3.toArgb() else 0x21FFFFFF
         canvas.drawPath(path, stroke)
@@ -443,8 +504,8 @@ class Handle(context: Context, private val host: Host) : View(context) {
         box.set(if (right) width - w else 0f, cy - dp(shape.length) / 2, if (right) width.toFloat() else w, cy + dp(shape.length) / 2)
         canvas.save()
         if (right) {
-            val mirrored = Matrix().apply { setScale(-1f, 1f, width / 2f, 0f) }
-            inside.transform(mirrored)
+            mirror.setScale(-1f, 1f, width / 2f, 0f)
+            inside.transform(mirror)
         }
         canvas.clipPath(inside)
         if (state == State.Drop) drawDrop(canvas, right)
@@ -490,17 +551,26 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private class Words(val blocks: List<StaticLayout>, val width: Float, val height: Float)
 
     private fun words(alpha: Float = 1f): Words {
-        title.textSize = sp(14f)
-        status.textSize = sp(12f)
-        title.color = fade(Ink.toArgb(), alpha)
-        status.color = fade(Ink2.toArgb(), alpha)
-        val width = dp(120f - 16)
-        val blocks = listOfNotNull(
-            text("To laptop", title, width, 2, Layout.Alignment.ALIGN_CENTER),
-            if (awayNow) text("Goes when the laptop is back", status, width, 4, Layout.Alignment.ALIGN_CENTER) else null,
-        )
-        // The laptop above them takes 38.
-        return Words(blocks, width, dp(34f) + blocks.sumOf { it.height + dp(4f).toDouble() }.toFloat())
+        val fs = resources.configuration.fontScale
+        val base = cachedWords?.takeIf { cachedWordsAway == awayNow && cachedWordsFont == fs } ?: run {
+            title.textSize = sp(14f)
+            status.textSize = sp(12f)
+            title.color = Ink.toArgb()
+            status.color = Ink2.toArgb()
+            val width = dp(120f - 16)
+            val blocks = listOfNotNull(
+                text("To laptop", title, width, 2, Layout.Alignment.ALIGN_CENTER),
+                if (awayNow) text("Goes when the laptop is back", status, width, 4, Layout.Alignment.ALIGN_CENTER) else null,
+            )
+            // The laptop above them takes 38.
+            Words(blocks, width, dp(34f) + blocks.sumOf { it.height + dp(4f).toDouble() }.toFloat()).also {
+                cachedWords = it
+                cachedWordsAway = awayNow
+                cachedWordsFont = fs
+            }
+        }
+        base.blocks.forEachIndexed { i, block -> block.paint.color = fade((if (i == 0) Ink else Ink2).toArgb(), alpha) }
+        return base
     }
 
     // Longer than usual only when large letters need it.
@@ -573,29 +643,43 @@ class Handle(context: Context, private val host: Host) : View(context) {
     // A button takes the place of the picture, so that the words stay on two lines.
     private fun lead(note: Note) = dp(if (note.button == null) 8f + 40 + 10 else 16f)
 
-    private fun noteShape() = face.note?.let { lay(it).shape } ?: rest(size)
+    private fun noteShape() = face.note?.let { laid(it).shape } ?: rest(size)
+
+    private fun laid(note: Note): Laid {
+        val fs = resources.configuration.fontScale
+        if (cachedNote === note && cachedFontScale == fs) cachedLaid?.let { return it }
+        return lay(note).also {
+            cachedNote = note
+            cachedFontScale = fs
+            cachedLaid = it
+        }
+    }
 
     private fun drawNote(canvas: Canvas, note: Note) {
-        val laid = lay(note)
+        val laid = laid(note)
         // Where it ends up, so nothing in it moves while the black grows.
         val w = dp(laid.shape.depth)
         val left = if (host.right) width - w else 0f
         val rise = if (host.reduced) 0f else dp(6f) * (1 - fade)
         val cy = box.centerY() + rise
-        val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (fade * 255).roundToInt())
+        val needsLayer = fade < 0.999f
+        val layer = if (needsLayer) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (fade * 255).roundToInt()) else 0
         if (note.button == null) {
             val x = left + dp(8f)
             val picture = note.picture
-            val well = RectF(x, cy - dp(20f), x + dp(40f), cy + dp(20f))
+            well.set(x, cy - dp(20f), x + dp(40f), cy + dp(20f))
             fill.color = Fill1.toArgb()
             if (picture != null) {
                 val scale = maxOf(well.width() / picture.width, well.height() / picture.height)
-                fill.shader = BitmapShader(picture, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
-                    setLocalMatrix(Matrix().apply {
-                        setScale(scale, scale)
-                        postTranslate(well.centerX() - picture.width * scale / 2, well.centerY() - picture.height * scale / 2)
-                    })
-                }
+                val shader = cachedShader?.takeIf { cachedBitmap === picture }
+                    ?: BitmapShader(picture, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).also {
+                        cachedBitmap = picture
+                        cachedShader = it
+                    }
+                shaderMatrix.setScale(scale, scale)
+                shaderMatrix.postTranslate(well.centerX() - picture.width * scale / 2, well.centerY() - picture.height * scale / 2)
+                shader.setLocalMatrix(shaderMatrix)
+                fill.shader = shader
                 fill.color = Black.toArgb()
             }
             canvas.drawRoundRect(well, dp(9f), dp(9f), fill)
@@ -632,7 +716,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
             title.color = Ink.toArgb()
             canvas.drawText(it, button.centerX() - title.measureText(it) / 2, button.centerY() - (title.ascent() + title.descent()) / 2, title)
         }
-        canvas.restoreToCount(layer)
+        if (needsLayer) canvas.restoreToCount(layer)
     }
 
     // The finger
@@ -651,6 +735,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private var grab = 0f
     private var byHold = false
     private var holding = false
+    private var pullTucked = false
     private var tracker: VelocityTracker? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -724,10 +809,11 @@ class Handle(context: Context, private val host: Host) : View(context) {
                         }
                         // Steep: a thumb's arc is no slide along the edge.
                         note == null && dy >= dp(20f) && dy > 2f * abs(dx) -> lift()
-                        swipes && note == null && dx >= dp(12f) && dx > 1.5f * dy -> {
+                        swipes && note == null && dx >= dp(10f) && dx > 1.25f * dy -> {
                             removeCallbacks(hold)
                             gesture = Gesture.Pull
-                            if (!host.tucked) host.prepare()
+                            pullTucked = host.tucked
+                            if (!pullTucked) host.prepare()
                         }
                         // The ringing stays until it is stopped.
                         note != null && note.button == null && -dx > slop && -dx > dy -> {
@@ -738,7 +824,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
                     }
                 }
                 if (gesture == Gesture.Move) host.held(y - grab, x)
-                if (gesture == Gesture.Pull && !host.tucked) host.pull((dx / dp(300f)).coerceIn(0f, 1f))
+                if (gesture == Gesture.Pull && !pullTucked) host.pull((dx / dp(150f)).coerceIn(0f, 1f))
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)
@@ -758,8 +844,10 @@ class Handle(context: Context, private val host: Host) : View(context) {
                         settle()
                     }
                     Gesture.Pull -> {
-                        val far = dx > dp(72f) || dx >= dp(24f) && speed() >= 400f
-                        if (host.tucked) { if (up) host.wake() } else host.letGo(up && far)
+                        val far = dx >= dp(48f) || dx >= dp(18f) && speed() >= 250f
+                        if (pullTucked) {
+                            if (up && far) { host.wake(); host.open() }
+                        } else host.letGo(up && far)
                     }
                     Gesture.Dismiss -> if (up && -dx >= dp(40f) || flung(400f)) host.dismissNote()
                     Gesture.None -> {
@@ -787,9 +875,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
             return
         }
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        if (!host.tucked && !host.doubleTapOpen) {
-            performClick()
-        } else if (event.downTime - lastTap <= DOUBLE_TAP) {
+        if ((!host.tucked && !host.doubleTapOpen) || (lastTap != 0L && event.downTime - lastTap <= DOUBLE_TAP)) {
             lastTap = 0
             if (host.tucked) host.wake() else performClick()
         } else {

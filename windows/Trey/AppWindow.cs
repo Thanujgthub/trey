@@ -19,7 +19,7 @@ sealed class AppWindow : Window
         Width = Math.Max(MinWidth, Math.Min(1040, room.Width));
         Height = Math.Max(MinHeight, Math.Min(700, room.Height));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Ui.Brush("Page");
+        Background = SystemParameters.HighContrast ? Brushes.Black : Ui.Brush("Page");
         Content = View = new WindowView(trey);
         KeyDown += (_, e) => View.Key(e);
         // While this is the window in front it asks to compare the number, not the bar.

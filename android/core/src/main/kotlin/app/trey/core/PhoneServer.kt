@@ -14,6 +14,52 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+const val MAX_CLIPBOARD_TEXT_BYTES = 1_048_576
+const val MAX_CLIPBOARD_IMAGE_BYTES = 3_000_000
+private const val MAX_CLIPBOARD_ENVELOPE_BYTES = 1024
+
+/** Returns true when [text] is non-empty, within 1 MiB UTF-8, and fits inside [MAX_FRAME] when JSON-escaped. */
+fun fitsClipboardText(text: String, maxBytes: Int = MAX_CLIPBOARD_TEXT_BYTES): Boolean {
+    if (text.isEmpty() || text.length > maxBytes) return false
+    val maxJson = MAX_FRAME - MAX_CLIPBOARD_ENVELOPE_BYTES
+    var utf8 = 0
+    var json = 0
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        val code = c.code
+        when {
+            code < 0x80 -> {
+                utf8 += 1
+                json += when (c) {
+                    '"', '\\', '/', '\b', '\t', '\n', '\u000c', '\r' -> 2
+                    else -> if (code < 0x20 || code == 0x7F) 6 else 1
+                }
+            }
+            code < 0x800 -> {
+                utf8 += 2
+                json += if (code in 0x80..0x9F) 6 else 2
+            }
+            c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate() -> {
+                utf8 += 4
+                json += 4
+                i++
+            }
+            c.isSurrogate() -> {
+                utf8 += 3
+                json += 6
+            }
+            else -> {
+                utf8 += 3
+                json += if (code == 0x2028 || code == 0x2029) 6 else 3
+            }
+        }
+        if (utf8 > maxBytes || json > maxJson) return false
+        i++
+    }
+    return true
+}
+
 private const val MAX_UNOPENED = 16
 private const val MAX_PIPES = 8 // the laptop uses 4; broken ones may linger beside them
 private const val SHOTS_PER_FRAME = 10
@@ -521,7 +567,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             host.waitingTexts().forEach { mine.send(outTextFrame(it)) }
             mine.slow.execute { sendWaiting(mine) }
             conn.timeout = 60_000
-            while (handle(mine, conn.read())) Unit
+            while (handle(mine, conn.read(), features)) Unit
         } finally {
             mine.end()
             val lostPipes = synchronized(linkLock) {
@@ -544,7 +590,7 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
     }
 
     /** False closes the link. */
-    private fun handle(from: Link, message: JSONObject): Boolean {
+    private fun handle(from: Link, message: JSONObject, features: Set<String>): Boolean {
         when (message.str("t")) {
             "ping" -> from.sendFast(frame("pong"))
             "got" -> message.id().let { id ->
@@ -586,6 +632,41 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
             )
             "link.open" -> incomingLinkOpen(from, message)
             "quiet.set" -> incomingQuietSet(from, message)
+            "clipboard.get" -> {
+                val id = message.id()
+                if ("clipboard-pull" in features && link === from) {
+                    if (host.canPullClipboard() && !host.isQuiet()) {
+                        val started = nanoClock()
+                        host.readClipboard { text, secret, image ->
+                            if (link !== from || nanoClock() - started > 1_200_000_000L) return@readClipboard
+                            from.postFast {
+                                if (link !== from || from.ended) return@postFast null
+                                val validText = text?.takeIf(::fitsClipboardText)
+                                if (validText != null) {
+                                    val response = frame("clipboard.result")
+                                        .put("id", id)
+                                        .put("secret", secret)
+                                        .put("text", validText)
+                                    if (response.toString().toByteArray(Charsets.UTF_8).size <= MAX_FRAME) {
+                                        response
+                                    } else {
+                                        frame("clipboard.result").put("id", id).put("secret", false)
+                                    }
+                                } else if (!secret && image != null && image.isNotEmpty() && image.size <= MAX_CLIPBOARD_IMAGE_BYTES) {
+                                    frame("clipboard.result")
+                                        .put("id", id)
+                                        .put("secret", false)
+                                        .put("data", Base64.getEncoder().encodeToString(image))
+                                } else {
+                                    frame("clipboard.result").put("id", id).put("secret", false)
+                                }
+                            }
+                        }
+                    } else {
+                        from.sendFast(frame("clipboard.result").put("id", id).put("secret", false))
+                    }
+                }
+            }
             "capture.ask" -> {
                 if (message.has("id")) message.id()
                 host.captureAsked(message.optBoolean("scan"))

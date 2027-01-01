@@ -21,6 +21,8 @@ internal sealed class AdbServer(int port, Func<string?>? find) : IDisposable
 
     public int Port => port;
 
+    internal string? FindExe() => Exe;
+
     string? Exe => File.Exists(_exe) ? _exe : _exe = find?.Invoke() is { } exe && File.Exists(exe) ? exe : null;
 
     /// <summary>No server runs, and there is no adb.exe to start one with.</summary>
@@ -45,14 +47,44 @@ internal sealed class AdbServer(int port, Func<string?>? find) : IDisposable
     public bool Ready()
     {
         if (port <= 0) return false;
+        if (IsListening()) return true;
+        if (PhonePluggedIn && Exe is { } exe) Start(exe);
+        return false;
+    }
+
+    /// <summary>Starts the managed adb server (with ADB_MDNS=0) for an explicit user-triggered action such as wireless pair/connect.</summary>
+    public async Task<bool> EnsureReadyAsync(CancellationToken cancel)
+    {
+        if (port <= 0) return false;
+        if (await Task.Run(IsListening, cancel).ConfigureAwait(false)) return true;
+        var started = await Task.Run(() => Exe is { } exe && Launch(exe), cancel).ConfigureAwait(false);
+        if (!started) return false;
+        for (var i = 0; i < 30; i++)
+        {
+            await Task.Delay(100, cancel).ConfigureAwait(false);
+            if (await Task.Run(IsListening, cancel).ConfigureAwait(false)) return true;
+            if (MineExited()) return false;
+        }
+        return false;
+    }
+
+    bool MineExited()
+    {
+        lock (_gate)
+        {
+            try { return _mine is { HasExited: true }; }
+            catch (Exception e) when (e is InvalidOperationException or Win32Exception) { return false; }
+        }
+    }
+
+    bool IsListening()
+    {
         try
         {
             // Asking first: connecting to nobody takes longer than all the rest.
-            if (IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(l => l.Port == port)) return true;
+            return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(l => l.Port == port);
         }
         catch (NetworkInformationException) { return true; }
-        if (PhonePluggedIn && Exe is { } exe) Start(exe);
-        return false;
     }
 
     internal void Start(string exe)
@@ -69,21 +101,37 @@ internal sealed class AdbServer(int port, Func<string?>? find) : IDisposable
         }
     }
 
-    void Launch(string exe)
+    bool Launch(string exe)
     {
         lock (_gate)
         {
-            if (_next == long.MaxValue) return;
+            if (_next == long.MaxValue) return false;
             try
             {
-                _mine = Process.Start(new ProcessStartInfo(exe, $"-P {port} nodaemon server")
+                if (_mine is { HasExited: false }) return true;
+            }
+            catch (Exception e) when (e is InvalidOperationException or Win32Exception) { }
+            _mine?.Dispose();
+            _mine = null;
+            try
+            {
+                var info = new ProcessStartInfo
                 {
-                    CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe)!,
+                    FileName = exe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = Path.GetDirectoryName(exe)!,
                     // It would look for phones on Wi-Fi, and Windows would ask the owner about the firewall.
                     Environment = { ["ADB_MDNS"] = "0" },
-                });
+                };
+                info.ArgumentList.Add("-P");
+                info.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("nodaemon");
+                info.ArgumentList.Add("server");
+                _mine = Process.Start(info);
+                return _mine is not null;
             }
-            catch (Win32Exception) { }
+            catch (Win32Exception) { return false; }
         }
     }
 

@@ -105,6 +105,25 @@ sealed class IslandWindow : Window
             {
                 Os.Hotkeys = new Hotkeys { On = trey.Settings.GlobalHotkeys };
                 Os.Hotkeys.Pressed += Island.Shortcut;
+                if (trey is TreyHub hub)
+                {
+                    var keys = Os.Hotkeys;
+                    keys.CanPaste = () => hub.CanPull;
+                    keys.Fetch = async () =>
+                    {
+                        var clip = await hub.PullAsync();
+                        if (clip == null) return null;
+                        return () => Os.Guard(() =>
+                        {
+                            bool ok = clip.Text != null ? Os.SetText(clip.Text, clip.Secret, fromPhone: true)
+                                : clip.Image != null && ClipboardWatcher.SetPicture(clip.Image);
+                            if (!ok) Island.Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
+                        });
+                    };
+                    hub.PhoneChanged += keys.RefreshPaste;
+                    hub.SettingsChanged += keys.RefreshPaste;
+                    keys.RefreshPaste();
+                }
             });
             laptop = new Laptop(trey);
         };

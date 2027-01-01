@@ -145,7 +145,7 @@ public partial class App : Application
         var exe = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         var received = Path.Combine(Directory.GetParent(exe)?.FullName ?? exe, "Received");
         var apk = Path.Combine(exe, "phone", "Trey.apk");
-        return new TreyEngine(new TreyOptions(DataFolder, Environment.MachineName, Version, received)
+        return new TreyHub(new TreyOptions(DataFolder, Environment.MachineName, Version, received)
         {
             Adb = () => FindAdb(exe),
             PhoneApk = File.Exists(apk) ? apk : null,

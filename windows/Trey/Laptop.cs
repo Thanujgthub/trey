@@ -11,14 +11,17 @@ sealed class Laptop : IDisposable
     readonly ITrey trey;
     readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(5) };
     long played = long.MinValue / 2;
+    string? currentId;
     bool inCall, paused;
     Task fading = Task.CompletedTask;
 
     public Laptop(ITrey trey)
     {
         this.trey = trey;
+        currentId = (trey as TreyHub)?.ActiveDeviceId;
         poll.Tick += (_, _) => Report();
         trey.PhoneChanged += Phone;
+        if (trey is TreyHub hub) hub.CallStateChanged += Phone;
         trey.PhoneCommandArrived += Do;
         Phone();
     }
@@ -26,13 +29,16 @@ sealed class Laptop : IDisposable
     void Phone()
     {
         var phone = trey.Phone;
+        var nextId = (trey as TreyHub)?.ActiveDeviceId;
+        bool switched = nextId != currentId;
+        currentId = nextId;
         bool wanted = phone.State == LinkState.Connected && phone.Supports("media-lock");
-        if (wanted != poll.IsEnabled)
+        if (wanted != poll.IsEnabled || (wanted && switched))
         {
             poll.IsEnabled = wanted;
             if (wanted) Report();
         }
-        bool active = phone.InCall || phone.Call is not null;
+        bool active = trey is TreyHub hub ? hub.AnyCallActive : phone.InCall || phone.Call is not null;
         if (inCall == active) return;
         inCall = active;
         if (inCall) Pause(); else Resume();
@@ -103,6 +109,7 @@ sealed class Laptop : IDisposable
     {
         poll.Stop();
         trey.PhoneChanged -= Phone;
+        if (trey is TreyHub hub) hub.CallStateChanged -= Phone;
         trey.PhoneCommandArrived -= Do;
     }
 }

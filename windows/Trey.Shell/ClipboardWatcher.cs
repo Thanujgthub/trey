@@ -78,7 +78,24 @@ public sealed partial class ClipboardWatcher : IDisposable
 
     internal static bool IsKnownSecret(ReadOnlySpan<char> text) => Memory.IsSecret(text);
 
-    /// <summary>False when another app would not let go of the clipboard. A secret stays out of Windows' clipboard history.</summary>
+    public static bool IsSupportedImage(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A
+        || bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
+
+    /// <summary>False when another app would not let go of the clipboard or the bytes are not a valid PNG/JPEG.</summary>
+    public static bool SetPicture(byte[] bytes)
+    {
+        if (!IsSupportedImage(bytes)) return false;
+        try
+        {
+            var data = new DataObject();
+            data.SetImage(SmallPicture.Decode(bytes, LongestSide));
+            return Put(data, Memory.OfPicture(bytes, bytes[0] == 137), false);
+        }
+        catch (Exception e) when (SmallPicture.IsUnreadable(e) || e is OutOfMemoryException) { return false; }
+    }
+
     public bool SetText(string text, bool secret = false) => Put(Data(text, secret), Memory.OfText(text), secret);
 
     /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.

@@ -57,6 +57,17 @@ public static partial class MediaControl
         }
     }
 
+    internal static unsafe void Paste()
+    {
+        // Always send all 4 events atomically so releasing Ctrl mid-flight never types a bare 'v' or sticks Ctrl down.
+        Input* keys = stackalloc Input[4];
+        keys[0] = new Input { Type = 1, Key = 17 };  // Ctrl down
+        keys[1] = new Input { Type = 1, Key = 86 };  // V down
+        keys[2] = keys[1] with { Flags = 2 };        // V up
+        keys[3] = keys[0] with { Flags = 2 };        // Ctrl up
+        SendInput(4, keys, sizeof(Input));
+    }
+
     private static unsafe void Press(ushort key)
     {
         Input* keys = stackalloc Input[2];

@@ -17,6 +17,7 @@ import android.window.OnBackInvokedDispatcher
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,6 +65,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.trey.TreyBar
 import app.trey.ui.Black
+import app.trey.ui.GlassRimArgb
+import app.trey.ui.GlassTintArgb
+import app.trey.ui.glassEffectsEnabled
 import app.trey.ui.TreyTheme
 import app.trey.ui.closeSpring
 import app.trey.ui.openSpring
@@ -81,8 +87,9 @@ private const val WIDE = 304f
 private const val SECOND_TAP = 350L
 
 /**
- * The open bar: its own window, made at the first touch and kept between openings, so the second one costs nothing.
- * It is as tall as the screen has room, because the black grows out of the handle, which may be far above where it opens.
+ * The open bar: its own window, made at the first touch and kept warm at alpha 0 while closed
+ * (View.VISIBLE so Compose RenderNodes stay valid and reopens cost < 1 frame with zero stall).
+ * Removed immediately on [closeNow] (screen off, fullscreen, rotation, edge bar disabled).
  */
 class Panel(private val context: Context, private val bar: TreyBar, private val host: Host) :
     LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -153,7 +160,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
 
     private var view: Root? = null
     private var params: LayoutParams? = null
+    private var attached = false
     private var added = false
+    private var needsFrame = false
+    private var backRegistered = false
     private var asked = 0
     private var openedAt = 0L
 
@@ -225,8 +235,8 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         }
     }
 
-    /** The bar is being pulled or opened: the window is added, unseen and untouchable, to be ready. */
-    fun prepare() {
+    /** The bar is being pulled or opened: attaches once, then reuses the warm window at alpha 1. */
+    fun prepare(touchable: Boolean = false) {
         leaving?.cancel()
         asked++
         if (!isOpen) {
@@ -239,24 +249,61 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val view = view ?: create().also { view = it }
         right = host.right
         from = host.shape
-        drawn = false
         val (above, below) = host.safe
         this.above = above
         val params = host.layout(((WIDE + 4) * density).roundToInt(), host.screenHeight - above - below)
         params.y = above
         // It makes room for the keyboard itself.
         params.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_TOUCHABLE
+        params.flags = params.flags or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if (touchable) {
+            params.flags = params.flags and (LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE).inv()
+            params.alpha = 1f
+            touching = true
+        } else {
+            params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
+            // Android 12 drops touches that go through a window more solid than this.
+            params.alpha = 0.8f
+            touching = false
+        }
         params.title = "Trey open"
-        // Android 12 drops touches that go through a window more solid than this.
-        params.alpha = 0.8f
         centre = host.centre(from.length / 2 * density)
         stand()
         this.params = params
-        if (runCatching { wm.addView(view, params) }.isFailure) return
+        if (attached) {
+            drawn = height > 0
+            needsFrame = false
+            if (runCatching { wm.updateViewLayout(view, params) }.isFailure) {
+                attached = false
+                drawn = false
+                if (runCatching { wm.addView(view, params) }.isFailure) return
+                attached = true
+                needsFrame = true
+                opening++
+            }
+        } else {
+            drawn = false
+            if (runCatching { wm.addView(view, params) }.isFailure) return
+            attached = true
+            needsFrame = true
+            opening++
+        }
         added = true
         lifecycle.currentState = Lifecycle.State.RESUMED
-        opening++
+        syncBack(view, touchable)
+        if (height > 0) cover()
+    }
+
+    private fun syncBack(view: View, on: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || backRegistered == on) return
+        val dispatcher = view.findOnBackInvokedDispatcher() ?: return
+        if (on) {
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back!!)
+            backRegistered = true
+        } else {
+            dispatcher.unregisterOnBackInvokedCallback(back!!)
+            backRegistered = false
+        }
     }
 
     /** Goes to its place: when it opens, and when the keyboard comes or goes. */
@@ -297,19 +344,18 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private fun touchable(on: Boolean) {
         val view = view ?: return
         val params = params ?: return
-        val before = touching
         touching = on
         // With the focus it hears Back. ALT_FOCUSABLE_IM stays: the keyboard is still the app's under it.
         val passive = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
-        params.flags = if (on) params.flags and passive.inv() else params.flags or passive
+        val nextFlags = if (on) params.flags and passive.inv() else params.flags or passive
         // Untouchable and solid, it would swallow touches meant for the app under it.
-        params.alpha = if (on) 1f else if (draggedOut) 0f else 0.8f
-        if (added) runCatching { wm.updateViewLayout(view, params) }
-        if (Build.VERSION.SDK_INT >= 33 && before != on) {
-            val dispatcher = view.findOnBackInvokedDispatcher()
-            if (on) dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back!!)
-            else dispatcher?.unregisterOnBackInvokedCallback(back!!)
+        val nextAlpha = if (on) 1f else if (draggedOut) 0f else 0.8f
+        if (params.flags != nextFlags || params.alpha != nextAlpha) {
+            params.flags = nextFlags
+            params.alpha = nextAlpha
+            if (attached) runCatching { wm.updateViewLayout(view, params) }
         }
+        syncBack(view, on)
     }
 
     /** Two frames later the panel stands there and the handle can go. */
@@ -332,14 +378,17 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         if (!added) return
         // Keeps a window that was on its way out.
         asked++
+        needsFrame = false
         moving?.cancel()
         if (!touching) touchable(true)
         cover()
         moving = scope.launch {
             open.snapTo(p)
-            fade.snapTo(((p - 0.35f) / 0.5f).coerceIn(0f, 1f))
+            fade.snapTo(contentAlpha(p))
         }
     }
+
+    private fun contentAlpha(p: Float) = ((p - 0.16f) / 0.56f).coerceIn(0f, 1f)
 
     fun open() {
         if (!added) return
@@ -348,6 +397,8 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         asked++
         leaving?.cancel()
         moving?.cancel()
+        val waitForFrame = needsFrame || !drawn
+        needsFrame = false
         cover()
         touchable(true)
         host.opened()
@@ -357,8 +408,14 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 open.snapTo(1f)
                 crossFade(1f)
             } else {
-                launch { delay(50); fade.animateTo(1f, tween(140)) }
-                open.animateTo(1f, openSpring(0.001f))
+                // Only on first attach: wait for initial Compose layout so frame 1 starts cleanly at t=0.
+                if (waitForFrame) {
+                    withFrameNanos {}
+                    withFrameNanos {}
+                }
+                // One unified spring drives notch geometry, content slide, scale, and fade so nothing moves in two steps.
+                open.animateTo(1f, androidx.compose.animation.core.spring(0.92f, 340f, 0.001f))
+                fade.snapTo(1f)
             }
         }
     }
@@ -379,7 +436,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         moving?.cancel()
         // At once: the app under it is the owner's again.
         touchable(false)
-        if (open.value == 1f) {
+        if (open.value > 0.9f) {
             // The handle may have moved or said something since.
             from = host.shape
             centre = host.centre(from.length / 2 * density)
@@ -390,9 +447,9 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 crossFade(0f)
                 open.snapTo(0f)
             } else {
-                // Shrinks back into whatever the handle shows at rest.
-                launch { fade.animateTo(0f, tween(80)) }
+                // Shrinks back into whatever the handle shows at rest, with content locked to the same spring.
                 open.animateTo(0f, closeSpring(0.001f))
+                fade.snapTo(0f)
             }
             gone()
         }
@@ -400,7 +457,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
 
     /** At once: something is dragged, or the bar has to go. */
     fun closeNow() {
-        if (!added || draggedOut) return
+        if ((!added && !attached) || draggedOut) return
         isOpen = false
         hadFocus = false
         asked++
@@ -409,9 +466,14 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         touchable(false)
         uncover()
         added = false
+        needsFrame = false
         drawn = false
         lifecycle.currentState = Lifecycle.State.CREATED
-        runCatching { wm.removeViewImmediate(view) }
+        if (attached) {
+            runCatching { wm.removeViewImmediate(view) }
+            attached = false
+        }
+        backRegistered = false
         scope.launch {
             open.snapTo(0f)
             fade.snapTo(0f)
@@ -422,16 +484,21 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         if (!added) return
         uncover()
         val before = asked
-        val remove = Runnable {
+        val sleep = Runnable {
             // A finger that came back meanwhile keeps it.
             if (isOpen || !added || asked != before) return@Runnable
             added = false
-            drawn = false
+            needsFrame = false
             lifecycle.currentState = Lifecycle.State.CREATED
-            runCatching { wm.removeViewImmediate(view) }
+            params?.let {
+                it.alpha = 0f
+                it.flags = (it.flags or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE) and
+                    LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
+                if (attached) runCatching { wm.updateViewLayout(view, it) }
+            }
         }
         // The handle is back first, so there is no frame without a bar.
-        view?.postOnAnimation { view?.postOnAnimation(remove) } ?: remove.run()
+        view?.postOnAnimation { view?.postOnAnimation(sleep) } ?: sleep.run()
     }
 
     /** Out of the way, but the window has to live until the drag ends. */
@@ -456,8 +523,10 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
 
     fun destroy() {
         touchable(false)
-        if (added) runCatching { wm.removeViewImmediate(view) }
+        if (attached) runCatching { wm.removeViewImmediate(view) }
+        attached = false
         added = false
+        backRegistered = false
         lifecycle.currentState = Lifecycle.State.DESTROYED
         viewModelStore.clear()
         recomposer.cancel()
@@ -507,7 +576,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     }
 
     /** The black as it is drawn now, in dp. */
-    private fun black() = from.towards(Shape(WIDE, height / density - 24, 28f, 12f), open.value)
+    private fun black() = from.towards(Shape(WIDE, height / density - 24, 28f, 12f), open.value.coerceAtLeast(0f))
 
     /** Its middle, in pixels from the window's top: from where the handle is to the middle of the content. */
     private fun middle(): Float {
@@ -524,7 +593,25 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     @androidx.compose.runtime.Composable
     private fun Content() {
         val reduced = reducedMotion()
+        val glass = glassEffectsEnabled()
         val path = remember { android.graphics.Path() }
+        val inside = remember { android.graphics.Path() }
+        val clipCompose = remember(inside) { inside.asComposePath() }
+        val mirrorMatrix = remember { android.graphics.Matrix() }
+        val shaderMatrix = remember { android.graphics.Matrix() }
+        val glassFillShader = remember {
+            android.graphics.LinearGradient(0f, 0f, 0f, 1f, GlassTintArgb, null, android.graphics.Shader.TileMode.CLAMP)
+        }
+        val glassRimShader = remember {
+            android.graphics.LinearGradient(0f, 0f, 0f, 1f, GlassRimArgb, null, android.graphics.Shader.TileMode.CLAMP)
+        }
+        val fillPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+        val rimPaint = remember {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+        }
         val most = (minOf(host.screenHeight * 0.62f, (floor - above).toFloat()) / density).dp
         Box(
             Modifier
@@ -559,20 +646,45 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                     if (!drawn || height == 0) return@drawWithContent
                     val shape = black()
                     val cy = middle()
-                    fun outline(closed: Boolean, inset: Float) = path.notch(
-                        cy, (shape.depth + bump.value) * density - inset, shape.length * density - 2 * inset,
-                        shape.r * density, shape.s * density, closed,
-                    ).asComposePath()
+                    val depthPx = (shape.depth + bump.value) * density
+                    val lengthPx = shape.length * density
+                    val rPx = shape.r * density
+                    val sPx = shape.s * density
+                    val opacity = if (reduced) fade.value else 1f
+                    val alphaInt = (opacity * 255f).roundToInt().coerceIn(0, 255)
+                    path.notch(cy, depthPx, lengthPx, rPx, sPx, true)
+                    inside.set(path)
                     scale(if (right) -1f else 1f, 1f) {
-                        drawPath(outline(true, 0f), Black, alpha = if (reduced) fade.value else 1f)
-                        drawPath(
-                            outline(false, 0.5f), androidx.compose.ui.graphics.Color.White, alpha = 0.13f * if (reduced) fade.value else 1f,
-                            style = Stroke(1f),
-                        )
+                        drawIntoCanvas { canvas ->
+                            val native = canvas.nativeCanvas
+                            if (glass) {
+                                val half = lengthPx / 2f
+                                shaderMatrix.setScale(1f, lengthPx.coerceAtLeast(1f))
+                                shaderMatrix.postTranslate(0f, cy - half)
+                                glassFillShader.setLocalMatrix(shaderMatrix)
+                                glassRimShader.setLocalMatrix(shaderMatrix)
+                                fillPaint.shader = glassFillShader
+                                fillPaint.alpha = alphaInt
+                                rimPaint.shader = glassRimShader
+                                rimPaint.alpha = alphaInt
+                            } else {
+                                fillPaint.shader = null
+                                fillPaint.color = android.graphics.Color.rgb(0x15, 0x15, 0x18)
+                                fillPaint.alpha = alphaInt
+                                rimPaint.shader = null
+                                rimPaint.color = android.graphics.Color.WHITE
+                                rimPaint.alpha = (alphaInt * 0.3f).roundToInt()
+                            }
+                            native.drawPath(path, fillPaint)
+                            path.notch(cy, depthPx - 0.5f, lengthPx - 1f, rPx, sPx, false)
+                            native.drawPath(path, rimPaint)
+                        }
                     }
-                    val inside = android.graphics.Path(path.notch(cy, shape.depth * density, shape.length * density, shape.r * density, shape.s * density, true))
-                    if (right) inside.transform(android.graphics.Matrix().apply { setScale(-1f, 1f, size.width / 2, 0f) })
-                    clipPath(inside.asComposePath()) { this@drawWithContent.drawContent() }
+                    if (right) {
+                        mirrorMatrix.setScale(-1f, 1f, size.width / 2f, 0f)
+                        inside.transform(mirrorMatrix)
+                    }
+                    clipPath(clipCompose) { this@drawWithContent.drawContent() }
                 }
                 .pointerInput(Unit) {
                     var pulled = 0f
@@ -588,7 +700,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                     }
                 },
         ) {
-            // A window that was taken away has lost what was drawn in it: the content is laid out afresh.
+            // Rebuilt only when the window itself is re-added (first attach or after closeNow).
             androidx.compose.runtime.key(opening) {
                 Box(
                     Modifier
@@ -598,8 +710,23 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                         .heightIn(max = most)
                         .onSizeChanged { measured(it.height) }
                         .graphicsLayer {
-                            alpha = fade.value
-                            translationY = if (reduced) 0f else 6.dp.toPx() * (1 - fade.value)
+                            if (reduced) {
+                                alpha = fade.value
+                                translationX = 0f
+                                translationY = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                            } else {
+                                val p = open.value
+                                val clamped = p.coerceIn(0f, 1f)
+                                val scale = 0.90f + 0.10f * p.coerceAtLeast(0f)
+                                transformOrigin = TransformOrigin(if (right) 1f else 0f, 0.5f)
+                                alpha = contentAlpha(clamped)
+                                translationX = (if (right) 1f else -1f) * 20.dp.toPx() * (1f - p)
+                                translationY = middle() - (top - above + height / 2f)
+                                scaleX = scale
+                                scaleY = scale
+                            }
                         }
                         .padding(vertical = 12.dp),
                 ) {

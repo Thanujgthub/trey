@@ -2,6 +2,7 @@ package app.trey.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +33,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.trey.BarItem
 import app.trey.Direction
@@ -72,20 +73,19 @@ fun TopBar(
     }
     // Not on every progress step: thousands of files may be on their way.
     val sets = remember(items) { things(items) }
-    // A new chip goes in front; asked before layout, or the row stays on the old first one.
+    // A new chip goes in front; scroll after composition rather than during remember.
     val newest = sets.firstOrNull()?.first()?.thing
-    remember(newest) {
-        Snapshot.withoutReadObservation { if (row.firstVisibleItemIndex == 0) row.requestScrollToItem(0) }
-        newest
+    LaunchedEffect(newest) {
+        if (row.firstVisibleItemIndex == 0 && row.firstVisibleItemScrollOffset == 0) row.scrollToItem(0)
     }
 
     Column(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
-            .background(Black)
+            .glassSurface()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .animateContentSize(openSpring())
+            .animateContentSize(openSpring(IntSize.VisibilityThreshold))
             .padding(bottom = 16.dp),
     ) {
         Row(

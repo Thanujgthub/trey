@@ -23,12 +23,15 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import app.trey.core.MAX_CLIPBOARD_IMAGE_BYTES
+import app.trey.core.fitsClipboardText
 import app.trey.core.paymentApp
 import app.trey.ui.isPrivate
 import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import app.trey.ui.sendClipboard as putOnBar
@@ -50,6 +53,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     private val folder = File(context.cacheDir, "copied")
 
     private var reader: Process? = null
+    private var denialReader: Process? = null
     private var died = false
 
     // Android let this reader see the whole log.
@@ -100,7 +104,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     fun copying(): Copying = when {
         !permitted() -> Copying.Cable
-        reader != null && allowed -> if (late) Copying.Late else Copying.On
+        reader != null && allowed -> if (late || (Build.VERSION.SDK_INT >= 33 && !tested)) Copying.Late else Copying.On
         // Below 13 there is no question: it starts by itself.
         Build.VERSION.SDK_INT < 33 && !died -> Copying.On
         else -> Copying.Ask
@@ -119,16 +123,28 @@ class Ear(private val context: Application, private val live: LiveBar) {
     /** Android asks its question only when an activity of Trey has the focus: then, or where it never asks. */
     fun listen() {
         if (reader != null || !wanted()) return
-        val process = runCatching {
-            ProcessBuilder("logcat", "-b", "system,events", "-T", "1", "-v", "raw", "ClipboardService:E", "wm_set_resumed_activity:I", "am_set_resumed_activity:I", "*:S")
-                .redirectErrorStream(true).start()
-        }.getOrNull() ?: return
-        reader = process
+        // Separate buffers: on Android 16 / OriginOS 6, combining system and events hides events too when system is gated.
+        val events = startLogcat("events", "wm_set_resumed_activity:I", "am_set_resumed_activity:I", "*:S") ?: return
+        val denials = startLogcat("system", "ClipboardService:E", "*:S")
+        reader = events
+        denialReader = denials
         died = false
         allowed = Build.VERSION.SDK_INT < 33
         tested = false
+        late = denials == null
         since = System.currentTimeMillis()
         clipboard.addPrimaryClipChangedListener(heard)
+        watch(events)
+        if (denials != null) watch(denials)
+        live.checkHealth()
+    }
+
+    private fun startLogcat(buffer: String, vararg filters: String): Process? = runCatching {
+        ProcessBuilder("logcat", "-b", buffer, "-T", "1", "-v", "raw", *filters)
+            .redirectErrorStream(true).start()
+    }.getOrNull()
+
+    private fun watch(process: Process) {
         thread(name = "trey-ear", isDaemon = true) {
             try {
                 process.inputStream.bufferedReader().forEachLine { line -> main.post { read(process, line) } }
@@ -137,7 +153,6 @@ class Ear(private val context: Application, private val live: LiveBar) {
             }
             main.post { ended(process) }
         }
-        live.checkHealth()
     }
 
     /** The question's screen is gone. Refused or ignored, no line of another process ever comes. */
@@ -147,24 +162,50 @@ class Ear(private val context: Application, private val live: LiveBar) {
     }
 
     fun stop() {
-        val process = reader ?: return
+        val events = reader
+        val denials = denialReader
+        if (events == null && denials == null) return
         forget()
-        process.destroy()
+        events?.destroy()
+        denials?.destroy()
     }
 
     private fun ended(process: Process) {
+        if (process === denialReader) {
+            denialReader = null
+            main.removeCallbacks(test)
+            process.destroy()
+            if (reader != null) {
+                late = true
+                probing = false
+                if (allowed) live.checkHealth()
+            }
+            return
+        }
         if (reader !== process) return
+        val denials = denialReader
         died = true
         forget()
         process.destroy()
+        denials?.destroy()
     }
 
     private fun forget() {
+        if (front?.let(::paymentApp) == true) since = System.currentTimeMillis()
         reader = null
+        denialReader = null
         allowed = false
         late = false
         probing = false
         front = null
+        main.removeCallbacks(test)
+        val request = pending
+        pending = null
+        request?.invoke(null)
+        if (say == null) {
+            again = false
+            window?.let(::close)
+        }
         live.held = null
         clipboard.removePrimaryClipChangedListener(heard)
         live.away()
@@ -181,9 +222,8 @@ class Ear(private val context: Application, private val live: LiveBar) {
     }
 
     private fun read(process: Process, line: String) {
-        if (reader !== process) return
-        val app = RESUMED.find(line)?.groupValues?.get(1)
-        if (app != null) {
+        if (process === reader) {
+            val app = RESUMED.find(line)?.groupValues?.get(1) ?: return
             val other = app != front
             // What was copied in a payment app stays there, also when Android tells of it only now.
             if (other && front?.let(::paymentApp) == true) since = System.currentTimeMillis()
@@ -193,7 +233,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
                 allowed = true
                 live.checkHealth()
             }
-            if (!tested) {
+            if (!tested && denialReader != null) {
                 main.removeCallbacks(test)
                 main.postDelayed(test, 500)
             } else if (late && other && app != context.packageName) {
@@ -201,11 +241,15 @@ class Ear(private val context: Application, private val live: LiveBar) {
             }
             return
         }
+        if (process !== denialReader) return
         val refused = "Denying clipboard access to ${context.packageName}"
         val at = line.indexOf(refused)
         if (at < 0 || line.getOrNull(at + refused.length).let { it != null && (it == '.' || it == '_' || it.isLetterOrDigit()) }) return
         when {
-            probing -> probing = false
+            probing -> {
+                probing = false
+                live.checkHealth()
+            }
             SystemClock.elapsedRealtime() - own < 400 -> {}
             else -> {
                 if (late) {
@@ -220,7 +264,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
     /** Asks for the clipboard without the focus: a phone that writes the line does it now. */
     private val test = Runnable {
         val process = reader
-        if (process == null || tested || !allowed || live.inFront || front == context.packageName) return@Runnable
+        if (process == null || denialReader == null || tested || !allowed || live.inFront || front == context.packageName) return@Runnable
         if (!power.isInteractive || keyguard.isKeyguardLocked) return@Runnable
         tested = true
         probing = true
@@ -247,6 +291,98 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     private fun mayRead() = !live.quiet && wanted() && live.prefs.value.clipboardToLaptop && live.link.value == LinkState.Connected && power.isInteractive &&
         !keyguard.isKeyguardLocked && front?.let(::paymentApp) != true
+
+    // shortcut: when reader is null (e.g. OriginOS suppresses log consent), front is unknown so payment-app hiding waits for logcat events.
+    fun canPull() = wanted() && live.prefs.value.clipboardToLaptop
+
+    private var pending: ((ClipData?) -> Boolean)? = null
+
+    fun pull(reply: (String?, Boolean, ByteArray?) -> Unit) {
+        val generation = quietGeneration.get()
+        val start = SystemClock.elapsedRealtime()
+        fun allowed() = generation == quietGeneration.get() && mayRead() &&
+            SystemClock.elapsedRealtime() - start < 1100
+        main.post {
+            if (!allowed() || pending != null) return@post reply(null, false, null)
+            val answered = AtomicBoolean(false)
+            fun finish(text: String?, secret: Boolean, image: ByteArray?) {
+                if (answered.compareAndSet(false, true)) reply(text, secret, image)
+            }
+            lateinit var handler: (ClipData?) -> Boolean
+            val timeout = Runnable {
+                if (pending === handler) {
+                    pending = null
+                    finish(null, false, null)
+                    window?.takeIf { say == null && !again }?.let(::close)
+                }
+            }
+            handler = read@{ clip ->
+                main.removeCallbacks(timeout)
+                var dispatched = false
+                try {
+                    if (!allowed() || clip == null || clip.itemCount != 1) return@read false
+                    val description = clip.description
+                    if (description.label?.toString() == "Trey") return@read false
+                    val stamp = description.timestamp
+                    if (stamp != 0L && (stamp < maxOf(since, quietEnd) || stamp == handled)) return@read false
+                    val item = clip.getItemAt(0)
+                    val secret = clip.isPrivate()
+                    val uri = item.uri
+                    if (uri == null) {
+                        val text = wordsOf(item)
+                        if (text.isNullOrEmpty() || !fitsClipboardText(text) || text == live.held) return@read false
+                        dispatched = true
+                        if (answered.compareAndSet(false, true)) {
+                            if (stamp != 0L) handled = stamp
+                            ++copies
+                            live.held = null
+                            reply(text, secret, null)
+                        }
+                        return@read true
+                    }
+                    if (secret || uri.scheme != "content" ||
+                        uri.authority?.substringAfterLast('@')?.startsWith(context.packageName) != false) return@read false
+                    val number = ++copies
+                    worker.execute {
+                        val bytes = runCatching {
+                            if (context.contentResolver.getType(uri) !in listOf("image/png", "image/jpeg")) return@runCatching null
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(65536)
+                                while (true) {
+                                    if (generation != quietGeneration.get() || SystemClock.elapsedRealtime() - start >= 1100) return@use null
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    if (output.size() + n > MAX_CLIPBOARD_IMAGE_BYTES) return@use null
+                                    output.write(buffer, 0, n)
+                                }
+                                output.toByteArray().takeIf { it.isNotEmpty() }
+                            }
+                        }.getOrNull()
+                        main.post {
+                            if (number == copies && allowed() && bytes != null) {
+                                if (answered.compareAndSet(false, true)) {
+                                    if (stamp != 0L) handled = stamp
+                                    live.held = null
+                                    reply(null, false, bytes)
+                                }
+                            } else {
+                                finish(null, false, null)
+                                if (number == copies && generation == quietGeneration.get() && mayRead() && (stamp == 0L || stamp != handled)) take(clip)
+                            }
+                        }
+                    }
+                    dispatched = true
+                    true
+                } finally {
+                    if (!dispatched) finish(null, false, null)
+                }
+            }
+            pending = handler
+            main.postDelayed(timeout, 1150)
+            if (window == null) look()
+        }
+    }
 
     private fun copied() {
         // One that may not be read can be anything.
@@ -314,6 +450,9 @@ class Ear(private val context: Application, private val live: LiveBar) {
     }
 
     private fun gaveUp() {
+        val request = pending
+        pending = null
+        request?.invoke(null)
         live.held = null
         val asked = say ?: return
         say = null
@@ -323,13 +462,26 @@ class Ear(private val context: Application, private val live: LiveBar) {
     private fun focused() {
         val asked = say
         say = null
-        if (asked == null && !mayRead()) return
+        val request = pending
+        pending = null
+        if (asked == null && request == null && !mayRead()) return
+        var requested = false
         runCatching {
             val clip = clip()
-            if (asked == null) return@runCatching take(clip)
+            val claimed = if (request != null) {
+                requested = true
+                request(if (mayRead()) clip else null)
+            } else false
+            if (asked == null) {
+                if (!claimed) take(clip)
+                return@runCatching
+            }
             handled = clip?.description?.timestamp ?: 0
             asked(putOnBar(context, live))
-        }.onFailure { asked?.invoke("Could not read this") }
+        }.onFailure {
+            if (request != null && !requested) request(null)
+            asked?.invoke("Could not read this")
+        }
     }
 
     /** Reads it. Whatever was heard until now is in there. */
@@ -376,7 +528,7 @@ class Ear(private val context: Application, private val live: LiveBar) {
 
     private fun picture(uri: Uri, mime: String, number: Int, quiet: Long) {
         // Only other apps' content: never files of our own, never paths.
-        if (uri.scheme != "content" || uri.authority?.substringAfter('@')?.startsWith(context.packageName) != false) return
+        if (uri.scheme != "content" || uri.authority?.substringAfterLast('@')?.startsWith(context.packageName) != false) return
         val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull() ?: return
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
         val file = File(folder, "${UUID.randomUUID()}.$extension")
@@ -478,6 +630,8 @@ class AskActivity : Activity() {
                 runCatching { putOnBar(this, live) }.getOrDefault("Could not read this")?.let(::tell)
                 finish()
             } else {
+                // A prior request can leave a reader alive without Android granting access.
+                if (live.ear.copying() == Copying.Ask) live.ear.stop()
                 live.ear.listen()
                 main.postDelayed(noQuestion, 2500)
             }
@@ -488,8 +642,8 @@ class AskActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacks(noQuestion)
-        // The one that only opened the bar asked nothing: a question another one is showing goes on.
-        if (intent?.action != OPEN_PANEL) live.ear.asked()
+        // The one that only opened the bar or sent the clipboard asked nothing: a question another one is showing goes on.
+        if (intent?.action != OPEN_PANEL && intent?.action != SEND) live.ear.asked()
         super.onDestroy()
     }
 }

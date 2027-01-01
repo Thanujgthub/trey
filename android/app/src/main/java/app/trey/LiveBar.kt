@@ -992,7 +992,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     override fun status() = PhoneStatus(
         battery, charging, prefs.value.shotsOnLaptop && roll.access() != PhotoAccess.None, localAddresses() ?: addresses.value,
-        lacks(), features, (quietUntil.value - System.currentTimeMillis()).coerceAtLeast(0),
+        lacks(), if (ear.canPull()) features + "clipboard-pull" else features, (quietUntil.value - System.currentTimeMillis()).coerceAtLeast(0),
     )
 
     /** What the owner wants and the system does not allow yet. */
@@ -1250,6 +1250,12 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     }
 
     override fun quietSet(ms: Long) = setQuiet(ms)
+
+    override fun canPullClipboard(): Boolean = ear.canPull()
+
+    override fun isQuiet(): Boolean = quiet
+
+    override fun readClipboard(reply: (String?, Boolean, ByteArray?) -> Unit) = ear.pull(reply)
 
     override fun captureAsked(scan: Boolean) {
         captureAsk.value = CaptureAsk(scan, System.currentTimeMillis())

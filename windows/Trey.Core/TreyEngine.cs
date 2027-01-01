@@ -14,6 +14,7 @@ public sealed partial class TreyEngine : ITrey
     readonly Lock _gate = new();
     readonly Timer _debounce;
     readonly AdbServer _adb;
+    readonly bool _ownsAdb;
     Task _sending = Task.CompletedTask, _texts = Task.CompletedTask;
     int _checkingLane, _ring;
     volatile bool _slow;
@@ -25,13 +26,16 @@ public sealed partial class TreyEngine : ITrey
     string? _incomingId;
     DateTimeOffset _screenTaken;
 
-    public TreyEngine(TreyOptions options)
+    public TreyEngine(TreyOptions options) : this(options, null) { }
+
+    internal TreyEngine(TreyOptions options, AdbServer? adb)
     {
         Options = options;
         Store = new Store(options.DataFolder);
         Events = new Events(Store);
         Identity = Identity.LoadOrCreate(Store.Root);
-        _adb = new AdbServer(options.AdbPort ?? (options.OnlyEndpoints is null || options.Emulators ? 5037 : 0), options.Adb);
+        _ownsAdb = adb is null;
+        _adb = adb ?? new AdbServer(options.AdbPort ?? (options.OnlyEndpoints is null || options.Emulators ? 5037 : 0), options.Adb);
         Net = new Net(Identity, _adb, options.ConnectTimeout, options.Emulators);
         var saved = Store.Load<TreySettings>("settings.json");
         Settings = saved is { ReceivedFolder.Length: > 0 } ? saved : new TreySettings { ReceivedFolder = options.DefaultReceivedFolder };
@@ -353,6 +357,7 @@ public sealed partial class TreyEngine : ITrey
         var id = m.Str("id");
         switch (t)
         {
+            case "clipboard.result": PullResult(m, id); break;
             case "status": OnStatus(m, null, newLink: false); break;
             case "offer" when Wire.IsId(id): OnOffer(m, id); break;
             case "got" when Wire.IsId(id):
@@ -450,8 +455,13 @@ public sealed partial class TreyEngine : ITrey
         };
     }
 
+    internal int RelayPictureLimit => !Link.Connected ? 0 : _slow ? RemotePictureMax : PictureMax;
+    internal event Action<string, bool, bool>? TextArrived;
+    internal Func<bool>? ClipboardAllowed { get; set; }
+
     void OnText(string text, string how, bool secret, string id, bool old)
     {
+        bool isShare = how == "share";
         if (how is "share" or "inbox")
         {
             if (secret || how == "inbox" && (!Phone.Supports("text-inbox") || Encoding.UTF8.GetByteCount(text) > NoteMax))
@@ -468,6 +478,7 @@ public sealed partial class TreyEngine : ITrey
             if (how == "inbox" || old) return;
         }
         else if (how != "copy" || !Settings.TakeClipboard) return;
+        if (ClipboardAllowed?.Invoke() == false) return;
         _mirrored = null;
         _received = ClipHash(text);
         _receivedVersion++;
@@ -475,12 +486,17 @@ public sealed partial class TreyEngine : ITrey
         else RecordClip(text, Direction.FromPhone);
         StopIncoming();
         var peer = Peer;
-        Events.Post(() => { if (!_disposed && Peer == peer) ClipboardArrived?.Invoke(text, secret); });
+        Events.Post(() =>
+        {
+            if (_disposed || Peer != peer) return;
+            if (TextArrived is { } routed) routed(text, secret, isShare);
+            else ClipboardArrived?.Invoke(text, secret);
+        });
     }
 
     void OnCopiedPicture(JsonObject m, string id, long size)
     {
-        if (!Settings.TakeClipboard) { Reply("got", id); return; }
+        if (!Settings.TakeClipboard || ClipboardAllowed?.Invoke() == false) { Reply("got", id); return; }
         var mime = m.Str("mime");
         if (Names.Kind(mime) != ItemKind.Photo) { Reply("failed", id, "bad"); return; }
         Take(new Shot(id, Names.Clean(m.Str("name")), mime, size, DateTimeOffset.Now, 0, 0, TimeSpan.Zero, m.Base64("thumb")), screenshot: false);
@@ -593,11 +609,14 @@ public sealed partial class TreyEngine : ITrey
     // Over a slow way a big frame holds the pings back and the link would be taken for dead.
     public int PictureRoom => !Settings.MirrorClipboard || !Link.Connected ? 0 : _slow ? RemotePictureMax : PictureMax;
 
-    public void MirrorPicture(byte[] image)
+    public void MirrorPicture(byte[] image) => SendPicture(image, relay: false);
+    internal void RelayPicture(byte[] image) => SendPicture(image, relay: true);
+
+    void SendPicture(byte[] image, bool relay)
     {
         ReadOnlySpan<byte> png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], jpeg = [0xFF, 0xD8, 0xFF];
         var session = Link.Lifetime;
-        if (image.Length > PictureRoom) return;
+        if (image.Length > (relay ? RelayPictureLimit : PictureRoom)) return;
         var mime = image.AsSpan().StartsWith(png) ? "image/png" : image.AsSpan().StartsWith(jpeg) ? "image/jpeg" : null;
         if (mime is null) return;
         var message = new JsonObject { ["t"] = "picture", ["id"] = NewId("c"), ["mime"] = mime, ["data"] = Convert.ToBase64String(image) };
@@ -609,11 +628,11 @@ public sealed partial class TreyEngine : ITrey
             var recvVer = _receivedVersion;
             QueueCopy(session, () =>
             {
-                if (copy != Interlocked.Read(ref _copies) || image.Length > PictureRoom) return null;
+                if (copy != Interlocked.Read(ref _copies) || image.Length > (relay ? RelayPictureLimit : PictureRoom)) return null;
                 _mirrored = null;
                 if (_receivedVersion == recvVer) _received = null;
                 return message;
-            });
+            }, checkMirror: !relay);
         }
     }
 
@@ -901,7 +920,7 @@ public sealed partial class TreyEngine : ITrey
         catch (TimeoutException) { Store.Log("slow stop"); }
         ItemList.Save();
         Store.FlushSettings();
-        _adb.Dispose();
+        if (_ownsAdb) _adb.Dispose();
         Identity.Dispose();
     }
 }

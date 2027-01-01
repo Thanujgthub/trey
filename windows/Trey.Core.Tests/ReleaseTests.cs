@@ -10,7 +10,7 @@ public class ReleaseTests
     static Rig Modern()
     {
         var rig = new Rig();
-        rig.Phone.Features = ["link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
+        rig.Phone.Features = ["clipboard-pull", "link-open", "text-inbox", "capture-clipboard", "phone-quiet", "call-state", "media-lock", "transfer-sha256"];
         return rig;
     }
 

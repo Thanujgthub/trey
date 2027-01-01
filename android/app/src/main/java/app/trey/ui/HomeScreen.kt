@@ -15,7 +15,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -23,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -74,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -110,7 +113,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** The cards under the bar, one at a time. */
-private enum class Asks { Ringing, Capture, Stay, Bar, Tap, Cable }
+private enum class Asks { Ringing, Capture, Stay, Bar, Cable }
 
 private class Flight(val image: ImageBitmap?, val from: Offset, val side: Int)
 
@@ -191,7 +194,7 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
         bar.send(these)
     }
 
-    Box(Modifier.fillMaxSize().background(Page)) {
+    Box(Modifier.fillMaxSize().glassPage()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(
                 bar, items, laptop ?: "your laptop", link == LinkState.Connected,
@@ -203,25 +206,36 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                     scaleY = 1f + bump.value * 4.dp.toPx() / size.height.coerceAtLeast(1f)
                 },
             )
-            Column(Modifier.fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = 12.dp)) {
-                if (composing) {
-                    OutlinedTextField(
-                        note, { note = noteBody(it) }, Modifier.fillMaxWidth(),
-                        label = { Text("Note for your laptop") }, minLines = 2, maxLines = 3,
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton({ composing = false; note = "" }) { Text("Cancel") }
-                        Button(
-                            onClick = {
-                                bar.sendNote(note)
-                                note = ""
-                                composing = false
-                                message = "Note queued"
-                            },
-                            enabled = note.isNotBlank(),
-                        ) { Text("Send note") }
+            AnimatedContent(
+                composing,
+                Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 12.dp),
+                transitionSpec = {
+                    val enter = if (reduced) fadeIn(tween(140)) else fadeIn(tween(180, 15, FastOutSlowInEasing)) + slideInVertically(tween(180, 15, FastOutSlowInEasing)) { -it / 6 }
+                    enter togetherWith fadeOut(tween(100, easing = FastOutSlowInEasing)) using
+                        SizeTransform { _, _ -> if (reduced) snap() else openSpring(IntSize.VisibilityThreshold) }
+                },
+                label = "compose",
+            ) { isComposing ->
+                if (isComposing) {
+                    Column(Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            note, { note = noteBody(it) }, Modifier.fillMaxWidth(),
+                            label = { Text("Note for your laptop") }, minLines = 2, maxLines = 3,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton({ composing = false; note = "" }) { Text("Cancel") }
+                            Button(
+                                onClick = {
+                                    bar.sendNote(note)
+                                    note = ""
+                                    composing = false
+                                    message = "Note queued"
+                                },
+                                enabled = note.isNotBlank(),
+                            ) { Text("Send note") }
+                        }
                     }
                 } else {
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -255,7 +269,6 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                 asked != null -> Asks.Capture
                 !cardClosed && !(health.mayRunInBackground && health.notificationsAllowed) -> Asks.Stay
                 prefs.sideBar && !health.mayDraw -> Asks.Bar
-                (prefs.clipboardToLaptop || prefs.sideBar) && health.copying == Copying.Ask -> Asks.Tap
                 prefs.clipboardToLaptop && health.copying == Copying.Cable -> Asks.Cable
                 else -> null
             }
@@ -263,7 +276,8 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                 asks,
                 Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 transitionSpec = {
-                    fadeIn(tween(140, 50)) togetherWith fadeOut(tween(80)) using
+                    val enter = if (reduced) fadeIn(tween(140)) else fadeIn(tween(160, 15, FastOutSlowInEasing)) + slideInVertically(tween(160, 15, FastOutSlowInEasing)) { -it / 6 }
+                    enter togetherWith fadeOut(tween(100, easing = FastOutSlowInEasing)) using
                         SizeTransform { _, _ -> if (reduced) snap() else openSpring(IntSize.VisibilityThreshold) }
                 },
                 label = "card",
@@ -302,13 +316,6 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                             Button({ allowDrawing(context) }, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
                         }
                     }
-                    Asks.Tap -> Card(
-                        if (prefs.clipboardToLaptop) "Copying is off" else "Bank-app hiding is off",
-                        "Android asks this again after every restart.",
-                        noCopying.takeIf { prefs.clipboardToLaptop },
-                    ) {
-                        Button(bar::askCopying, Modifier.heightIn(min = 48.dp)) { Text("Allow") }
-                    }
                     Asks.Cable -> Card(
                         "Copy here, paste on the laptop", "Needs the cable once: press Set up in Trey on the laptop.", noCopying,
                     )
@@ -321,9 +328,10 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) {
                 val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val bottomPadding = remember(bottom) { PaddingValues(bottom = bottom + 96.dp) }
                 PhotoGrid(
                     shots, sent, selected, tiles,
-                    padding = PaddingValues(bottom = bottom + 96.dp),
+                    padding = bottomPadding,
                     tap = { shot ->
                         if (selection.isEmpty()) send(listOf(shot))
                         else selection = (if (shot.id in selected) selected - shot.id else selected + shot.id).toLongArray()
@@ -382,7 +390,7 @@ const val KEEP_ALIVE_CLOSED = "keepAliveClosed"
 private fun BoxScope.Leaving(flight: Flight, gone: () -> Unit) {
     val t = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        t.animateTo(1f, tween(260, easing = FastOutLinearInEasing))
+        t.animateTo(1f, tween(240, easing = CubicBezierEasing(0.32f, 0f, 0.67f, 0f)))
         gone()
     }
     val size = with(LocalDensity.current) { flight.side.toDp() }
@@ -408,13 +416,20 @@ private fun Pill(
     modifier: Modifier = Modifier,
 ) {
     val reduced = reducedMotion()
-    Surface(modifier, shape = CircleShape, color = Black, shadowElevation = 8.dp) {
+    val glass = glassEffectsEnabled()
+    Surface(
+        modifier,
+        shape = CircleShape,
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        border = BorderStroke(1.dp, if (glass) GlassLine else SolidColor(Fill2)),
+    ) {
         // Selection first: the message must not hide the way out of it.
         AnimatedContent(
             if (count > 0) "#$count" else message.orEmpty(),
+            modifier = Modifier.clip(CircleShape).glassSurface(),
             transitionSpec = {
-                val rise = if (reduced) fadeIn(tween(140)) else fadeIn(tween(140, 50)) + slideInVertically(tween(140, 50)) { it / 10 }
-                rise togetherWith fadeOut(tween(80))
+                val rise = if (reduced) fadeIn(tween(140)) else fadeIn(tween(160, 15, FastOutSlowInEasing)) + slideInVertically(tween(160, 15, FastOutSlowInEasing)) { it / 10 }
+                rise togetherWith fadeOut(tween(90, easing = FastOutSlowInEasing))
             },
             contentAlignment = Alignment.Center,
             label = "pill",

@@ -93,9 +93,25 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
     Task<Socket> AdbServerAsync(CancellationToken cancel) =>
         TcpAsync(new IPEndPoint(IPAddress.Loopback, adb.Port), TimeSpan.FromMilliseconds(200), cancel);
 
-    static async Task AdbRequestAsync(Socket socket, string text, CancellationToken cancel)
+    internal static async Task AdbSendAllAsync(Socket socket, ReadOnlyMemory<byte> data, CancellationToken cancel)
     {
-        await socket.SendAsync(Encoding.ASCII.GetBytes($"{text.Length:x4}{text}"), cancel);
+        var sent = 0;
+        while (sent < data.Length)
+        {
+            var wrote = await socket.SendAsync(data[sent..], SocketFlags.None, cancel);
+            if (wrote == 0) throw new IOException("adb closed");
+            sent += wrote;
+        }
+    }
+
+    internal static async Task AdbRequestAsync(Socket socket, string text, CancellationToken cancel)
+    {
+        var body = Encoding.UTF8.GetBytes(text);
+        if (body.Length > 0xFFFF) throw new IOException("adb request too long");
+        var frame = new byte[4 + body.Length];
+        Encoding.ASCII.GetBytes($"{body.Length:x4}", frame);
+        body.CopyTo(frame.AsSpan(4));
+        await AdbSendAllAsync(socket, frame, cancel);
         if (await AdbReadAsync(socket, 4, cancel) != "OKAY") throw new IOException("adb refused");
     }
 
@@ -126,14 +142,32 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
         }
     }
 
-    /// <summary>Serials of devices on a cable.</summary>
+    /// <summary>True for adb-over-Wi-Fi serials such as "192.168.1.11:5555", "[fe80::1]:5555", or "adb-XXXX._adb-tls-connect._tcp".</summary>
+    public static bool IsWirelessAdbSerial(string serial) =>
+        serial.Contains(':') || serial.Contains("._adb", StringComparison.OrdinalIgnoreCase);
+
+    internal static IReadOnlyList<(string Serial, string State)> ParseAdbDevices(string list) =>
+        [.. list.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(l => l.Split('\t', 2))
+            .Where(p => p.Length == 2 && p[0].Trim().Length > 0 && p[1].Trim().Length > 0)
+            .Select(p => (Serial: p[0].Trim(), State: p[1].Trim()))];
+
+    public int AdbPort => adb.Port;
+    public string? AdbExe => adb.FindExe();
+    public Task<bool> EnsureAdbReadyAsync(CancellationToken cancel) => adb.EnsureReadyAsync(cancel);
+
+    /// <summary>Serials of devices on a USB cable.</summary>
     public async Task<IReadOnlyList<string>> AdbDevicesAsync(CancellationToken cancel) =>
         [.. (await AdbListAsync(cancel)).Where(d => d.State == "device" && (emulators || !d.Serial.StartsWith("emulator-", StringComparison.Ordinal))).Select(d => d.Serial)];
 
     public Task<bool> AdbMissingAsync(CancellationToken cancel) => adb.MissingAsync(cancel);
 
-    /// <summary>What the adb server has on a cable, in whatever state.</summary>
-    public async Task<IReadOnlyList<(string Serial, string State)>> AdbListAsync(CancellationToken cancel)
+    /// <summary>What the adb server has on a USB cable, in whatever state.</summary>
+    public async Task<IReadOnlyList<(string Serial, string State)>> AdbListAsync(CancellationToken cancel) =>
+        [.. (await AdbAllListAsync(cancel)).Where(d => !IsWirelessAdbSerial(d.Serial))];
+
+    /// <summary>Everything the adb server reports (both USB and wireless transports), in whatever state.</summary>
+    public async Task<IReadOnlyList<(string Serial, string State)>> AdbAllListAsync(CancellationToken cancel)
     {
         if (!await adb.ReadyAsync(cancel)) return [];
         try
@@ -144,9 +178,7 @@ internal sealed class Net(Identity identity, AdbServer adb, TimeSpan connectTime
             await AdbRequestAsync(socket, "host:devices", limit.Token);
             var length = Convert.ToInt32(await AdbReadAsync(socket, 4, limit.Token), 16);
             var list = await AdbReadAsync(socket, length, limit.Token);
-            return [.. list.Split('\n').Select(l => l.Split('\t')).Where(p => p.Length > 1).Select(p => (Serial: p[0], State: p[1].Trim()))
-                // adb over Wi-Fi is no cable: "192.168.1.11:5555" or "adb-XXXX._adb-tls-connect._tcp".
-                .Where(d => !d.Serial.Contains(':') && !d.Serial.Contains("._adb"))];
+            return ParseAdbDevices(list);
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or FormatException && !cancel.IsCancellationRequested)
         {

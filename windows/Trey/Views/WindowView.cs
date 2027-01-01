@@ -18,7 +18,7 @@ sealed class WindowView : UserControl, IShow
     readonly PairView pair;
     readonly SettingsView settings;
     readonly SetupView setup;
-    readonly Border bar = new() { Background = Brushes.Black, CornerRadius = new CornerRadius(0, 0, 28, 28), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, Height = Home };
+    readonly Border bar = new() { Background = SystemParameters.HighContrast ? Brushes.Black : Ui.Brush("GlassSurface"), BorderBrush = SystemParameters.HighContrast ? Brushes.White : Ui.Brush("GlassEdge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(28), Margin = new Thickness(10, 2, 10, 0), VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, Height = Home };
 
     // What the bar holds: one of these four.
     readonly Grid home = new(), first = new(), setting = new(), setUp = new();
@@ -138,7 +138,7 @@ sealed class WindowView : UserControl, IShow
 
         BuildDrop();
 
-        var root = new Grid { Background = Ui.Brush("Page") };
+        var root = new Grid { Background = SystemParameters.HighContrast ? Brushes.Black : Ui.Brush("Page") };
         root.Children.Add(grid);
         root.Children.Add(message);
         root.Children.Add(ask);
@@ -284,7 +284,9 @@ sealed class WindowView : UserControl, IShow
         var shown = wantSetup ? setUp : wantSettings ? setting : unpaired ? first : home;
         foreach (var page in new[] { home, first, setting, setUp }) Fade(page, page == shown);
         setup.Measure(new Size(setup.Width, double.PositiveInfinity));
-        double high = wantSetup ? setup.DesiredSize.Height + 14 : wantSettings ? settings.Height + 28
+        double room = (ActualHeight > 0 ? ActualHeight : Height) - 36;
+        double high = wantSetup ? Math.Min(setup.DesiredSize.Height + 14, Math.Max(260, room))
+            : wantSettings ? Math.Min(settings.Height + 28, Math.Max(260, room))
             : unpaired ? Math.Round(0.88 * (ActualHeight > 0 ? ActualHeight : Height)) : Home;
         // The words in the middle of the page stay clear of a bar that hangs further down.
         message.Margin = new Thickness(24, wantSetup ? high : Home, 24, 0);
