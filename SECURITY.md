@@ -34,4 +34,6 @@ Full details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## What is not signed
 
-`Trey.exe` is **unsigned**: there is no Authenticode certificate, so Windows SmartScreen warns about it. Download only from this repository's releases and compare with `SHA256SUMS.txt`. The checksums show that a download is intact, not who made it. If you prefer, build from source.
+Official Android release APKs (`release` and `hand`) are built unsigned in an unprivileged CI job without signing secrets, then signed and verified against the pinned release certificate SHA-256 digest using `apksigner` inside an isolated `sign` job in GitHub's `release` environment (without repository script checkout or Gradle execution, and with `contents: write` limited to the separate `publish` job).
+
+`Trey.exe` on Windows is **unsigned**: there is no Authenticode certificate, so Windows SmartScreen warns about it. Download only from this repository's releases and compare with `SHA256SUMS.txt`. The checksums show that a download is intact, not who made it. If you prefer, build from source.

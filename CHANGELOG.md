@@ -13,6 +13,7 @@
 - Windows: when two or more devices are paired, dropping and sending name the target device (`To <device>`, `Sent to <device>`, `Waiting for <device>`).
 - Windows: links (`Open on laptop`) and one-time codes arrive from every connected device (labeled with that device's name when two or more are paired), while camera-roll photos, screenshots and the bar list follow the selected device.
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.
+- CI & Release: pinned every external GitHub Action in `ci.yml` and `release.yml` to its verified 40-character commit SHA, and restructured `release.yml` into isolated `build` (no secrets), `sign` (`release` environment, `apksigner` with certificate SHA-256 verification and no repository script or Gradle execution) and `publish` (`contents: write`, draft release) jobs.
 
 ### Fixed
 - Windows: persisted each pairing's Windows CNG key name in `identity.key` beside `identity.cer` (migrating existing folder-named keys in place), so moving or renaming Trey's folder keeps pairings intact and copied folders do not collide.
