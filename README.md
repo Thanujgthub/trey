@@ -220,7 +220,7 @@ If there is none, **Set up** says so and has a button to Google's official [Plat
 3. Under **Pair with code (first time)**, enter the IP address and port from that dialog and the 6-digit code, then press **Pair**. The code field is masked.
 4. Close the dialog on the phone. Under **Connect endpoint**, enter the **IP address & Port** from the main Wireless debugging page, then press **Connect**. This port is usually a different one.
 
-Trey hands the code to `adb` over its standard input, never on a command line, and does not save it. Once connected over Wireless debugging, the cable step on the set-up page is omitted.
+Trey hands the code to `adb` over its standard input, never on a command line, and does not save it. Once connected over Wireless debugging, the cable step on the set-up page is omitted. If the device's Android security patch is older than `2026-05-01`, Trey warns you during set-up and recommends a USB cable instead.
 
 **Then, either way,** press **Set up** once the phone's name appears. Trey installs itself on the phone and allows what copying, the bar at the edge and the codes need. If the phone is offline or has not allowed the laptop yet, the page says so.
 
@@ -230,7 +230,7 @@ Trey hands the code to `adb` over its standard input, never on a command line, a
 
 **5. Copying.** The phone asks whether Trey may read the device logs: press **Allow one-time access**. That is how it notices that you copied something in another app. Android asks again after every restart of the phone; run **Set up** on the laptop again to allow it. Until then, one tap on **Clipboard** on the phone sends what you copied.
 
-USB or Wireless debugging can be switched off again after that. Trey's own Wi-Fi connection does not use it.
+**Switch Wireless debugging off right after wireless set-up** (Trey automatically runs `adb disconnect` for that address when set-up finishes). USB debugging can be switched off again too; Trey's own Wi-Fi connection uses neither. To clear every computer your phone has ever trusted for debugging, use **Revoke debugging authorizations** (and under **Wireless debugging**, forget paired computers) in **Developer options**.
 
 **6. More phones.** In Trey's settings, open **Phones • \<Name\> ▾**, press **Pair another phone** and repeat steps 3 to 5. Then [turn on clipboard sharing](#several-phones-one-laptop) for it if you want it.
 

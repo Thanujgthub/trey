@@ -4,6 +4,7 @@
 
 ### Added
 - Android: edge bar support in landscape on tablets and unfolded foldables (`>= 600 dp` shorter side), kept on the main display with left and right system-bar and cutout insets, fixed-dp `Left`/`Right` drag thresholds (`160 dp` closed handle, `140 dp` open header), full safe height in landscape, and a scrollable middle section between the fixed header and `Clipboard` / `Files` buttons. Phones in landscape explain `"Turn the phone upright to open the bar"` when opened from the tile or notification.
+- Windows: wireless set-up runs `adb disconnect` for the wireless address when finished, reminds you to switch **Wireless debugging** off, and warns when the phone's Android security patch is older than `2026-05-01`.
 
 ### Changed
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.

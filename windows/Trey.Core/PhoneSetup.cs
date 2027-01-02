@@ -20,6 +20,13 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
     string _serial = "";
     /// <summary>The phone was seen since it was finished with: when it goes now, it was unplugged or disconnected.</summary>
     bool _there;
+    /// <summary>Wi-Fi debugging was let go on purpose once set-up was done: that it is gone means nothing.</summary>
+    bool _dropped;
+    /// <summary>What else was ready when set-up was done: only a phone plugged in after that takes the finished page away.</summary>
+    HashSet<string> _known = [];
+    /// <summary>The phone being set up has a security patch from before May 2026.</summary>
+    bool _oldPatch;
+    static readonly DateOnly SafePatch = new(2026, 5, 1);
     bool _wirelessBusy;
     string? _lastMessage;
     bool _lastSucceeded;
@@ -103,7 +110,7 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
     }
 
     SetupStatus StatusFor(bool isWireless, string? serial, SetupIssue issue, string? deviceState, bool adbAvailable) =>
-        new(isWireless, serial, issue, deviceState, adbAvailable, _wirelessBusy, _lastMessage, _lastSucceeded);
+        new(isWireless, serial, issue, deviceState, adbAvailable, _wirelessBusy, _lastMessage, _lastSucceeded, _oldPatch && serial == _serial);
 
     async Task<List<(string Serial, string State)>> DevicesAsync(CancellationToken cancel) =>
         [.. (await engine.Net.AdbAllListAsync(cancel))
@@ -146,6 +153,10 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             }
             var matched = devices.FirstOrDefault(d => d.Serial == _serial);
             var same = matched.Serial is not null;
+            // The finished page stays until another phone is plugged in.
+            var finished = State.Step == SetupStep.Done && _dropped;
+            var added = devices.FirstOrDefault(d => d.State == "device" && !Net.IsWirelessAdbSerial(d.Serial) && !_known.Contains(d.Serial));
+            if (finished && added.Serial is null) return;
             if (State.Step is SetupStep.Done or SetupStep.Failed && !NoAdb)
             {
                 _there |= same;
@@ -165,6 +176,7 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             }
             // Prefer the previously selected device, then USB over wireless.
             var picked = devices.FirstOrDefault(d => d.State == "device" && d.Serial == _serial);
+            if (picked.Serial is null && finished) picked = added;
             if (picked.Serial is null) picked = devices.FirstOrDefault(d => d.State == "device" && !Net.IsWirelessAdbSerial(d.Serial));
             if (picked.Serial is null) picked = devices.FirstOrDefault(d => d.State == "device");
             serial = picked.Serial ?? "";
@@ -195,9 +207,12 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             }
         }
         string? name;
+        bool oldPatch;
         try
         {
             name = await NameAsync(serial, cancel);
+            var patch = (await engine.Net.AdbExecAsync(serial, "getprop ro.build.version.security_patch", null, Short, cancel)).Trim();
+            oldPatch = DateOnly.TryParseExact(patch, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date < SafePatch;
         }
         catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or OperationCanceledException && !cancel.IsCancellationRequested)
         {
@@ -214,6 +229,7 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             // Started meanwhile, or nobody is looking any more.
             if (State.Step == SetupStep.Working || cancel.IsCancellationRequested) return;
             _serial = serial;
+            _oldPatch = oldPatch;
             Set(new(SetupStep.Ready, name, []), StatusFor(Net.IsWirelessAdbSerial(serial), serial, SetupIssue.None, "device", adbAvailable: true));
         }
     }
@@ -406,11 +422,37 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             engine.Store.Log("set-up", e);
             Set(State with { Items = [.. State.Items.Select(i => i.State == PartState.Done || i.State == PartState.Failed ? i : new SetupItem(i.Part, PartState.Failed, reason))] });
         }
+        var ready = (await DevicesAsync(cancel)).Where(d => d.State == "device").Select(d => d.Serial).ToHashSet();
+        bool drop;
         lock (_gate)
         {
-            _there = lost is null;
-            Set(State with { Step = State.Items.All(i => i.State == PartState.Done) ? SetupStep.Done : SetupStep.Failed });
+            _known = ready;
+            var done = State.Items.All(i => i.State == PartState.Done);
+            drop = done && Net.IsWirelessAdbSerial(serial);
+            _dropped = drop;
+            _there = lost is null && !drop;
+            Set(State with { Step = done ? SetupStep.Done : SetupStep.Failed });
         }
+        if (drop) await DisconnectAsync(serial, cancel);
+    }
+
+    /// <summary>Lets Wi-Fi debugging go again once it has done its work. Set-up is done whether or not this works.</summary>
+    async Task DisconnectAsync(string serial, CancellationToken cancel)
+    {
+        if (!WirelessAdb.TryParseEndpoint(serial, defaultPort: null, out var endpoint, out _))
+        {
+            // An mDNS name has no port: adb takes it as it lists it.
+            if (!IsAllowedSerial(serial)) return;
+            endpoint = serial;
+        }
+        try
+        {
+            if (await Task.Run(() => engine.Net.AdbExe, cancel) is not { } exe) return;
+            var runner = ProcessRunner ?? WirelessAdb.RunProcessAsync;
+            var (exit, _, _) = await runner(WirelessAdb.BuildDisconnectStartInfo(exe, engine.Net.AdbPort, endpoint), null, WirelessTimeout, cancel);
+            if (exit != 0) engine.Store.Log("wireless disconnect failed");
+        }
+        catch (Exception e) when (!cancel.IsCancellationRequested) { engine.Store.Log("wireless disconnect", e); }
     }
 
     /// <summary>Why the phone is out of reach, or null when it is there.</summary>
@@ -542,6 +584,7 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             lock (_gate)
             {
                 if (State.Step == SetupStep.Failed && !NoAdb) _there = false;
+                _dropped = false;
             }
             try { await LookAsync(token, wait: true).ConfigureAwait(false); }
             catch (Exception e) when (!token.IsCancellationRequested) { engine.Store.Log("set-up look", e); }

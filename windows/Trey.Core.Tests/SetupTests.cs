@@ -31,6 +31,7 @@ internal sealed class FakeShell : IDisposable
     /// <summary>After a command with this in it, the next one is refused by adb, once.</summary>
     public string RefuseAfter = "no such thing";
     volatile bool _blank, _refuse;
+    public string Patch = "";
     public readonly List<string> Commands = [];
     readonly HashSet<string> _set = [];
 
@@ -108,6 +109,7 @@ internal sealed class FakeShell : IDisposable
         if (command == "getprop ro.build.version.sdk") return Sdk + "\n";
         if (command == "getprop ro.product.marketname") return "realme Demo\n";
         if (command == "getprop persist.sys.permission.enable") return Monitoring + "\n";
+        if (command == "getprop ro.build.version.security_patch") return Patch + "\n";
         if (command.StartsWith("getprop")) return "\n";
         if (Nonsense) return command.StartsWith("pm path") ? "package:/data/app/x; reboot.apk\n" : "<<\0 what?\nnot the answer";
         if (command.StartsWith("pm path")) return Installed is null ? "" : "package:/data/app/~~Ab1==/app.trey-Cd2==/base.apk\n";
@@ -341,6 +343,21 @@ public class SetupTests
         cable.Shell.RefuseAfter = "pm grant app.trey android.permission.READ_LOGS";
         Assert.Equal(SetupStep.Done, (await cable.Run()).Step);
         Assert.Contains("set-up part Copy: READ_LOGS: other", File.ReadAllText(Path.Combine(cable.Rig.Data, "trey.log")));
+    }
+
+    [Theory]
+    [InlineData("2026-04-05", true)]
+    [InlineData("2026-05-01", false)]
+    [InlineData("2026-10-05", false)]
+    [InlineData("", false)]
+    [InlineData("2026-4-5", false)]
+    [InlineData("soon", false)]
+    public async Task TellsAnOldSecurityPatch(string patch, bool old)
+    {
+        await using var cable = new Cable();
+        cable.Shell.Patch = patch;
+        await cable.Run();
+        Assert.Equal(old, ((IWirelessPhoneSetup)cable.Setup).WirelessStatus.OldSecurityPatch);
     }
 
     [Fact]

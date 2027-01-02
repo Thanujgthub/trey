@@ -83,6 +83,8 @@ static class Words
     public const string WirelessConnect = "Connect";
     public const string MayAsk = "The phone may ask whether to install it.";
     public const string OneTap = "One tap is left", OneTapSub = "The phone asks about device logs. Press Allow one-time access.", DebuggingOff = "USB debugging can be switched off again.";
+    public const string WirelessOff = "Switch Wireless debugging off now. Trey does not need it any more.";
+    public const string OldPatch = "The Android security patch on this device is older than May 2026. Use a USB cable for the set-up, not Wireless debugging.";
 
     public static readonly (string Title, string Sub)[] Steps =
     [

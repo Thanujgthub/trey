@@ -314,7 +314,11 @@ sealed class SetupView : Grid
                 label.Margin = new Thickness(0, 6, 0, 0);
                 now.Children.Add(label);
             }
-            if (state.Step == SetupStep.Ready) Go(Words.SetUp);
+            if (state.Step == SetupStep.Ready)
+            {
+                if (status is { IsWireless: true, OldSecurityPatch: true }) OldPatch();
+                Go(Words.SetUp);
+            }
             return;
         }
 
@@ -358,9 +362,10 @@ sealed class SetupView : Grid
             end.Margin = new Thickness(0, 6, 0, 0);
             now.Children.Add(end);
             now.Children.Add(Wrapped(Words.OneTapSub, 13, "Ink2"));
-            var off = Wrapped(Words.DebuggingOff, 12, "Ink2");
+            var off = Wrapped(status?.IsWireless == true ? Words.WirelessOff : Words.DebuggingOff, 12, "Ink2");
             off.Margin = new Thickness(0, 6, 0, 0);
             now.Children.Add(off);
+            if (status is { IsWireless: true, OldSecurityPatch: true }) OldPatch();
         }
         if (state.Step == SetupStep.Failed) Go(Words.TryAgain);
     }
@@ -373,6 +378,13 @@ sealed class SetupView : Grid
         var small = Wrapped(more, 13, "Ink2");
         small.Margin = new Thickness(0, 4, 0, 0);
         now.Children.Add(small);
+    }
+
+    void OldPatch()
+    {
+        var warning = Wrapped(Words.OldPatch, 12, "Fail");
+        warning.Margin = new Thickness(0, 8, 0, 0);
+        now.Children.Add(warning);
     }
 
     void Go(string text)

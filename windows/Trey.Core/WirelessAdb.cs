@@ -20,7 +20,8 @@ public sealed record SetupStatus(
     bool AdbAvailable,
     bool Working,
     string? LastMessage,
-    bool LastSucceeded);
+    bool LastSucceeded,
+    bool OldSecurityPatch = false);
 
 /// <summary>Result of an explicit user-triggered wireless ADB pair or connect action.</summary>
 public sealed record WirelessActionResult(bool Ok, string Message);
@@ -242,6 +243,10 @@ internal static partial class WirelessAdb
     /// <summary>Builds <c>adb [-P port] connect endpoint</c>.</summary>
     public static ProcessStartInfo BuildConnectStartInfo(string exe, int serverPort, string endpoint) =>
         BuildAdbStartInfo(exe, serverPort, "connect", endpoint);
+
+    /// <summary>Builds <c>adb [-P port] disconnect endpoint</c>; the endpoint may also be an mDNS serial.</summary>
+    public static ProcessStartInfo BuildDisconnectStartInfo(string exe, int serverPort, string endpoint) =>
+        BuildAdbStartInfo(exe, serverPort, "disconnect", endpoint);
 
     public static string SanitizeOutput(string raw, string? secret = null, bool truncate = true)
     {

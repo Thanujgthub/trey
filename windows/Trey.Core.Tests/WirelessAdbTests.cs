@@ -157,6 +157,61 @@ public class WirelessAdbTests
     }
 
     [Theory]
+    [InlineData("192.168.1.23:41235", false, true)]
+    [InlineData("192.168.1.23:41235", true, true)]
+    [InlineData("adb-R58M123456-xyz._adb-tls-connect._tcp", false, true)]
+    [InlineData("192.168.1.23:41235", false, true, "10BD1L0NXN00055")]
+    [InlineData("192.168.1.23:41235", false, true, "adb-R58M123456-xyz._adb-tls-connect._tcp")]
+    [InlineData("abc123", false, false)]
+    public async Task LetsWirelessDebuggingGoOnceSetUp(string serial, bool fails, bool wireless, string? other = null)
+    {
+        using var shell = new FakeShell { Serial = serial, Patch = "2026-04-05" };
+        var fakeAdb = "";
+        await using var rig = new Rig(paired: false, (o, _) =>
+        {
+            fakeAdb = Path.Combine(o.DataFolder, "adb.exe");
+            return o with { AdbPort = shell.Port, Adb = () => fakeAdb, SetupEvery = TimeSpan.FromMilliseconds(50), PhoneApk = Path.Combine(o.DataFolder, "Trey.apk") };
+        });
+        File.WriteAllText(fakeAdb, "fake");
+        File.WriteAllBytes(Path.Combine(rig.Data, "Trey.apk"), Bytes(10_000));
+        var setup = Assert.IsType<PhoneSetup>(rig.Start().Setup);
+        var ran = new List<string[]>();
+        setup.ProcessRunner = (info, _, _, _) =>
+        {
+            lock (ran) ran.Add([.. info.ArgumentList]);
+            if (fails) throw new IOException("no");
+            shell.Status = "";
+            return Task.FromResult((0, "disconnected", ""));
+        };
+
+        setup.Watch(true);
+        await Until(() => setup.State.Step == SetupStep.Ready);
+        // Only now: a cable would have been taken first.
+        if (other is not null) shell.ExtraLine = other + "\tdevice";
+        setup.Run();
+        await Until(() => setup.State.Step == SetupStep.Done);
+        if (wireless) await Until(() => { lock (ran) return ran.Count == 1; });
+        shell.Status = "";
+        await Task.Delay(300);
+
+        if (!wireless)
+        {
+            Assert.Empty(ran);
+            Assert.Equal(SetupStep.NoPhone, setup.State.Step);
+            return;
+        }
+        Assert.Equal(["-P", shell.Port.ToString(), "disconnect", serial], Assert.Single(ran));
+        Assert.Equal(SetupStep.Done, setup.State.Step);
+        Assert.True(setup.WirelessStatus.IsWireless);
+        Assert.True(setup.WirelessStatus.OldSecurityPatch);
+
+        // One plugged in now is the next to set up, not one that was there all along.
+        (shell.Serial, shell.Status) = ("new123", "device");
+        await Until(() => setup.State.Step == SetupStep.Ready);
+        Assert.Equal("new123", setup.WirelessStatus.Serial);
+    }
+
+    [Theory]
     [InlineData("offline", SetupStep.NoPhone, SetupIssue.Offline)]
     [InlineData("authorizing", SetupStep.NotAllowed, SetupIssue.Authorizing)]
     [InlineData("unauthorized", SetupStep.NotAllowed, SetupIssue.Unauthorized)]
