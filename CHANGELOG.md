@@ -7,6 +7,7 @@
 - Windows: wireless set-up runs `adb disconnect` for the wireless address when finished, reminds you to switch **Wireless debugging** off, and warns when the phone's Android security patch is older than `2026-05-01`.
 
 ### Changed
+- Windows: additional paired devices now default to a readable `Received\<device name>` folder (`" (2)"` on collision) instead of `Received\<id>`, while existing folders and files stay untouched.
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.
 
 ## 1.5.0 (2027-01-02)

@@ -73,6 +73,9 @@ public sealed partial class TreyEngine : ITrey
     internal string? Trouble => Phone.Trouble;
     internal CancellationToken Stopping => _stop.Token;
 
+    /// <summary>A further phone's folders, by its id and by its name: unfinished files may lie in either.</summary>
+    internal Func<string[]>? OwnFolders { get; set; }
+
     public PhoneInfo Phone { get; private set; }
     public TreySettings Settings { get; private set; }
     public IReadOnlyList<BarItem> Items => ItemList.Items;
@@ -145,11 +148,13 @@ public sealed partial class TreyEngine : ITrey
         {
             // A laptop that only sleeps would never clean up otherwise.
             using var day = new PeriodicTimer(TimeSpan.FromDays(1));
-            do Store.Clean(Items.Where(i => i.Pinned || i.State != ItemState.Done).Select(i => i.Path).OfType<string>()
-                    .Concat(ItemList.Pending.SelectMany(p => p.Paths))
-                    // A long video over a slow link takes longer than what is new is spared.
-                    .Concat(ShotRoll.WaitingFetches().Select(f => f.Partial)),
-                Transfers.PartialFolder(Settings.ReceivedFolder), id => ItemList.Find(id) is { Item.State: not ItemState.Done });
+            do
+                foreach (var received in (OwnFolders?.Invoke() ?? []).Append(Settings.ReceivedFolder).Distinct(StringComparer.OrdinalIgnoreCase))
+                    Store.Clean(Items.Where(i => i.Pinned || i.State != ItemState.Done).Select(i => i.Path).OfType<string>()
+                            .Concat(ItemList.Pending.SelectMany(p => p.Paths))
+                            // A long video over a slow link takes longer than what is new is spared.
+                            .Concat(ShotRoll.WaitingFetches().Select(f => f.Partial)),
+                        Transfers.PartialFolder(received), id => ItemList.Find(id) is { Item.State: not ItemState.Done });
             while (await day.WaitForNextTickAsync(Stopping));
         });
     }

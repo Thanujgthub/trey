@@ -9,12 +9,15 @@ public sealed record HubDevice(string Id, PhoneInfo Phone, bool ShareClipboard);
 /// <summary>One persistent session per phone. Selection changes the bar and explicit actions only.</summary>
 public sealed class TreyHub : ITrey
 {
-    sealed record Index(string Active, Dictionary<string, bool> Sharing);
-    sealed class Session(string id, TreyEngine engine, bool share)
+    /// <param name="Folders">Missing in files from when a folder was named after the id.</param>
+    sealed record Index(string Active, Dictionary<string, bool> Sharing, Dictionary<string, string>? Folders = null);
+    sealed class Session(string id, TreyEngine engine, bool share, string? folder)
     {
         public readonly string Id = id;
         public readonly TreyEngine Engine = engine;
         public volatile bool Share = share;
+        /// <summary>Name of a further phone's own folder in the first one's. Null until one was paired: its id stands in.</summary>
+        public volatile string? Folder = folder;
         public bool Paired = engine.Peer != null;
         public (LinkState, string?) Listed = (engine.Phone.State, engine.Phone.Name);
     }
@@ -54,11 +57,15 @@ public sealed class TreyHub : ITrey
         if (index?.Sharing != null)
         {
             foreach (var (id, share) in index.Sharing)
-                if (Guid.TryParseExact(id, "N", out _)) Open(id, share);
+                if (Guid.TryParseExact(id, "N", out _)) Open(id, share, index.Folders?.GetValueOrDefault(id));
             active = sessions.FirstOrDefault(s => s.Id == index.Active && s.Engine.Peer != null)
                 ?? sessions.FirstOrDefault(s => s.Engine.Peer != null)
                 ?? sessions.FirstOrDefault(s => s.Id == index.Active)
                 ?? active;
+            // Only now: a name that is stored for one of them is not free for another.
+            var unnamed = sessions.Where(s => s.Engine != Primary && s.Engine.Peer != null && s.Folder is null).ToArray();
+            foreach (var s in unnamed) NameFolder(s);
+            if (unnamed.Length > 0) Save();
         }
     }
 
@@ -72,19 +79,49 @@ public sealed class TreyHub : ITrey
 
     void SaveLocked() => store.Save("devices.json", new Index(
         active.Id,
-        sessions.Where(s => s == active || s.Engine.Peer != null).ToDictionary(s => s.Id, s => s.Share)));
+        sessions.Where(s => s == active || s.Engine.Peer != null).ToDictionary(s => s.Id, s => s.Share),
+        sessions.Where(s => s.Folder is not null && (s == active || s.Engine.Peer != null)).ToDictionary(s => s.Id, s => s.Folder!)));
 
-    Session CreateSession(string id, bool share)
+    /// <summary>Where a further phone's files go, unless the owner chose another folder for it.</summary>
+    string FolderOf(Session s) => Path.Combine(Primary.Settings.ReceivedFolder, s.Folder ?? s.Id);
+
+    static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gives a further phone a folder with its name, for new files. What lies in the old one stays there.</summary>
+    void NameFolder(Session s)
     {
-        var folder = sessions.Length == 0 ? "" : Path.Combine(Primary.Settings.ReceivedFolder, id);
+        string root, before;
+        lock (_gate)
+        {
+            root = Primary.Settings.ReceivedFolder;
+            before = FolderOf(s);
+            var name = Names.Clean(s.Engine.Phone.Name is { Length: > 0 } said ? said : "Phone");
+            var pick = name;
+            for (var n = 2; Taken(pick); n++) pick = $"{name} ({n})";
+            s.Folder = pick;
+        }
+        MoveAlong(s.Engine, before, FolderOf(s));
+        MoveAlong(s.Engine, Path.Combine(root, s.Id), FolderOf(s));
+
+        bool Taken(string name)
+        {
+            var path = Path.Combine(root, name);
+            return Path.Exists(path) || sessions.Any(o => o != s && (Same(o.Folder, name) || Same(o.Engine.Settings.ReceivedFolder, path)));
+        }
+    }
+
+    Session CreateSession(string id, bool share, string? named = null)
+    {
+        var folder = sessions.Length == 0 ? "" : Path.Combine(Primary.Settings.ReceivedFolder, named ?? id);
         var engine = create(id == "legacy" ? options : options with
         {
             DataFolder = Path.Combine(options.DataFolder, "phones", id),
             DefaultReceivedFolder = folder
         });
         // Saved while it did not follow the first phone's folder yet.
-        if (id != "legacy") MoveAlong(engine, Path.Combine(options.DefaultReceivedFolder, id), folder);
-        var s = new Session(id, engine, share);
+        if (id != "legacy" && named is null) MoveAlong(engine, Path.Combine(options.DefaultReceivedFolder, id), folder);
+        var s = new Session(id, engine, share, named);
+        if (id != "legacy") engine.OwnFolders = () => [Path.Combine(Primary.Settings.ReceivedFolder, id), FolderOf(s)];
         engine.ClipboardAllowed = () => Eligible(s);
         sessions = [.. sessions, s];
         engine.PhoneChanged += () =>
@@ -92,6 +129,8 @@ public sealed class TreyHub : ITrey
             if (disposed) return;
             bool paired = engine.Peer != null, was = s.Paired;
             s.Paired = paired;
+            bool unnamed = paired && engine != Primary && (!was || s.Folder is null);
+            if (unnamed) NameFolder(s);
             if (was && !paired)
             {
                 s.Share = false;
@@ -101,7 +140,7 @@ public sealed class TreyHub : ITrey
                 if (next is not null) SelectPhone(next.Id);
                 else Save();
             }
-            else if (paired && !was) Save();
+            else if (paired && !was || unnamed) Save();
             bool callFlipped;
             lock (_gate)
             {
@@ -133,13 +172,13 @@ public sealed class TreyHub : ITrey
         return s;
     }
 
-    Session Open(string id, bool share)
+    Session Open(string id, bool share, string? named = null)
     {
         Session s;
         bool startNow, lockNow;
         lock (_gate)
         {
-            s = CreateSession(id, share);
+            s = CreateSession(id, share, named);
             startNow = started;
             lockNow = locked;
         }
@@ -176,7 +215,8 @@ public sealed class TreyHub : ITrey
         // Sharing is off in a slot whose phone was forgotten, and on in the first one while it never had any.
         if (!slot.Share)
         {
-            var own = slot.Engine == Primary ? Primary.Settings.ReceivedFolder : Path.Combine(Primary.Settings.ReceivedFolder, slot.Id);
+            slot.Folder = null;
+            var own = slot.Engine == Primary ? Primary.Settings.ReceivedFolder : FolderOf(slot);
             slot.Engine.Update(WithLaptop(new TreySettings { ReceivedFolder = own }, Primary.Settings));
         }
         if (lockNow) slot.Engine.Locked(true);
@@ -394,7 +434,7 @@ public sealed class TreyHub : ITrey
 
     static void MoveAlong(TreyEngine engine, string from, string to)
     {
-        if (string.Equals(engine.Settings.ReceivedFolder, from, StringComparison.OrdinalIgnoreCase))
+        if (Same(engine.Settings.ReceivedFolder, from))
             engine.Update(engine.Settings with { ReceivedFolder = to });
     }
 
@@ -406,8 +446,12 @@ public sealed class TreyHub : ITrey
         Current.Update(settings);
         Primary.Update(WithLaptop(Primary.Settings, settings));
         // The folders of the other phones lie in the first one's, unless the owner chose another.
+        if (Same(folder, Primary.Settings.ReceivedFolder)) return;
         foreach (var s in sessions.Skip(1))
-            MoveAlong(s.Engine, Path.Combine(folder, s.Id), Path.Combine(Primary.Settings.ReceivedFolder, s.Id));
+        {
+            MoveAlong(s.Engine, Path.Combine(folder, s.Id), FolderOf(s));
+            MoveAlong(s.Engine, Path.Combine(folder, s.Folder ?? s.Id), FolderOf(s));
+        }
     }
     public string TempFolder => Current.TempFolder;
 }

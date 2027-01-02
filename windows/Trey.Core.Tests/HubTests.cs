@@ -12,6 +12,10 @@ public class HubTests
         public readonly Dictionary<string, TestPhone> Phones = [];
         public readonly Dictionary<string, TreyEngine> Engines = [];
         public readonly HashSet<string> IdentityFolders = [];
+        /// <summary>What phones are called before they connect. "Test phone" afterwards.</summary>
+        public readonly Dictionary<string, string> Names = [];
+        public string Received => Path.Combine(Root, "received");
+        public string Devices => Path.Combine(Root, "data", "devices.json");
         public TreyHub Hub;
         public Network()
         {
@@ -30,7 +34,7 @@ public class HubTests
                 Directory.CreateDirectory(options.DataFolder);
                 using var identity = Identity.LoadOrCreate(options.DataFolder);
                 phone.PairedPin = identity.Pin;
-                File.WriteAllText(Path.Combine(options.DataFolder, "peer.json"), JsonSerializer.Serialize(new Peer { Pin = phone.Identity.Pin, Name = id, Port = phone.EndPoint.Port }));
+                File.WriteAllText(Path.Combine(options.DataFolder, "peer.json"), JsonSerializer.Serialize(new Peer { Pin = phone.Identity.Pin, Name = Names.GetValueOrDefault(id, id), Port = phone.EndPoint.Port }));
             }
             return Engines[id] = new TreyEngine(options with { OnlyEndpoints = [phone.EndPoint], RoundGap = TimeSpan.FromMilliseconds(50), PullTimeout = TimeSpan.FromSeconds(10) });
         });
@@ -44,7 +48,14 @@ public class HubTests
         {
             var id = Hub.AddPhone();
             await Until(() => Hub.Devices.Single(d => d.Id == id).Phone.State == LinkState.Connected);
+            // Named and saved on another thread here, which would otherwise cross with what the test changes.
+            await Until(() => Path.GetFileName(Engines[id].Settings.ReceivedFolder) != id);
             return id;
+        }
+        public string? Folder(string id)
+        {
+            using var saved = JsonDocument.Parse(File.ReadAllText(Devices));
+            return saved.RootElement.TryGetProperty("Folders", out var all) && all.ValueKind == JsonValueKind.Object && all.TryGetProperty(id, out var name) ? name.GetString() : null;
         }
         public async ValueTask DisposeAsync()
         {
@@ -482,7 +493,7 @@ public class HubTests
             Assert.Equal((false, false, true, place), (s.StartWithWindows, s.GlobalHotkeys, s.FollowPointer, s.BarPosition));
         }
         Same(0.2);
-        Assert.Equal(Path.Combine(mine, second), hub.Settings.ReceivedFolder);
+        Assert.Equal(Path.Combine(mine, "Test phone"), hub.Settings.ReceivedFolder);
 
         // Changed while the second is selected, also back to what that phone's own file says.
         hub.Update(hub.Settings with { BarPosition = 0.5, ShowCodes = false });
@@ -495,7 +506,7 @@ public class HubTests
         // The second's folder moves along until the owner chooses one for it.
         var other = Path.Combine(network.Root, "other");
         hub.Update(hub.Settings with { ReceivedFolder = other });
-        Assert.Equal(Path.Combine(other, second), network.Engines[second].Settings.ReceivedFolder);
+        Assert.Equal(Path.Combine(other, "Test phone"), network.Engines[second].Settings.ReceivedFolder);
         hub.SelectPhone(second);
         var chosen = Path.Combine(network.Root, "chosen");
         hub.Update(hub.Settings with { ReceivedFolder = chosen });
@@ -577,5 +588,87 @@ public class HubTests
         Assert.Equal(second, hub.ActiveDeviceId);
         Assert.Equal(second, hub.AddPhone());
         Assert.Equal(new TreySettings { ReceivedFolder = Path.Combine(mine, second), GlobalHotkeys = false, BarPosition = 0.2 }, hub.Settings);
+
+        // It has no name until a phone is paired here. The last one's folder is not given to another.
+        Directory.CreateDirectory(Path.Combine(mine, "Test phone"));
+        other.OnPaired(network.Phones[second].Identity.Pin, "Test phone", Target.Of(network.Phones[second].EndPoint), () => { });
+        await Until(() => other.Settings.ReceivedFolder == Path.Combine(mine, "Test phone (2)"));
+    }
+
+    [Fact]
+    public async Task FurtherPhonesGetFoldersWithTheirNamesOnceAndKeepThem()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        Directory.CreateDirectory(network.Received);
+        File.WriteAllText(Path.Combine(network.Received, "Test phone"), "a file of that name");
+        var (second, third) = (await network.Add(), await network.Add());
+        string Of(string id) => network.Engines[id].Settings.ReceivedFolder;
+        Assert.Equal(Path.Combine(network.Received, "Test phone (2)"), Of(second));
+        Assert.Equal(Path.Combine(network.Received, "Test phone (3)"), Of(third));
+
+        var renamed = network.Phones[second].Status("status");
+        renamed["name"] = "Another name";
+        await network.Phones[second].SendAsync(renamed);
+        await Until(() => hub.Devices.Single(d => d.Id == second).Phone.Name == "Another name");
+        await network.Hub.DisposeAsync();
+        network.Hub = network.Open();
+        Assert.Equal(Path.Combine(network.Received, "Test phone (2)"), Of(second));
+        Assert.Equal(Path.Combine(network.Received, "Test phone (3)"), Of(third));
+        Assert.Equal(network.Received, Of("legacy"));
+    }
+
+    [Fact]
+    public async Task OldDevicesFileLoadsAndItsPhonesGetNamedFoldersForNewFilesOnly()
+    {
+        await using var network = new Network();
+        await network.Hub.DisposeAsync();
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+        var (first, same, odd, custom) = (ids[0], ids[1], ids[2], ids[3]);
+        (network.Names[first], network.Names[same], network.Names[odd], network.Names[custom]) = ("Tab S9", "tab s9", "..\\../CON?. ", "Tab S9");
+        File.WriteAllText(network.Devices, JsonSerializer.Serialize(new { Active = same, Sharing = ids.ToDictionary(id => id, _ => true) }));
+        var chosen = Path.Combine(network.Root, "chosen");
+        var data = Directory.CreateDirectory(Path.Combine(network.Root, "data", "phones", custom)).FullName;
+        File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new TreySettings { ReceivedFolder = chosen }));
+        string Partial(string folder)
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Transfers.PartialFolder(Path.Combine(network.Received, folder))).FullName, "left.part");
+            File.WriteAllText(path, "part");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-2));
+            return path;
+        }
+        var left = Partial(first);
+        var old = Path.Combine(network.Received, first, "old.txt");
+        File.WriteAllText(old, "stays");
+
+        string Of(string id) => network.Engines[id].Settings.ReceivedFolder;
+        void Check()
+        {
+            Assert.Equal(same, network.Hub.ActiveDeviceId);
+            Assert.Equal(5, network.Hub.Devices.Count);
+            Assert.Equal(Path.Combine(network.Received, "Tab S9"), Of(first));
+            Assert.Equal(Path.Combine(network.Received, "tab s9 (2)"), Of(same));
+            Assert.Equal(Path.Combine(network.Received, "_CON"), Of(odd));
+            Assert.Equal(chosen, Of(custom));
+        }
+        network.Hub = network.Open();
+        Check();
+        Assert.Equal("Tab S9", network.Folder(first));
+        Assert.False(Directory.Exists(Path.Combine(network.Received, "Tab S9")));
+        await network.Hub.DisposeAsync();
+        network.Hub = network.Open();
+        Check();
+
+        // The owner may also choose the old folder again.
+        network.Hub.Update(network.Hub.Settings with { ReceivedFolder = Path.Combine(network.Received, same) });
+        Assert.Equal(Path.Combine(network.Received, same), Of(same));
+
+        // Unfinished files are cleaned out of both folders, and nothing else is.
+        var newer = Partial("Tab S9");
+        network.Start();
+        await Until(() => !File.Exists(left) && !File.Exists(newer));
+        Assert.Equal("stays", File.ReadAllText(old));
     }
 }

@@ -254,7 +254,7 @@ There are two APKs of the same version. **Set up** picks the right one for you, 
 | What | Where |
 |---|---|
 | From the first phone | The folder `Received` beside Trey's folder, for example `C:\Tools\Received` |
-| From each further phone | `<Received>\<id>`, inside the `Received` folder you chose for the first phone, for example `C:\Tools\Received\<id>`. It follows when you change that folder. Trey makes the `<id>`, a long random one, when you add the phone. |
+| From each further phone | `<Received>\<device name>` (`" (2)"` on collision), inside the `Received` folder you chose for the first phone, for example `C:\Tools\Received\Pixel 9`. It follows when you change that folder, while any existing folders and files (including older `<Received>\<id>` folders) stay untouched. |
 | From the laptop | The gallery, album "Trey", or `Download/Trey` |
 | Settings and the laptop's half of the pairing | `data` in Trey's folder for the first phone, `data\phones\<id>` for each further one. The private keys themselves are in the Windows key store. |
 
