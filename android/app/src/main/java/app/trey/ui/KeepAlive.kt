@@ -43,9 +43,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import app.trey.Health
 import app.trey.R
+import app.trey.core.AutoStartCopy
+import app.trey.core.AutoStartMaker
+import app.trey.core.AutoStartRules
 
-/** These phones keep their own list of the apps that may start by themselves. */
-val hasAutoLaunch = Build.MANUFACTURER.lowercase() in listOf("realme", "oppo", "oneplus")
+/** These phones keep their own list of the apps that may start or stay awake by themselves. */
+val autoStart: AutoStartCopy? = AutoStartRules.forDevice(Build.MANUFACTURER, Build.BRAND)
+val hasAutoLaunch = autoStart != null
 
 @Composable
 fun KeepAliveCard(health: Health, close: () -> Unit) {
@@ -79,8 +83,8 @@ fun KeepAliveCard(health: Health, close: () -> Unit) {
             },
             Modifier.heightIn(min = 48.dp),
         ) { Text("Allow") }
-        if (hasAutoLaunch) {
-            FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text("Auto launch") }
+        autoStart?.let { spec ->
+            FilledTonalButton({ openAutoLaunch(context) }, Modifier.heightIn(min = 48.dp)) { Text(spec.title) }
         }
     }
 }
@@ -133,13 +137,34 @@ private fun allowNotifications(context: Context) {
 }
 
 fun openAutoLaunch(context: Context) {
-    val pages = listOf(
-        "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
-        "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.view.StartupAppListActivity",
-        "com.oplus.battery" to "com.oplus.startupapp.view.StartupAppListActivity",
-    )
-    val opened = pages.any { (pkg, page) -> start(context, Intent().setComponent(ComponentName(pkg, page))) == null }
-    if (opened) return
-    Toast.makeText(context, "Choose Battery usage, then Allow auto launch", Toast.LENGTH_LONG).show()
+    val spec = autoStart ?: return
+    val intents = autoStartIntents(context, spec.maker)
+    if (intents.any { start(context, it) == null }) return
+    Toast.makeText(context, spec.fallbackHint, Toast.LENGTH_LONG).show()
     start(context, details(context))
+}
+
+private fun autoStartIntents(context: Context, maker: AutoStartMaker): List<Intent> = when (maker) {
+    AutoStartMaker.OPLUS -> listOf(
+        Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.view.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity")),
+    )
+    AutoStartMaker.XIAOMI -> listOf(
+        Intent()
+            .setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+            .putExtra("extra_pkgname", context.packageName),
+    )
+    AutoStartMaker.VIVO -> listOf(
+        Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+        Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager")),
+        Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+        Intent().setComponent(ComponentName("com.vivo.abe", "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity")),
+    )
+    AutoStartMaker.SAMSUNG -> listOf(
+        Intent("com.samsung.android.sm.ACTION_BATTERY"),
+        Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")),
+        Intent().setComponent(ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")),
+        Intent().setComponent(ComponentName("com.samsung.android.sm_cn", "com.samsung.android.sm.ui.battery.BatteryActivity")),
+    )
 }

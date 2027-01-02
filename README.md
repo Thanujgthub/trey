@@ -410,8 +410,10 @@ Some makers add rules of their own to Android:
 
 | Phone | What to do |
 |---|---|
-| realme, OnePlus, OPPO | The set-up, by cable or Wireless debugging, needs **Disable permission monitoring** in the developer options (newer versions: "Disable system optimisation"). The phone shows the switch and Trey goes on once it is on. Afterwards it can go off again. |
-| realme | Press **Auto launch** in Trey's settings on the phone and switch Trey on. Without it the system stops apps in the background. |
+| realme, OnePlus, OPPO | The set-up, by cable or Wireless debugging, needs **Disable permission monitoring** in the developer options (newer versions: "Disable system optimisation"). The phone shows the switch and Trey goes on once it is on. Afterwards it can go off again. Also press **Auto launch** in Trey's settings on the phone and switch Trey on, so the system does not stop it in the background. |
+| Xiaomi, Redmi, POCO | Press **Background autostart** in Trey's settings on the phone and turn it on. |
+| vivo, iQOO | Press **Autostart** in Trey's settings on the phone and allow Trey. |
+| Samsung | Press **Never sleeping apps** in Trey's settings on the phone to keep Trey out of sleeping apps (or set Battery to Unrestricted). |
 | Android 17 | "Nearby devices" must be allowed for Trey |
 | Other makers | If Trey stops in the background, allow it to run there in the battery settings, then tell us with a [phone report](https://github.com/Thanujgthub/trey/issues/new/choose) |
 

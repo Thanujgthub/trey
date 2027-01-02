@@ -134,8 +134,8 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                 if (health.mayRunInBackground) "Allowed" else "Not allowed",
                 if (health.mayRunInBackground) Modifier else Modifier.clickable { allowBackground(context) },
             )
-            if (hasAutoLaunch) {
-                Setting("Auto launch", "Lets Trey start by itself", Modifier.clickable { openAutoLaunch(context) })
+            autoStart?.let { spec ->
+                Setting(spec.title, spec.subtitle, Modifier.clickable { openAutoLaunch(context) })
             }
             Setting(
                 "Display over other apps",
