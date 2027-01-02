@@ -35,7 +35,7 @@ Raw file bytes follow certain frames on a pipe (section 7), never on a link.
 The laptop speaks first on every connection:
 
 ```json
-{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.5.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256","clipboard-pull"]}
+{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.5.1","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256","clipboard-pull"]}
 ```
 
 Optional `features` keeps `v:1` backward compatible with 1.2.x peers: an extension is enabled only when both sides advertise it on the current link. The laptop does so in `open`, the phone in `welcome`.
@@ -64,7 +64,7 @@ One per pair, kept open all the time. A new link from the same pin replaces the 
 Phone answers `open` with:
 
 ```json
-{"t":"welcome","v":1,"name":"Demo Phone","app":"1.5.0",
+{"t":"welcome","v":1,"name":"Demo Phone","app":"1.5.1",
  "battery":82,"charging":false,"photos":true,"port":28739,
  "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"],
  "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256","clipboard-pull"],
@@ -199,7 +199,7 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 The owner compares one six digit number on both screens. No typing, no camera.
 
 ```
-L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.5.0","commit":"<base64 SHA-256 of nonceL>"}
+L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.5.1","commit":"<base64 SHA-256 of nonceL>"}
 P  {"t":"pair","name":"Demo Phone","nonce":"<base64 nonceP>"}
 L  {"t":"pair","nonce":"<base64 nonceL>"}        phone checks it against commit, closes if wrong
    both show the code

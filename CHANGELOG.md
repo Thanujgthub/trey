@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 (2027-01-02)
 
 ### Added
 - Android: edge bar support in landscape on tablets and unfolded foldables (`>= 600 dp` shorter side), kept on the main display with left and right system-bar and cutout insets, fixed-dp `Left`/`Right` drag thresholds (`160 dp` closed handle, `140 dp` open header), full safe height in landscape, and a scrollable middle section between the fixed header and `Clipboard` / `Files` buttons. Phones in landscape explain `"Turn the phone upright to open the bar"` when opened from the tile or notification.
@@ -14,8 +14,10 @@
 - Windows: links (`Open on laptop`) and one-time codes arrive from every connected device (labeled with that device's name when two or more are paired), while camera-roll photos, screenshots and the bar list follow the selected device.
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.
 - CI & Release: pinned every external GitHub Action in `ci.yml` and `release.yml` to its verified 40-character commit SHA, and restructured `release.yml` into isolated `build` (no secrets), `sign` (`release` environment, `apksigner` with certificate SHA-256 verification and no repository script or Gradle execution) and `publish` (`contents: write`, draft release) jobs.
+- Windows and Android versions are both `1.5.1` (Android `versionCode` `9`).
 
 ### Fixed
+- Windows: phone set-up waits up to ~15 seconds for slow permission checks, retries transient ADB failures once, checks the device list twice before reporting a device gone, and logs failed set-up parts in fixed words without serials or names.
 - Windows: persisted each pairing's Windows CNG key name in `identity.key` beside `identity.cer` (migrating existing folder-named keys in place), so moving or renaming Trey's folder keeps pairings intact and copied folders do not collide.
 - Windows: camera-roll photos and videos saved on the laptop are marked with `Zone.Identifier` (`ZoneId=3`) and given a safe photo or video file extension matching their media type.
 - Windows: closing the main window now unsubscribes `SettingsView` from `TreyHub.DevicesChanged`.

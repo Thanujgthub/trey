@@ -21,8 +21,8 @@ No account, no cloud, no telemetry. The originals cross: nothing is shrunk unles
 <a href="https://github.com/Thanujgthub/trey/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Thanujgthub/trey/ci.yml?branch=main&amp;style=flat-square&amp;label=ci" /></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-f4c430?style=flat-square" /></a>
 
-<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.5.0"><img alt="Download v1.5.0" src="https://img.shields.io/badge/Download%20v1.5.0-16A765?style=for-the-badge" height="40" /></a>
-<a href="https://github.com/Thanujgthub/trey/releases/download/v1.5.0/Trey-Explainer.mp4"><img alt="Watch 2-min walkthrough" src="https://img.shields.io/badge/Watch%202--min%20walkthrough-0f172a?style=for-the-badge" height="40" /></a>
+<a href="https://github.com/Thanujgthub/trey/releases/tag/v1.5.1"><img alt="Download v1.5.1" src="https://img.shields.io/badge/Download%20v1.5.1-16A765?style=for-the-badge" height="40" /></a>
+<a href="https://github.com/Thanujgthub/trey/releases/download/v1.5.1/Trey-Explainer.mp4"><img alt="Watch 2-min walkthrough" src="https://img.shields.io/badge/Watch%202--min%20walkthrough-0f172a?style=for-the-badge" height="40" /></a>
 <a href="#get-started"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-0f172a?style=for-the-badge" height="40" /></a>
 <a href="docs/PROTOCOL.md"><img alt="Wire protocol" src="https://img.shields.io/badge/Wire%20protocol-0f172a?style=for-the-badge" height="40" /></a>
 
@@ -44,13 +44,20 @@ A photo you just took is already on the laptop's bar. Drag it out into the windo
 - **Your devices find each other.** You pair each phone once by comparing a six digit number. After that they connect by themselves.
 - **It stays out of the way.** The bar makes itself tiny in front of a maximized window and hides in full screen.
 
-### New in 1.5.0
+### New in 1.5.1
+
+- **The phone's bar on tablets, in landscape too.** It opens upright and sideways on tablets and unfolded foldables, and its middle scrolls between the fixed header and the **Clipboard** and **Files** buttons.
+- **Clear with several devices.** With two or more paired, dropping and sending name their target (`To <device>`), and links and one-time codes arrive from every connected device. Each newly paired further device gets a readable `Received\<device name>` folder.
+- **Wireless set-up cleans up after itself.** Trey disconnects `adb` when it is done, reminds you to switch **Wireless debugging** off, and warns when the phone's security patch is older than `2026-05-01`.
+- **Copying back in one tap after a restart.** Tap **Paused by Android. Tap to allow again** and allow the one-time access, without a cable or debugging.
+- **Autostart help for more phones.** Trey names the setting to switch on for Xiaomi, Redmi, POCO, vivo, iQOO and Samsung, beside realme, OPPO and OnePlus.
+
+And from 1.5:
 
 - **Several phones at once.** Every paired phone keeps its own connection, settings and folders. Switch with **Phones • \<Name\> ▾** in the laptop's settings; the others stay connected.
 - **A clipboard across phones.** What you copy on one phone reaches the laptop and every other phone you enabled, once and without loops. Private copies and quiet phones are left out.
 - **Set up with or without a cable.** USB debugging or Android's Wireless debugging: both install Trey on the phone and allow what it needs.
-- **Dark glass.** Tinted surfaces with a fine bright rim and opaque text, and solid ones where contrast or memory asks for it.
-- **Motion tuned for 120 Hz.** The laptop's bar opens after 90 ms. The phone's bar grows out of its edge with its content, in one movement.
+- **Dark glass, tuned for 120 Hz.** Tinted surfaces with a fine bright rim and opaque text, and solid ones where contrast or memory asks for it. The laptop's bar opens after 90 ms, and the phone's bar grows out of its edge with its content.
 
 Since 1.4, every file is also [checked end to end](#1-the-laptop-bar), and the phone's bar [leaves the Back swipe alone](#4-the-bar-at-the-phones-edge).
 
@@ -120,7 +127,7 @@ The window shows all photos of the selected phone, not only the newest. Drop any
 | `Alt+Shift+T` | Opens the bar |
 | `Ctrl+V` in any app (optional) | Fetches a new copy from the selected phone first, if there is one, then pastes |
 
-**Fetch phone clipboard with Ctrl+V** is an **optional** switch (off by default). It requires **Copy on phone, paste here** and **Shortcuts in every app** enabled, Trey 1.5.0 on the phone set up with USB or Wireless debugging, and clipboard sharing enabled for that phone. It does not ask the phone within 5 s of a copy on the laptop, never brings back a clip the two already exchanged (the last 16), pastes copied files as always, and leaves elevated/admin windows untouched.
+**Fetch phone clipboard with Ctrl+V** is an **optional** switch (off by default). It requires **Copy on phone, paste here** and **Shortcuts in every app** enabled, Trey 1.5.0 or newer on the phone set up with USB or Wireless debugging, and clipboard sharing enabled for that phone. It does not ask the phone within 5 s of a copy on the laptop, never brings back a clip the two already exchanged (the last 16), pastes copied files as always, and leaves elevated/admin windows untouched.
 
 ### 4. The bar at the phone's edge
 
@@ -188,12 +195,12 @@ You need a laptop with Windows 11 and a phone with Android 10 or newer. To set i
 
 ### Option A: the ready-made release
 
-**1. Laptop.** Download `Trey-v1.5.0-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.5.0). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
+**1. Laptop.** Download `Trey-v1.5.1-win-x64.zip` from the [release page](https://github.com/Thanujgthub/trey/releases/tag/v1.5.1). It brings its own .NET, so there is nothing else to install. Extract it to a folder of your choice, so that you have for example `C:\Tools\Trey\Trey.exe`, and run `Trey.exe`. A small black bar appears at the top of the screen and starts with Windows from then on.
 
 `Trey.exe` is not signed, so SmartScreen warns about it. Compare the download with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\Trey-v1.5.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Trey-v1.5.1-win-x64.zip -Algorithm SHA256
 ```
 
 **2. `adb`, for the set-up.** Both ways of step 3 use it. `adb.exe` comes from Google and is **not** in the ZIP. Trey uses the first one it finds:
@@ -240,7 +247,7 @@ There are two APKs of the same version. **Set up** picks the right one for you, 
 
 | | Set up (`release`) | Manual (`hand`) |
 |---|---|---|
-| File on the release page | `Trey-v1.5.0-cable-release.apk`, also in the ZIP | `Trey-v1.5.0-hand.apk` |
+| File on the release page | `Trey-v1.5.1-cable-release.apk`, also in the ZIP | `Trey-v1.5.1-hand.apk` |
 | How it gets on the phone | **Set up** installs it from `phone\Trey.apk` in the ZIP | You copy it to the phone and tap it |
 | Needs `adb` | Yes, with USB debugging or Wireless debugging, once | No |
 | Photos, files, folders, links, notes, scans | Yes | Yes |
@@ -422,7 +429,7 @@ Some makers add rules of their own to Android:
 | "Looking for it" for longer than a minute | Are both on the same Wi-Fi? Guest networks often keep devices apart: use the phone's hotspot or the cable. |
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same release. |
-| "Paused by Android. Tap to allow again" / copies don't arrive after reboot | Android pauses the one-time log access at every restart. Tap `"Paused by Android. Tap to allow again"` on Trey's ongoing notification or under **Copy here, paste on the laptop** in Trey's phone settings and press **Allow one-time access** (no cable or debugging needed), or tap **Clipboard** on the phone for a single copy. `Ctrl+V` on the laptop (when **Fetch phone clipboard with Ctrl+V** is enabled) can also fetch it from a phone set up with Trey 1.5.0. |
+| "Paused by Android. Tap to allow again" / copies don't arrive after reboot | Android pauses the one-time log access at every restart. Tap `"Paused by Android. Tap to allow again"` on Trey's ongoing notification or under **Copy here, paste on the laptop** in Trey's phone settings and press **Allow one-time access** (no cable or debugging needed), or tap **Clipboard** on the phone for a single copy. `Ctrl+V` on the laptop (when **Fetch phone clipboard with Ctrl+V** is enabled) can also fetch it from a phone set up with Trey 1.5.0 or newer. |
 | "Needs Set up on the laptop" | Press **Set up** in Trey's window. USB debugging and Wireless debugging both work for it. |
 | "Phone is offline" in the set-up | Plug the cable in again, or switch Wireless debugging off and on and press **Connect** again |
 | Wireless debugging pairs but does not connect | Use the port from the main Wireless debugging page, not the one from the pairing dialog. See step 3 of [Option A](#option-a-the-ready-made-release). |

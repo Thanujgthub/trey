@@ -14,7 +14,7 @@ var received = Path.GetFullPath(After("--out") ?? Path.Combine(data, "received")
 var sayYes = args.Contains("--yes");
 Console.OutputEncoding = Console.InputEncoding = new UTF8Encoding(false);
 
-await using var trey = new TreyEngine(new TreyOptions(data, After("--name") ?? "FAKE-LAPTOP", "1.5.0", received)
+await using var trey = new TreyEngine(new TreyOptions(data, After("--name") ?? "FAKE-LAPTOP", "1.5.1", received)
 {
     OnlyEndpoints = After("--only") is { } only ? [IPEndPoint.Parse(only)] : null,
     PhoneApk = After("--apk"),
