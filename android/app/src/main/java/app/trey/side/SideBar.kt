@@ -22,6 +22,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
+import android.widget.Toast
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.ContextCompat
 import app.trey.BarItem
@@ -33,6 +34,7 @@ import app.trey.LiveBar
 import app.trey.R
 import app.trey.Side
 import app.trey.TreyBar
+import app.trey.core.EdgeBarLayout
 import app.trey.ui.Thumbs
 import app.trey.ui.allowed
 import app.trey.ui.capture
@@ -88,6 +90,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         started = System.currentTimeMillis()
         things.clear()
         window = windowContext()
+        lastConfig = snapshot(window.resources.configuration)
         window.registerComponentCallbacks(configuration)
         // Exported: "unlocked" comes from the system's screens, not the system itself. Only the system may send these.
         // From Android 12 on, that is: before, another app could at most close the open bar.
@@ -106,6 +109,11 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
                     @OptIn(ExperimentalCoroutinesApi::class)
                     live.openAsk.resetReplayCache()
                     if (SystemClock.uptimeMillis() - at > STALE) return@collect
+                    val (width, height) = screenSize
+                    if (!EdgeBarLayout.canShowEdgeBar(width, height, window.resources.displayMetrics.density)) {
+                        Toast.makeText(context, "Turn the phone upright to open the bar", Toast.LENGTH_SHORT).show()
+                        return@collect
+                    }
                     // The shade or a screen of Trey may still be going. Where the bar stays away, it does not open either.
                     withTimeoutOrNull(2000) {
                         while (handle?.isAttachedToWindow != true || fullScreen || bar.sideAway.value) delay(30)
@@ -214,10 +222,73 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             (32 * density).toInt() to (48 * density).toInt()
         }
 
+    /** Room taken by system bars or display cutouts on the left and right edges. */
+    private val safeSides: Pair<Int, Int>
+        get() = if (Build.VERSION.SDK_INT >= 30) {
+            val insets = wm.maximumWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            insets.left to insets.right
+        } else {
+            0 to 0
+        }
+
+    private fun safeX(onRight: Boolean = right): Int =
+        safeSides.let { (left, rightInset) -> if (onRight) rightInset else left }
+
     // Whether it shows
+
+    private var lastConfig: ConfigSnapshot? = null
+
+    private fun rotation(): Int = if (Build.VERSION.SDK_INT >= 30) {
+        window.display?.rotation ?: 0
+    } else {
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.rotation
+    }
+
+    private data class ConfigSnapshot(
+        val screenWidthDp: Int,
+        val screenHeightDp: Int,
+        val densityDpi: Int,
+        val orientation: Int,
+        val fontScale: Float,
+        val uiModeNight: Int,
+        val rotation: Int,
+        val safe: Pair<Int, Int>,
+        val safeSides: Pair<Int, Int>,
+    ) {
+        fun layoutChanged(other: ConfigSnapshot) =
+            screenWidthDp != other.screenWidthDp ||
+                screenHeightDp != other.screenHeightDp ||
+                densityDpi != other.densityDpi ||
+                orientation != other.orientation ||
+                fontScale != other.fontScale ||
+                rotation != other.rotation ||
+                safe != other.safe ||
+                safeSides != other.safeSides
+    }
+
+    private fun snapshot(config: Configuration) = ConfigSnapshot(
+        screenWidthDp = config.screenWidthDp,
+        screenHeightDp = config.screenHeightDp,
+        densityDpi = config.densityDpi,
+        orientation = config.orientation,
+        fontScale = config.fontScale,
+        uiModeNight = config.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+        rotation = rotation(),
+        safe = safe,
+        safeSides = safeSides,
+    )
 
     private val configuration = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
+            val prev = lastConfig
+            val next = snapshot(newConfig)
+            lastConfig = next
+            if (prev != null && !prev.layoutChanged(next)) {
+                if (prev.uiModeNight != next.uiModeNight) handle?.invalidate()
+                return
+            }
             ownDrag = false
             panel?.dragEnded()
             panel?.closeNow()
@@ -235,7 +306,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private fun evaluate() {
         val (width, height) = screenSize
         val wanted = bar.prefs.value.sideBar && bar.health.value.mayDraw && !bar.sideAway.value &&
-            bar.link.value != LinkState.Unpaired && width < height
+            bar.link.value != LinkState.Unpaired &&
+            EdgeBarLayout.canShowEdgeBar(width, height, window.resources.displayMetrics.density)
         if (!wanted) return remove()
         if (handle == null) add() else {
             handle?.size = bar.prefs.value.sideSize
@@ -311,6 +383,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     ).apply {
         title = "Trey bar"
         gravity = Gravity.TOP or if (right) Gravity.RIGHT else Gravity.LEFT
+        x = safeX(right)
         if (Build.VERSION.SDK_INT >= 30) {
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -358,15 +431,17 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             val view = handle ?: return
             if (fullScreen) return
             val y = (centre - height / 2f).toInt()
+            val x = safeX(this@SideBar.right)
             val gravity = Gravity.TOP or if (this@SideBar.right) Gravity.RIGHT else Gravity.LEFT
             val flags = if (touchable) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
             // Android 12 drops touches that go through a window more solid than 0.8, even one of a single pixel.
             val alpha = if (!touchable) 0f else 1f
-            if (params.width == width && params.height == height && params.y == y && params.gravity == gravity && params.flags == flags && params.alpha == alpha) return
+            if (params.width == width && params.height == height && params.x == x && params.y == y && params.gravity == gravity && params.flags == flags && params.alpha == alpha) return
             params.flags = flags
             params.alpha = alpha
             params.width = width
             params.height = height
+            params.x = x
             params.y = y
             params.gravity = gravity
             runCatching { wm.updateViewLayout(view, params) }
@@ -431,11 +506,25 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             val before = this@SideBar.right
             heldAt = centre
             val width = screenSize.first
-            // Not at the middle: it must not flutter between the edges there.
-            heldSide = when {
-                x > width * 0.6f -> Side.Right
-                x < width * 0.4f -> Side.Left
-                else -> heldSide ?: bar.prefs.value.side
+            val (safeLeft, safeRight) = safeSides
+            val flip = EdgeBarLayout.closedSideFlipPx(width, window.resources.displayMetrics.density)
+            val revert = flip * 0.75f
+            val startRight = bar.prefs.value.side == Side.Right
+            // Flip once the finger travels past the edge threshold, with hysteresis so it does not flutter there.
+            heldSide = if (startRight) {
+                val inward = (width - safeRight) - x
+                when {
+                    inward > flip -> Side.Left
+                    inward < revert -> Side.Right
+                    else -> heldSide ?: Side.Right
+                }
+            } else {
+                val inward = x - safeLeft
+                when {
+                    inward > flip -> Side.Right
+                    inward < revert -> Side.Left
+                    else -> heldSide ?: Side.Left
+                }
             }
             if (this@SideBar.right == before) handle?.reposition() else handle?.settle()
         }
@@ -512,6 +601,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         override val shape get() = handle?.shape ?: rest(bar.prefs.value.sideSize)
         override val screenHeight get() = screenSize.second
         override val safe get() = this@SideBar.safe
+        override val safeSides get() = this@SideBar.safeSides
         override val floor get() = this@SideBar.floor
         override fun panelCentre(panelHeightPx: Int) = this@SideBar.panelCentre(panelHeightPx)
 

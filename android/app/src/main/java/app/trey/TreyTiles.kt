@@ -3,10 +3,16 @@ package app.trey
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.WindowManager
+import android.widget.Toast
+import app.trey.core.EdgeBarLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +87,22 @@ class EdgeBarTile : ToggleTile() {
         live.peer() != null && prefs.sideBar && !hidden && !live.quiet && can.mayDraw
     }
 
+    private fun canShowOnThisScreen(): Boolean {
+        val (width, height, density) = if (Build.VERSION.SDK_INT >= 30) {
+            val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            val displayContext = if (display != null) createDisplayContext(display) else this
+            val bounds = displayContext.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            Triple(bounds.width(), bounds.height(), displayContext.resources.displayMetrics.density)
+        } else {
+            val wm = getSystemService(WindowManager::class.java)
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            Triple(metrics.widthPixels, metrics.heightPixels, resources.displayMetrics.density)
+        }
+        return EdgeBarLayout.canShowEdgeBar(width, height, density)
+    }
+
     override fun onClick() {
         super.onClick()
         val prefs = live.prefs.value
@@ -90,6 +112,11 @@ class EdgeBarTile : ToggleTile() {
         val quiet = live.quiet
         if (quiet) live.setQuiet(0)
         if (paired && may && prefs.sideBar && prefs.autoHideSide && !live.sideHidden.value) {
+            if (!canShowOnThisScreen()) {
+                if (quiet) live.startLink()
+                Toast.makeText(applicationContext, "Turn the phone upright to open the bar", Toast.LENGTH_SHORT).show()
+                return
+            }
             // There is nothing at the edge to tap: the tile opens the bar.
             show(MainActivity.openPanel(this))
             return
@@ -100,6 +127,10 @@ class EdgeBarTile : ToggleTile() {
         // The bar lives in the service, which may not run.
         live.startLink()
         // Trey's own screen asks for the laptop and the permission.
-        if (!paired || !may) show(Intent(this, MainActivity::class.java))
+        if (!paired || !may) {
+            show(Intent(this, MainActivity::class.java))
+        } else if (show && !canShowOnThisScreen()) {
+            Toast.makeText(applicationContext, "Turn the phone upright to open the bar", Toast.LENGTH_SHORT).show()
+        }
     }
 }

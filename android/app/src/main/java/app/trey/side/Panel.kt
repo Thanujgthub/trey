@@ -64,6 +64,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.trey.TreyBar
+import app.trey.core.EdgeBarLayout
 import app.trey.ui.Black
 import app.trey.ui.GlassRimArgb
 import app.trey.ui.GlassTintArgb
@@ -82,7 +83,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private const val WIDE = 304f
+internal const val PANEL_WIDTH_DP = 304f
 
 /** The second tap of somebody used to two is not one on or beside the open bar. */
 private const val SECOND_TAP = 350L
@@ -102,6 +103,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val screenHeight: Int
         val screenWidth: Int
         val safe: Pair<Int, Int>
+        val safeSides: Pair<Int, Int>
 
         /** Pixels from the top of the screen to where the navigation bar or the keyboard begins. */
         val floor: Int
@@ -253,7 +255,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         from = host.shape
         val (above, below) = host.safe
         this.above = above
-        val params = host.layout(((WIDE + 4) * density).roundToInt(), host.screenHeight - above - below)
+        val params = host.layout(((PANEL_WIDTH_DP + 4) * density).roundToInt(), host.screenHeight - above - below)
         params.y = above
         // It makes room for the keyboard itself.
         params.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_NOTHING
@@ -322,12 +324,15 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         top = next
     }
 
+    private fun safeX(onRight: Boolean) = host.safeSides.let { (left, rightInset) -> if (onRight) rightInset else left }
+
     @SuppressLint("RtlHardcoded")
     private fun turn(onRight: Boolean) {
         if (right == onRight) return
         right = onRight
         val params = params ?: return
         params.gravity = Gravity.TOP or if (onRight) Gravity.RIGHT else Gravity.LEFT
+        params.x = safeX(onRight)
         if (added) runCatching { wm.updateViewLayout(view, params) }
     }
 
@@ -557,7 +562,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
             MotionEvent.ACTION_MOVE -> {
                 if (!carried && hypot(dx, dy) < ViewConfiguration.get(context).scaledTouchSlop) return true
                 carried = true
-                val far = host.screenWidth * 0.35f
+                val far = EdgeBarLayout.openSideFlipPx(host.screenWidth, density)
                 carryTo(downTop + dy.toInt(), if (downRight) dx > -far else dx > far)
             }
             MotionEvent.ACTION_UP -> {
@@ -581,7 +586,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     }
 
     /** The black as it is drawn now, in dp. */
-    private fun black() = from.towards(Shape(WIDE, height / density - 24, 28f, 12f), open.value.coerceAtLeast(0f))
+    private fun black() = from.towards(Shape(PANEL_WIDTH_DP, height / density - 24, 28f, 12f), open.value.coerceAtLeast(0f))
 
     /** Its middle, in pixels from the window's top: from where the handle is to the middle of the content. */
     private fun middle(): Float {
@@ -701,7 +706,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                     ) { _, by ->
                         if (!isOpen) return@detectHorizontalDragGestures
                         pulled = (pulled + if (right) by else -by).coerceAtLeast(0f)
-                        pull((1 - pulled / (WIDE * density)).coerceIn(0f, 1f))
+                        pull((1 - pulled / (PANEL_WIDTH_DP * density)).coerceIn(0f, 1f))
                     }
                 },
         ) {
@@ -711,7 +716,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                     Modifier
                         .align(if (right) androidx.compose.ui.AbsoluteAlignment.TopRight else androidx.compose.ui.AbsoluteAlignment.TopLeft)
                         .offset { IntOffset(0, top - above) }
-                        .width(WIDE.dp)
+                        .width(PANEL_WIDTH_DP.dp)
                         .heightIn(max = most)
                         .onSizeChanged { measured(it.height) }
                         .graphicsLayer {

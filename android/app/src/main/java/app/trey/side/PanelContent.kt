@@ -467,7 +467,7 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
             .graphicsLayer {
                 val t = leave.value
                 translationY = -10.dp.toPx() * minOf(1f, t * 4)
-                translationX = (if (right) (WIDTH.dp.toPx() - x[0]) else -(x[0] + size.width)) * t
+                translationX = (if (right) (PANEL_WIDTH_DP.dp.toPx() - x[0]) else -(x[0] + size.width)) * t
                 scaleX = 1f - 0.28f * t
                 scaleY = scaleX
                 alpha = back.value
@@ -519,8 +519,6 @@ private fun Tile(shot: Shot, item: BarItem?, right: Boolean, drag: (Shot, androi
         if (item != null) Badge(item)
     }
 }
-
-private const val WIDTH = 304
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

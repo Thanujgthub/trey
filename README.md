@@ -137,9 +137,10 @@ The same bar rests on the side of the phone, over every app.
 
 **Out of the way of Android's Back swipe, since 1.4.1**
 
-- **Upper-left safe berth.** It starts at 22% of the height, above where the thumb's Back swipe arcs, in a slim 14 dp strip tight to the bezel. Phones that still had it in the old place are moved once.
-- **One tap opens it.** `Double-tap to open` and `Swipe to open` are there if you prefer them. Hold it for 400 ms to move it up, down or to the other side.
+- **Upper-left safe berth.** It starts at 22% of the height, above where the thumb's Back swipe arcs, in a slim 14 dp strip tight to the bezel (respecting left and right system-bar and cutout insets). Phones that still had it in the old place are moved once.
+- **One tap opens it.** `Double-tap to open` and `Swipe to open` are there if you prefer them. Hold it for 400 ms to move it up, down or to the other side (capped at `160 dp` of inward travel for the handle and `140 dp` for the open header, so wide screens flip sides easily).
 - **Thumb-height bloom.** The open bar blooms around 60% of the height, within reach of the thumb. Drag its header to move the open bar's vertical height; the resting handle keeps its own vertical height and is never pulled into the Back zone. Dragging the header across to the other side flips `Left`/`Right` and updates the edge.
+- **Tablets and foldables in landscape.** Devices whose shorter side is `>= 600 dp` keep the edge bar in landscape too, on the main display. Phones (`< 600 dp` shorter side) hide it in landscape and say `"Turn the phone upright to open the bar"` if you ask for it from the tile or notification.
 - **Back closes it.** The Back gesture or button closes an open bar instead of leaving the app.
 - **Auto-hide until needed (Ghost Mode).** At rest the bar is an invisible `1×1 px` window that cannot be touched (nothing is drawn at the edge). It wakes when you drag something, when something arrives, from the `Trey Edge Bar` tile, or from **Open bar** in the notification.
 
@@ -151,7 +152,7 @@ Flick it outward to hide it for ten minutes.
 - **Send folder.** Pick a folder on the phone and it arrives on the laptop as one ZIP, packed as a stream so that memory stays small.
 - **From any app.** Share, then Trey.
 
-The bar goes away over payment and bank apps, in full screen and in landscape. If it ever stays over one of your bank apps, that app is not on Trey's list yet: please [report it](https://github.com/Thanujgthub/trey/issues/new/choose).
+The bar stays on the main display and goes away over payment and bank apps, in full screen, and in landscape on phones (`< 600 dp` shorter side). If it ever stays over one of your bank apps, that app is not on Trey's list yet: please [report it](https://github.com/Thanujgthub/trey/issues/new/choose).
 
 ### 5. Codes and quiet
 
@@ -427,7 +428,7 @@ Some makers add rules of their own to Android:
 | "The cable needs adb from Google" | See step 2 of [Option A](#option-a-the-ready-made-release) |
 | "App was denied access" on the phone | Android does that to an app that came as a file. Press **App info** on Trey's card, the three dots at the top, **Allow restricted settings**, then **Allow** on the card. |
 | "Trey pasted from your clipboard" at every copy | That is Android telling you that it works. Search the phone's settings for "clipboard access" to switch it off. |
-| The bar is not at the phone's edge | A payment app, full screen or landscape is in front, or it is hidden: press **Show the bar** in the notification (**Open bar** while `Auto-hide until needed` is on) |
+| The bar is not at the phone's edge | A payment app, full screen, or landscape on a phone (`< 600 dp` shorter side; tablets keep the bar in landscape on the main display, while phones say `"Turn the phone upright to open the bar"`) is in front, or it is hidden: press **Show the bar** in the notification (**Open bar** while `Auto-hide until needed` is on) |
 | It stopped after months in which you never opened Trey on the phone | Android put it to sleep. Open it, and switch off "Manage app if unused" in the phone's settings for Trey. |
 
 Not in the same place? With [Tailscale](https://tailscale.com) on your devices Trey works there, too.
