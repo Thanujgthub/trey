@@ -52,7 +52,12 @@ internal static class Names
     static readonly Dictionary<string, string> Mimes = new(StringComparer.OrdinalIgnoreCase)
     {
         [".jpg"] = "image/jpeg", [".jpeg"] = "image/jpeg", [".png"] = "image/png", [".gif"] = "image/gif", [".webp"] = "image/webp",
-        [".heic"] = "image/heic", [".bmp"] = "image/bmp", [".mp4"] = "video/mp4", [".mov"] = "video/quicktime", [".mkv"] = "video/x-matroska",
+        [".heic"] = "image/heic", [".heif"] = "image/heif", [".avif"] = "image/avif", [".bmp"] = "image/bmp",
+        [".dng"] = "image/x-adobe-dng", [".tif"] = "image/tiff", [".tiff"] = "image/tiff", [".3gp"] = "video/3gpp", [".m4v"] = "video/x-m4v", [".mp4"] = "video/mp4", [".mov"] = "video/quicktime", [".mkv"] = "video/x-matroska",
+        // After .jpg: the first ending of a kind is the one a file without any gets.
+        [".jfif"] = "image/jpeg", [".arw"] = "image/x-sony-arw", [".cr2"] = "image/x-canon-cr2", [".cr3"] = "image/x-canon-cr3", [".nef"] = "image/x-nikon-nef",
+        [".raf"] = "image/x-fuji-raf", [".orf"] = "image/x-olympus-orf", [".rw2"] = "image/x-panasonic-rw2",
+        [".mpg"] = "video/mpeg", [".mpeg"] = "video/mpeg", [".3g2"] = "video/3gpp2", [".mts"] = "video/mp2t", [".m2ts"] = "video/mp2t", [".wmv"] = "video/x-ms-wmv",
         [".webm"] = "video/webm", [".avi"] = "video/x-msvideo", [".mp3"] = "audio/mpeg", [".m4a"] = "audio/mp4", [".wav"] = "audio/wav",
         [".flac"] = "audio/flac", [".ogg"] = "audio/ogg", [".pdf"] = "application/pdf", [".txt"] = "text/plain", [".zip"] = "application/zip",
         [".apk"] = "application/vnd.android.package-archive",
@@ -62,6 +67,16 @@ internal static class Names
     };
 
     public static string Mime(string name) => Mimes.GetValueOrDefault(Path.GetExtension(name), "application/octet-stream");
+
+    /// <summary>A phone's photo or video keeps no name that Windows would take for something else.</summary>
+    public static string MediaName(string name, string mime)
+    {
+        var clean = Clean(name);
+        if (Kind(Mime(clean)) is ItemKind.Photo or ItemKind.Video) return clean;
+        var ext = Mimes.FirstOrDefault(m => m.Value.Equals(mime, StringComparison.OrdinalIgnoreCase) && Kind(m.Value) is ItemKind.Photo or ItemKind.Video).Key
+            ?? (Kind(mime) == ItemKind.Video ? ".mp4" : ".jpg");
+        return Clean(clean + ext);
+    }
 
     public static ItemKind Kind(string mime) => mime.Split('/')[0] switch
     {

@@ -234,7 +234,11 @@ internal sealed class Shots(TreyEngine engine)
         {
             if (CacheKey(shot) != key) throw new OperationCanceledException();
             if (Already(shot, key) is { } other) return other;
-            var target = Names.MoveInto(cached, engine.Settings.ReceivedFolder, shot.Name);
+            // It may have been loaded by a version that did not mark it. Writing the mark moves the time.
+            var written = File.GetLastWriteTimeUtc(cached);
+            Names.Mark(cached);
+            File.SetLastWriteTimeUtc(cached, written);
+            var target = Names.MoveInto(cached, engine.Settings.ReceivedFolder, Names.MediaName(shot.Name, shot.Mime));
             engine.ItemList.Keep(key, target);
             engine.ItemList.Add(new Entry
             {

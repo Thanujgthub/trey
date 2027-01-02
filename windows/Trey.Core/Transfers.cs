@@ -669,6 +669,8 @@ internal sealed class Transfers(TreyEngine engine)
         job.Cancel.Token.ThrowIfCancellationRequested();
         try
         {
+            // Before the time is set: writing the mark would move it.
+            Names.Mark(partial);
             if (fetch.Mtime > 0) File.SetLastWriteTimeUtc(partial, DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(fetch.Mtime, 253402300799999)).UtcDateTime);
             File.Move(partial, fetch.Path, true);
         }

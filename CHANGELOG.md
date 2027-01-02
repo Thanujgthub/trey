@@ -13,6 +13,9 @@
 - Windows: links (`Open on laptop`) and one-time codes arrive from every connected device (labeled with that device's name when two or more are paired), while camera-roll photos, screenshots and the bar list follow the selected device.
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.
 
+### Fixed
+- Windows: camera-roll photos and videos saved on the laptop are marked with `Zone.Identifier` (`ZoneId=3`) and given a safe photo or video file extension matching their media type.
+
 ## 1.5.0 (2027-01-02)
 
 ### Added
