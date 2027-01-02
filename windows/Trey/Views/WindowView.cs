@@ -193,6 +193,7 @@ sealed class WindowView : UserControl, IShow
         Trey.SettingsChanged -= PhoneChanged;
         Trey.ClipsChanged -= Changed;
         Trey.Setup.Changed -= SetupChanged;
+        settings.Close();
         WantSetup(false);
         minute.Stop();
         noted.Stop();

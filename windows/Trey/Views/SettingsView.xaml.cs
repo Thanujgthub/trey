@@ -13,6 +13,7 @@ public partial class SettingsView : UserControl
     readonly FrameworkElement phoneRow;
     readonly DispatcherTimer unsure = new() { Interval = TimeSpan.FromSeconds(3) };
     long asked;
+    Action? devicesChanged;
 
     internal SettingsView(IShow bar)
     {
@@ -29,7 +30,8 @@ public partial class SettingsView : UserControl
             var menu = new ContextMenu { PlacementTarget = Phones, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
             bar.Menu(Phones, menu, Fill);
             Phones.Click += (_, _) => { Fill(menu); menu.IsOpen = true; };
-            hub.DevicesChanged += () => { if (menu.IsOpen) Fill(menu); };
+            devicesChanged = () => { if (menu.IsOpen) Fill(menu); };
+            hub.DevicesChanged += devicesChanged;
 
             void Fill(ContextMenu list)
             {
@@ -124,6 +126,12 @@ public partial class SettingsView : UserControl
         var version = Ui.Text(Words.App(App.Version), 13, FontWeights.SemiBold);
         Row(Right, version, null, quit);
         Show();
+    }
+
+    /// <summary>For the window, which can go before the phones do.</summary>
+    internal void Close()
+    {
+        if (bar.Trey is TreyHub hub) hub.DevicesChanged -= devicesChanged;
     }
 
     static TextBlock Sub() => Ui.Text("", 11.5, FontWeights.Normal, "Ink2");
