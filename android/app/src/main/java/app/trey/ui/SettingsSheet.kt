@@ -73,12 +73,19 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val setup = "Needs Set up on the laptop once: press Set up in Trey."
+            val askCopying = prefs.clipboardToLaptop && health.copying == Copying.Ask
             val copying = when (health.copying) {
-                Copying.On, Copying.Ask -> null
+                Copying.On -> null
+                Copying.Ask -> "Paused by Android. Tap to allow again"
                 Copying.Late -> "Arrives when you leave the app you copied in."
                 Copying.Cable -> setup
             }
-            Toggle("Copy here, paste on the laptop", prefs.clipboardToLaptop, copying) { bar.update(prefs.copy(clipboardToLaptop = it)) }
+            Toggle(
+                "Copy here, paste on the laptop",
+                prefs.clipboardToLaptop,
+                copying,
+                onWhyClick = if (askCopying) { { bar.askCopying() } } else null,
+            ) { bar.update(prefs.copy(clipboardToLaptop = it)) }
             Toggle("Copy on the laptop, paste here", prefs.clipboardFromLaptop) { bar.update(prefs.copy(clipboardFromLaptop = it)) }
             Toggle("Save laptop pictures", prefs.saveLaptopPictures, "Pictures copied on the laptop go to Pictures/Trey.") {
                 bar.update(prefs.copy(saveLaptopPictures = it))
@@ -201,21 +208,39 @@ private fun <T : Enum<T>> Choice(all: List<T>, picked: T, pick: (T) -> Unit) =
     }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, why: String? = null, subtitle: String? = null, change: (Boolean) -> Unit) = Row(
-    Modifier
-        .fillMaxWidth()
-        .toggleable(on, role = Role.Switch, onValueChange = change)
-        .heightIn(min = 64.dp)
-        .padding(horizontal = 24.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
+private fun Toggle(
+    label: String,
+    on: Boolean,
+    why: String? = null,
+    subtitle: String? = null,
+    onWhyClick: (() -> Unit)? = null,
+    change: (Boolean) -> Unit,
 ) {
-    Column(Modifier.weight(1f).padding(end = 16.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Ink2)
-        // Only what is switched on can be missing something.
-        if (why != null && on) Text(why, style = MaterialTheme.typography.bodyMedium, color = Ink2)
+    val action = onWhyClick.takeIf { on && why != null }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (action == null) Modifier.toggleable(on, role = Role.Switch, onValueChange = change) else Modifier)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .then(if (action != null) Modifier.heightIn(min = 48.dp).clickable(onClick = action) else Modifier)
+                .padding(end = 16.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Ink2)
+            // Only what is switched on can be missing something.
+            if (why != null && on) {
+                Text(why, style = MaterialTheme.typography.bodyMedium, color = if (action != null) Ink else Ink2)
+            }
+        }
+        Switch(on, if (action != null) change else null)
     }
-    Switch(on, null)
 }
 
 @Composable

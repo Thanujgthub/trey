@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
     // Waits until this screen has the focus. HomeScreen closes what holds it.
     private val shortcut = MutableStateFlow<String?>(null)
     private val composeNote = MutableStateFlow(false)
+    private val askSignal = MutableStateFlow(0)
 
     // The set-up by cable starts Trey with `ask`: Android's question comes once this screen has the focus.
     private var ask = false
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         (application as TreyApp).live.startLink()
+        if (hasWindowFocus()) focused()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -96,7 +98,10 @@ class MainActivity : ComponentActivity() {
 
     /** [again]: Android starts this screen anew with the intent it once had. A shortcut was done then. */
     private fun wants(intent: Intent, again: Boolean = false) {
-        if (intent.getBooleanExtra("ask", false)) ask = true
+        if (!again && intent.getBooleanExtra("ask", false)) {
+            ask = true
+            askSignal.value += 1
+        }
         intent.removeExtra("ask")
         if (!again && intent.component?.className == SHORTCUTS) shortcut.value = intent.action
     }
@@ -143,6 +148,11 @@ class MainActivity : ComponentActivity() {
         if (live.ear.copying() == Copying.Ask) live.askCopying()
     }
 
+    private fun settingsClosed() {
+        if (!ask) return
+        window?.decorView?.post { if (hasWindowFocus()) focused() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // "auto, always dark" keeps the system's scrim behind a three-button bar, so it stays readable over photos.
         enableEdgeToEdge(
@@ -152,14 +162,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         shortcut.value = savedInstanceState?.getString("shortcut")
         composeNote.value = savedInstanceState?.getBoolean("composeNote") == true
+        ask = savedInstanceState?.getBoolean("ask") == true
+        if (ask) askSignal.value += 1
         wants(intent, again = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
         val bar = (application as TreyApp).bar
-        setContent { TreyTheme { TreyRoot(bar, composeNote, shortcut) } }
+        setContent { TreyTheme { TreyRoot(bar, composeNote, shortcut, askSignal, ::settingsClosed) } }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("shortcut", shortcut.value)
         outState.putBoolean("composeNote", composeNote.value)
+        outState.putBoolean("ask", ask)
     }
 }

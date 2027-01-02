@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -118,7 +119,13 @@ private enum class Asks { Ringing, Capture, Stay, Bar, Cable }
 private class Flight(val image: ImageBitmap?, val from: Offset, val side: Int)
 
 @Composable
-fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: StateFlow<String?>) {
+fun HomeScreen(
+    bar: TreyBar,
+    composeNote: MutableStateFlow<Boolean>,
+    shortcut: StateFlow<String?>,
+    ask: StateFlow<Int>,
+    onSettingsClosed: () -> Unit = {},
+) {
     val link by bar.link.collectAsStateWithLifecycle()
     val laptop by bar.laptop.collectAsStateWithLifecycle()
     val items by bar.items.collectAsStateWithLifecycle()
@@ -151,9 +158,11 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
     }
     BackHandler(composing) { composing = false }
     var settings by rememberSaveable { mutableStateOf(false) }
-    // The sheet is a window of its own: while it has the focus, no shortcut is done.
+    // The sheet is a window of its own: while it has the focus, no shortcut or ask is done.
     val pending by shortcut.collectAsStateWithLifecycle()
     LaunchedEffect(pending) { if (pending != null) settings = false }
+    val pendingAsk by ask.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingAsk) { if (pendingAsk > 0) settings = false }
 
     val capturing = remember(bar) { (bar as? LiveBar)?.captureAsk ?: MutableStateFlow<CaptureAsk?>(null) }
     val asked by capturing.collectAsStateWithLifecycle()
@@ -377,9 +386,14 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
         }
     }
 
-    if (settings) SettingsSheet(bar) {
-        settings = false
-        cardClosed = store.getBoolean(KEEP_ALIVE_CLOSED, false)
+    if (settings) {
+        SettingsSheet(bar) {
+            settings = false
+            cardClosed = store.getBoolean(KEEP_ALIVE_CLOSED, false)
+        }
+        DisposableEffect(Unit) {
+            onDispose { onSettingsClosed() }
+        }
     }
 }
 

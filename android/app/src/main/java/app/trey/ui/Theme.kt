@@ -168,13 +168,15 @@ fun TreyRoot(
     bar: TreyBar,
     composeNote: kotlinx.coroutines.flow.MutableStateFlow<Boolean>,
     shortcut: kotlinx.coroutines.flow.StateFlow<String?>,
+    ask: kotlinx.coroutines.flow.StateFlow<Int>,
+    onSettingsClosed: () -> Unit = {},
 ) {
     val link by bar.link.collectAsStateWithLifecycle()
     val pairing by bar.pairing.collectAsStateWithLifecycle()
     // While paired it is the same laptop asking again, after it has forgotten this phone.
     val transition = tween<Float>(if (reducedMotion()) 0 else 220, easing = FastOutSlowInEasing)
     Crossfade(link == LinkState.Unpaired || pairing is Pairing.Compare, animationSpec = transition, label = "root") { asked ->
-        if (asked) PairScreen(bar) else HomeScreen(bar, composeNote, shortcut)
+        if (asked) PairScreen(bar) else HomeScreen(bar, composeNote, shortcut, ask, onSettingsClosed)
     }
 }
 

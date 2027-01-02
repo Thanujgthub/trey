@@ -680,6 +680,11 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun sendClipboard(done: (String?) -> Unit) = ear.send(done)
 
     override fun askCopying() {
+        if (Looper.myLooper() != main.looper) {
+            main.post(::askCopying)
+            return
+        }
+        if (ear.copying() != Copying.Ask) return
         runCatching {
             context.startActivity(
                 Intent(context, AskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),

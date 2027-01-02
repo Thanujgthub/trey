@@ -228,7 +228,7 @@ Trey hands the code to `adb` over its standard input, never on a command line, a
 
 <img src="docs/assets/showcase-setup-pairing.png" alt="Set up on the laptop, and the same six digit number on the laptop and on the phone." width="1000" />
 
-**5. Copying.** The phone asks whether Trey may read the device logs: press **Allow one-time access**. That is how it notices that you copied something in another app. Android asks again after every restart of the phone; run **Set up** on the laptop again to allow it. Until then, one tap on **Clipboard** on the phone sends what you copied.
+**5. Copying.** The phone asks whether Trey may read the device logs: press **Allow one-time access**. That is how it notices that you copied something in another app. After a restart of the phone, Android pauses that one-time access and Trey quietly shows `"Paused by Android. Tap to allow again"` under **Copy here, paste on the laptop** in Settings and on the ongoing notification: one tap brings Android's prompt back without a cable or debugging. Until then, one tap on **Clipboard** on the phone still sends what you copied.
 
 **Switch Wireless debugging off right after wireless set-up** (Trey automatically runs `adb disconnect` for that address when set-up finishes). USB debugging can be switched off again too; Trey's own Wi-Fi connection uses neither. To clear every computer your phone has ever trusted for debugging, use **Revoke debugging authorizations** (and under **Wireless debugging**, forget paired computers) in **Developer options**.
 
@@ -420,7 +420,7 @@ Some makers add rules of their own to Android:
 | "Looking for it" for longer than a minute | Are both on the same Wi-Fi? Guest networks often keep devices apart: use the phone's hotspot or the cable. |
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same release. |
-| "Copying is off" / copies don't arrive after reboot | Android takes back the one-time log access at every restart. Run **Set up** on the laptop again to allow it, or tap **Clipboard** on the phone for a single copy. `Ctrl+V` on the laptop (when **Fetch phone clipboard with Ctrl+V** is enabled) can fetch it from a phone that was set up with Trey 1.5.0. |
+| "Paused by Android. Tap to allow again" / copies don't arrive after reboot | Android pauses the one-time log access at every restart. Tap `"Paused by Android. Tap to allow again"` on Trey's ongoing notification or under **Copy here, paste on the laptop** in Trey's phone settings and press **Allow one-time access** (no cable or debugging needed), or tap **Clipboard** on the phone for a single copy. `Ctrl+V` on the laptop (when **Fetch phone clipboard with Ctrl+V** is enabled) can also fetch it from a phone set up with Trey 1.5.0. |
 | "Needs Set up on the laptop" | Press **Set up** in Trey's window. USB debugging and Wireless debugging both work for it. |
 | "Phone is offline" in the set-up | Plug the cable in again, or switch Wireless debugging off and on and press **Connect** again |
 | Wireless debugging pairs but does not connect | Use the port from the main Wireless debugging page, not the one from the pairing dialog. See step 3 of [Option A](#option-a-the-ready-made-release). |
