@@ -67,7 +67,7 @@ public class EngineTests(ITestOutputHelper output)
         await Until(() => engine.Found.Count == 1);
         Assert.Equal("Test phone", engine.Found[0].Name);
         engine.Pair(engine.Found[0]);
-        await Until(() => engine.Pairing.Step == PairStep.Compare);
+        await Until(() => engine.Pairing.Step == PairStep.Compare && rig.Phone.Code is not null);
         Assert.Equal(engine.Pairing.Code, rig.Phone.Code);
         engine.AnswerPairing(true);
         await Until(() => engine.Pairing.Step == PairStep.Done && engine.Phone.State == LinkState.Connected);

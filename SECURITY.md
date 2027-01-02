@@ -19,7 +19,7 @@ Say which version, which phone and which APK, and how to reproduce it. Leave out
 - **Pairing.** The owner compares a six digit number on both screens (short authentication string). The laptop commits to its random nonce first, so a machine in the middle cannot search for a matching number. Do not confirm numbers that differ.
 - **No cloud.** No account, no server of ours, no telemetry. Your laptop and paired phones talk directly: over Wi-Fi, hotspot, USB, or a network you set up yourself such as Tailscale.
 - **Listening side.** Only the phone listens (TCP and UDP, port 28739 or the next free one up to 28747). Until the phone has accepted a laptop's pin it takes frames of at most 4 KiB. It keeps at most 16 connections that have said nothing yet, and closes each after 10 s.
-- **No `AccessibilityService`.** Trey does not use one. The set-up by cable can grant other sensitive permissions: reading the device log (to notice a copy and which app is in front), drawing over other apps, and, in the `release` APK, reading notifications.
+- **No `AccessibilityService`.** Trey does not use one. Set-up over USB cable or Android Wireless debugging can grant other sensitive permissions: reading the device log (to notice a copy and which app is in front), drawing over other apps, and, in the `release` APK, reading notifications. For Wireless debugging, the 6-digit pairing code is piped to `adb pair` over stdin (never command-line arguments, and never logged or saved), and wireless ADB is never treated as a USB cable lane.
 - **Local storage.** Each device's private key stays in the Windows key store (CNG, not exportable) or the Android Keystore. Additional paired phones keep isolated state under `data/phones/<id>` and `Received/<id>`, with clipboard sharing off by default until enabled (and private/secret copies stay between the original phone and Windows). Settings, history and thumbnails are **not** encrypted by Trey: anyone who can read your user account's files on the laptop can read them. Android backup is switched off for Trey.
 - **Forget.** `Forget` removes the pairing on both sides, and the laptop deletes the phone pictures it kept. If the other device is out of reach, press `Forget` on it, too. Files you received stay.
 
@@ -29,7 +29,7 @@ Full details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 | APK | What it is |
 |---|---|
-| `release` (cable) | What the set-up by cable installs. Has the notification listener, for one-time codes and call state. |
+| `release` (cable) | What set-up (by USB cable or Wireless debugging) installs. Has the notification listener, for one-time codes and call state. |
 | `hand` | For installing from a file manager. The notification listener is removed, so it cannot read notifications. |
 
 ## What is not signed

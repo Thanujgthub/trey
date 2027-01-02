@@ -123,6 +123,17 @@ internal sealed class ItemList
         Changed();
     }
 
+    /// <summary>Drops what belonged to a phone that is gone. Received files stay where they are.</summary>
+    public void Vacate()
+    {
+        lock (_gate)
+        {
+            foreach (var e in _entries.Where(e => e.Item.PeerPin is not null || e.Item.State == ItemState.Done).ToArray()) Drop(e);
+            _kept.Clear();
+        }
+        Changed();
+    }
+
     public void Pin(string id, bool pinned)
     {
         lock (_gate)

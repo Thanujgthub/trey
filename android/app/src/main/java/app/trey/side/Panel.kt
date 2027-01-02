@@ -68,6 +68,7 @@ import app.trey.ui.Black
 import app.trey.ui.GlassRimArgb
 import app.trey.ui.GlassTintArgb
 import app.trey.ui.glassEffectsEnabled
+import app.trey.ui.isReducedMotion
 import app.trey.ui.TreyTheme
 import app.trey.ui.closeSpring
 import app.trey.ui.openSpring
@@ -156,6 +157,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private var height by mutableIntStateOf(0)
     private var right by mutableStateOf(false)
     private var drawn by mutableStateOf(false)
+    private var sizedThisOpen = false
     private var opening by mutableIntStateOf(0)
 
     private var view: Root? = null
@@ -263,7 +265,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         } else {
             params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
             // Android 12 drops touches that go through a window more solid than this.
-            params.alpha = 0.8f
+            params.alpha = 0.79f
             touching = false
         }
         params.title = "Trey open"
@@ -335,7 +337,8 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
     private fun measured(size: Int) {
         if (size == height) return
         // Once it is seen it only grows downwards: nothing slides away under the finger.
-        val centred = !drawn || height == 0
+        val centred = !drawn || height == 0 || !sizedThisOpen
+        if (added) sizedThisOpen = true
         height = size
         if (centred) stand() else top = kept(top)
         if (covering) cover()
@@ -349,7 +352,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         val passive = LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE
         val nextFlags = if (on) params.flags and passive.inv() else params.flags or passive
         // Untouchable and solid, it would swallow touches meant for the app under it.
-        val nextAlpha = if (on) 1f else if (draggedOut) 0f else 0.8f
+        val nextAlpha = if (on) 1f else if (draggedOut) 0f else 0.79f
         if (params.flags != nextFlags || params.alpha != nextAlpha) {
             params.flags = nextFlags
             params.alpha = nextAlpha
@@ -402,7 +405,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         cover()
         touchable(true)
         host.opened()
-        val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+        val reduced = isReducedMotion(context)
         moving = scope.launch {
             if (reduced) {
                 open.snapTo(1f)
@@ -441,7 +444,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
             from = host.shape
             centre = host.centre(from.length / 2 * density)
         }
-        val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+        val reduced = isReducedMotion(context)
         moving = scope.launch {
             if (reduced) {
                 crossFade(0f)
@@ -468,6 +471,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
         added = false
         needsFrame = false
         drawn = false
+        sizedThisOpen = false
         lifecycle.currentState = Lifecycle.State.CREATED
         if (attached) {
             runCatching { wm.removeViewImmediate(view) }
@@ -489,6 +493,7 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
             if (isOpen || !added || asked != before) return@Runnable
             added = false
             needsFrame = false
+            sizedThisOpen = false
             lifecycle.currentState = Lifecycle.State.CREATED
             params?.let {
                 it.alpha = 0f

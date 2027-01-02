@@ -28,7 +28,7 @@ static class Os
     public static async Task<bool?> SetFiles(IReadOnlyList<string> paths, bool fromPhone = false)
     {
         bool? set = Demo;
-        try { if (!Demo) set = await ClipboardWatcher.SetFiles(paths); }
+        try { if (!Demo) set = await ClipboardWatcher.SetFiles(paths, fromPhone); }
         catch (Exception e) { App.Log(e); }
         if (set == true && !fromPhone) OwnerCopied = Environment.TickCount64;
         return set;
@@ -61,7 +61,7 @@ static class Os
     public static bool SetText(string text, bool secret = false, bool fromPhone = false)
     {
         bool set = Demo;
-        if (!Demo) Guard(() => set = Clipboard?.SetText(text, secret) == true);
+        if (!Demo) Guard(() => set = Clipboard?.SetText(text, secret, fromPhone) == true);
         if (set && !fromPhone) OwnerCopied = Environment.TickCount64;
         return set;
     }

@@ -36,17 +36,78 @@ public sealed partial class Hotkeys : IDisposable
     }
 
     const int PasteId = 4;
-    bool registered, busy;
+    const uint ForegroundEvent = 0x0003, FocusEvent = 0x8005;
+    bool registered, busy, pasting;
+    readonly List<nint> hooks = [];
+    WinEvent? watch; // kept alive for as long as the hooks are
+    (uint Process, bool Reached) front;
     public Func<bool>? CanPaste { get; set; }
     public Func<Task<Action?>>? Fetch { get; set; }
 
+    /// <summary>Ctrl+V is Trey's only while it can fetch something and then paste into the window in front. Everywhere else it is left to Windows.</summary>
     public void RefreshPaste()
     {
-        var wanted = !_disposed && !busy && On && CanPaste?.Invoke() == true;
+        var offered = !_disposed && On && CanPaste?.Invoke() == true;
+        Watch(offered);
+        // Not while Trey pastes, or it would catch its own keystrokes.
+        var wanted = offered && !pasting && FrontReached();
         if (registered == wanted) return;
         if (wanted) registered = RegisterHotKey(_window.Handle, PasteId, 0x4002, 86);
         else if (_disposed || _window.IsDisposed) registered = false;
         else if (UnregisterHotKey(_window.Handle, PasteId)) registered = false;
+    }
+
+    void Watch(bool on)
+    {
+        if (on == hooks.Count > 0) return;
+        if (on)
+        {
+            watch = OnFront;
+            var callback = Marshal.GetFunctionPointerForDelegate(watch);
+            foreach (var type in new[] { ForegroundEvent, FocusEvent })
+                if (SetWinEventHook(type, type, 0, callback, 0, 0, 0 /* out of context */) is not 0 and var hook) hooks.Add(hook);
+            return;
+        }
+        foreach (var hook in hooks) UnhookWinEvent(hook);
+        hooks.Clear();
+        front = default;
+    }
+
+    async void OnFront(nint hook, uint type, nint window, int objectId, int childId, uint thread, uint time)
+    {
+        RefreshPaste();
+        if (type != ForegroundEvent) return;
+        // This can arrive before GetForegroundWindow knows the new window.
+        await Task.Delay(100);
+        RefreshPaste();
+    }
+
+    bool FrontReached()
+    {
+        if (GetWindowThreadProcessId(GetForegroundWindow(), out var process) == 0) return false;
+        // Focus moves often, and mostly within one app.
+        if (front.Process != process) front = (process, Reaches(process));
+        return front.Reached;
+    }
+
+    /// <summary>Another app that takes keystrokes from Trey: Windows drops those a normal process sends to one run as administrator.</summary>
+    internal static bool Reaches(uint process)
+    {
+        if (process == GetCurrentProcessId()) return false;
+        if (Environment.IsPrivilegedProcess) return true;
+        var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, process);
+        if (handle == 0) return false;
+        nint token = 0;
+        try
+        {
+            return OpenProcessToken(handle, 8 /* TOKEN_QUERY */, out token)
+                && GetTokenInformation(token, 20 /* TokenElevation */, out var elevated, sizeof(int), out _) && elevated == 0;
+        }
+        finally
+        {
+            if (token != 0) CloseHandle(token);
+            CloseHandle(handle);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -65,46 +126,55 @@ public sealed partial class Hotkeys : IDisposable
 
     async void Paste()
     {
+        // Pressed again while the phone is asked: one paste is on its way.
         if (busy || _disposed) return;
+        if (!FrontReached())
+        {
+            // The window changed a moment ago and nobody told yet.
+            RefreshPaste();
+            if (!registered) MediaControl.Paste();
+            return;
+        }
         busy = true;
-        RefreshPaste();
         var target = Target();
         var sequence = GetClipboardSequenceNumber();
-        bool focusChanged = false;
         try
         {
-            // shortcut: phone-vs-laptop clock recency is not compared without a protocol timestamp.
             bool skipFetch = target.Window == 0
-                || SameProcessAsCaller(target.Window)
                 || IsClipboardFormatAvailable(15 /* CF_HDROP */)
                 || Down(16) || Down(18) || Down(91) || Down(92);
 
             Action? write = null;
             if (!skipFetch && CanPaste?.Invoke() == true && Fetch != null) write = await Fetch();
-            if (_disposed || registered) return;
-            if (target.Window != 0 && Target() != target)
-            {
-                focusChanged = true;
-                return;
-            }
+            if (_disposed || target.Window != 0 && Target() != target) return;
+            pasting = true;
+            RefreshPaste();
+            if (registered) return;
             if (!skipFetch && sequence == GetClipboardSequenceNumber() && CanPaste?.Invoke() == true) write?.Invoke();
-            if (!focusChanged) MediaControl.Paste();
+            MediaControl.Paste();
         }
         finally
         {
             // Let the synthetic keystrokes pass before reclaiming the shortcut.
-            await Task.Delay(80);
-            busy = false;
+            if (pasting) await Task.Delay(80);
+            busy = pasting = false;
             RefreshPaste();
         }
     }
 
-    static bool SameProcessAsCaller(nint window) =>
-        GetWindowThreadProcessId(window, out var pid) != 0 && pid == GetCurrentProcessId();
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void WinEvent(nint hook, uint type, nint window, int objectId, int childId, uint thread, uint time);
 
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool IsClipboardFormatAvailable(uint format);
     [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint hwnd, out uint lpdwProcessId);
+    [LibraryImport("user32")] private static partial nint GetForegroundWindow();
+    [LibraryImport("user32")] private static partial nint SetWinEventHook(uint min, uint max, nint module, nint callback, uint process, uint thread, uint flags);
+    [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool UnhookWinEvent(nint hook);
     [LibraryImport("kernel32")] private static partial uint GetCurrentProcessId();
+    [LibraryImport("kernel32")] private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint process);
+    [LibraryImport("kernel32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint handle);
+    [LibraryImport("advapi32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool OpenProcessToken(nint process, uint access, out nint token);
+    [LibraryImport("advapi32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetTokenInformation(nint token, int kind, out int value, int size, out int needed);
 
     static bool Down(int key) => GetAsyncKeyState(key) < 0;
     [LibraryImport("user32")] private static partial short GetAsyncKeyState(int key);

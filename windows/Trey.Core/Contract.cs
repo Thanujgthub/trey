@@ -125,7 +125,9 @@ public sealed record TreySettings
 
     /// <summary>What is copied on the phone goes on this laptop's clipboard.</summary>
     public bool TakeClipboard { get; init; } = true;
-    public bool PullClipboardOnPaste { get; init; } = true;
+
+    /// <summary>Ctrl+V in any app asks the phone for its clipboard first. Off until the owner wants it: it takes the shortcut from every app.</summary>
+    public bool PullClipboardOnPaste { get; init; }
 
     /// <summary>So does a new screenshot there.</summary>
     public bool TakeScreenshots { get; init; } = true;

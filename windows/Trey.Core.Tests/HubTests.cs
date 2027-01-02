@@ -32,7 +32,7 @@ public class HubTests
                 phone.PairedPin = identity.Pin;
                 File.WriteAllText(Path.Combine(options.DataFolder, "peer.json"), JsonSerializer.Serialize(new Peer { Pin = phone.Identity.Pin, Name = id, Port = phone.EndPoint.Port }));
             }
-            return Engines[id] = new TreyEngine(options with { OnlyEndpoints = [phone.EndPoint], RoundGap = TimeSpan.FromMilliseconds(50) });
+            return Engines[id] = new TreyEngine(options with { OnlyEndpoints = [phone.EndPoint], RoundGap = TimeSpan.FromMilliseconds(50), PullTimeout = TimeSpan.FromSeconds(10) });
         });
         public void Start()
         {
@@ -137,6 +137,11 @@ public class HubTests
         await Until(() => hub.Phone.Supports("clipboard-pull"));
         Assert.False(hub.CanPull);
         hub.SetClipboardSharing(second, true);
+        // Nobody's Ctrl+V is taken before the owner asks for it.
+        Assert.False(hub.Settings.PullClipboardOnPaste);
+        Assert.False(hub.CanPull);
+        hub.Update(hub.Settings with { PullClipboardOnPaste = true });
+        Assert.True(hub.CanPull);
         var request = hub.PullAsync();
         await Until(() => phone.Of("clipboard.get").Any());
         var id = phone.Of("clipboard.get").Single().Str("id");
@@ -244,6 +249,7 @@ public class HubTests
         other.Features = new JsonArray("clipboard-pull");
         await other.SendAsync(other.Status("status"));
         hub.SelectPhone(second);
+        hub.Update(hub.Settings with { PullClipboardOnPaste = true });
         await Until(() => hub.CanPull);
         var badPull = hub.PullAsync();
         await Until(() => other.Of("clipboard.get").Any());
@@ -341,5 +347,235 @@ public class HubTests
         await first.SendAsync(new JsonObject { ["t"] = "call", ["on"] = false, ["active"] = false });
         await Until(() => { lock (callEvents) return !hub.AnyCallActive && callEvents.Count == 2; });
         lock (callEvents) Assert.Equal([true, false], callEvents);
+    }
+
+    static JsonObject Text(string id, string text, string how = "copy") => new() { ["t"] = "text", ["how"] = how, ["id"] = id, ["text"] = text };
+
+    [Fact]
+    public void SettingsSavedBefore150LeaveCtrlVAlone() =>
+        Assert.False(JsonSerializer.Deserialize<TreySettings>("""{"ReceivedFolder":"R","TakeClipboard":true,"GlobalHotkeys":true}""")!.PullClipboardOnPaste);
+
+    [Fact]
+    public async Task PullIgnoresWhatWasExchangedAlreadyUntilThePhoneHoldsSomethingElse()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        var phone = network.Phones["legacy"];
+        phone.Features = new JsonArray("clipboard-pull");
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        await phone.SendAsync(phone.Status("status"));
+        hub.Update(hub.Settings with { PullClipboardOnPaste = true });
+        await Until(() => hub.CanPull);
+        var asked = 0;
+        async Task<PulledClip?> Pull(string holds)
+        {
+            var pull = hub.PullAsync();
+            asked++;
+            await Until(() => phone.Of("clipboard.get").Count() == asked);
+            await phone.SendAsync(new JsonObject { ["t"] = "clipboard.result", ["id"] = phone.Of("clipboard.get").Last().Str("id"), ["text"] = holds });
+            return await pull;
+        }
+
+        var arrived = 0;
+        hub.ClipboardArrived += (_, _) => Interlocked.Increment(ref arrived);
+        await phone.SendAsync(Text("pushed", "from phone"));
+        await Until(() => Volatile.Read(ref arrived) == 1);
+        Assert.Null(await Pull("from phone"));
+        hub.MirrorClipboard("from laptop");
+        await Until(() => phone.Of("text").Any());
+        Assert.Null(await Pull("from laptop"));
+        // A newer copy here does not keep a clip away that was never here.
+        var clip = await Pull("new");
+        Assert.Equal("new", clip?.Text);
+        // It never reached the clipboard, so it comes again.
+        Assert.Equal("new", (await Pull("new"))?.Text);
+        hub.Pulled(clip!);
+        hub.MirrorClipboard("newer on laptop");
+        // None of what was here before comes back over it, also after the laptop was locked.
+        hub.Locked(true);
+        hub.Locked(false);
+        foreach (var old in new[] { "new", "from laptop", "from phone", "newer on laptop" }) Assert.Null(await Pull(old));
+
+        byte[] png = [137, 80, 78, 71, 13, 10, 26, 10, .. Bytes(64)];
+        async Task<PulledClip?> PullPicture(byte[] holds)
+        {
+            var pull = hub.PullAsync();
+            asked++;
+            await Until(() => phone.Of("clipboard.get").Count() == asked);
+            await phone.SendAsync(new JsonObject { ["t"] = "clipboard.result", ["id"] = phone.Of("clipboard.get").Last().Str("id"), ["data"] = Convert.ToBase64String(holds) });
+            return await pull;
+        }
+        hub.MirrorPicture(png);
+        Assert.Null(await PullPicture(png));
+        byte[] pushed = [.. png, 1], unseen = [.. png, 2];
+        var pictures = 0;
+        hub.PictureArrived += _ => Interlocked.Increment(ref pictures);
+        await phone.CopyAsync("p-1", pushed);
+        await Until(() => Volatile.Read(ref pictures) == 1);
+        Assert.Null(await PullPicture(pushed));
+        Assert.Equal(unseen, (await PullPicture(unseen))?.Image);
+
+        // Only the last 16 are kept.
+        for (var i = 0; i < 16; i++) hub.Pulled(new PulledClip("filler " + i, false, null));
+        Assert.Equal("new", (await Pull("new"))?.Text);
+    }
+
+    [Fact]
+    public async Task PullWaitsOutTheGraceAndNeverBringsAnOldClipBackOverANewerLaptopCopy()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        var phone = network.Phones["legacy"];
+        phone.Features = new JsonArray("clipboard-pull");
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        await phone.SendAsync(phone.Status("status"));
+        // Nothing copied here reaches the phone, so it goes on holding its old clip.
+        hub.Update(hub.Settings with { PullClipboardOnPaste = true, MirrorClipboard = false });
+        await Until(() => hub.CanPull);
+        var arrived = 0;
+        hub.ClipboardArrived += (_, _) => Interlocked.Increment(ref arrived);
+        await phone.SendAsync(Text("pushed", "old on phone"));
+        await Until(() => Volatile.Read(ref arrived) == 1);
+
+        Assert.Null(await hub.PullAsync(Environment.TickCount64));
+        Assert.Empty(phone.Of("clipboard.get"));
+
+        var copied = Environment.TickCount64 - 5000;
+        async Task<PulledClip?> Pull(string holds, int asked)
+        {
+            var pull = hub.PullAsync(copied);
+            await Until(() => phone.Of("clipboard.get").Count() == asked);
+            await phone.SendAsync(new JsonObject { ["t"] = "clipboard.result", ["id"] = phone.Of("clipboard.get").Last().Str("id"), ["text"] = holds });
+            return await pull;
+        }
+        Assert.Null(await Pull("old on phone", 1));
+        Assert.Equal("unseen", (await Pull("unseen", 2))?.Text);
+    }
+
+    [Fact]
+    public async Task PullGivesUpSoonWhenThePhoneDoesNotAnswer()
+    {
+        await using var rig = new Rig();
+        rig.Phone.Features = new JsonArray("clipboard-pull");
+        var engine = await rig.Connected();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(await engine.PullAsync());
+        Assert.InRange(clock.ElapsedMilliseconds, 700, 1500);
+    }
+
+    [Fact]
+    public async Task LaptopSettingsAndReceivedFolderDoNotFollowTheSelection()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        var mine = Path.Combine(network.Root, "mine");
+        hub.Update(hub.Settings with { StartWithWindows = false, GlobalHotkeys = false, FollowPointer = true, BarPosition = 0.2, ReceivedFolder = mine });
+        var second = await network.Add();
+
+        void Same(double place)
+        {
+            var s = hub.Settings;
+            Assert.Equal((false, false, true, place), (s.StartWithWindows, s.GlobalHotkeys, s.FollowPointer, s.BarPosition));
+        }
+        Same(0.2);
+        Assert.Equal(Path.Combine(mine, second), hub.Settings.ReceivedFolder);
+
+        // Changed while the second is selected, also back to what that phone's own file says.
+        hub.Update(hub.Settings with { BarPosition = 0.5, ShowCodes = false });
+        Same(0.5);
+        hub.SelectPhone("legacy");
+        Same(0.5);
+        Assert.True(hub.Settings.ShowCodes);
+        Assert.Equal(mine, hub.Settings.ReceivedFolder);
+
+        // The second's folder moves along until the owner chooses one for it.
+        var other = Path.Combine(network.Root, "other");
+        hub.Update(hub.Settings with { ReceivedFolder = other });
+        Assert.Equal(Path.Combine(other, second), network.Engines[second].Settings.ReceivedFolder);
+        hub.SelectPhone(second);
+        var chosen = Path.Combine(network.Root, "chosen");
+        hub.Update(hub.Settings with { ReceivedFolder = chosen });
+        hub.SelectPhone("legacy");
+        Assert.Equal(other, hub.Settings.ReceivedFolder);
+        hub.Update(hub.Settings with { ReceivedFolder = mine });
+        Assert.Equal(chosen, network.Engines[second].Settings.ReceivedFolder);
+    }
+
+    [Fact]
+    public async Task CopyingAgainReachesTheLaptopAndSharesStayOffOtherPhones()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        var second = await network.Add();
+        hub.SetClipboardSharing(second, true);
+        var (first, other) = (network.Phones["legacy"], network.Phones[second]);
+        var arrived = new List<string>();
+        hub.ClipboardArrived += (text, _) => { lock (arrived) arrived.Add(text); };
+        await first.SendAsync(Text("a", "twice"));
+        await first.SendAsync(Text("b", "twice"));
+        await first.SendAsync(Text("c", "shared", "share"));
+        await first.SendAsync(Text("d", "last"));
+        await Until(() => other.Of("text").Any(m => m.Str("text") == "last"));
+        await Until(() => { lock (arrived) return arrived.Count == 4; });
+        lock (arrived) Assert.Equal(["twice", "twice", "shared", "last"], arrived);
+        Assert.Equal(["twice", "last"], other.Of("text").Select(m => m.Str("text")));
+    }
+
+    [Fact]
+    public async Task InactivePhonesAreTrackedSavedAndTheirSlotIsReusedClean()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        var first = network.Phones["legacy"];
+        await first.SendAsync(Text("old", "of the first phone", "share"));
+        await Until(() => hub.Items.Count == 1);
+        var second = await network.Add();
+        var told = 0;
+        hub.DevicesChanged += () => Interlocked.Increment(ref told);
+
+        bool Saved() => JsonDocument.Parse(File.ReadAllText(Path.Combine(network.Root, "data", "devices.json"))).RootElement.GetProperty("Sharing").TryGetProperty("legacy", out _);
+        await first.SendAsync(new JsonObject { ["t"] = "forget" });
+        await Until(() => hub.Devices.Count == 1 && Volatile.Read(ref told) > 0 && !Saved());
+
+        // Pairing that ends after the owner went to another phone is remembered at once.
+        var engine = network.Engines["legacy"];
+        Volatile.Write(ref told, 0);
+        engine.OnPaired(first.Identity.Pin, "again", Target.Of(first.EndPoint), () => { });
+        await Until(() => Volatile.Read(ref told) > 0 && Saved());
+        Assert.Equal(second, hub.ActiveDeviceId);
+
+        await first.SendAsync(new JsonObject { ["t"] = "forget" });
+        await Until(() => first.Linked);
+        await first.SendAsync(new JsonObject { ["t"] = "forget" });
+        await Until(() => hub.Devices.Count == 1);
+        Assert.NotEmpty(engine.Items);
+        var mine = Path.Combine(network.Root, "mine");
+        engine.Update(engine.Settings with { AllowPhoneControl = true, PullClipboardOnPaste = true, ShowCodes = false, GlobalHotkeys = false, BarPosition = 0.2, ReceivedFolder = mine });
+        Assert.Equal("legacy", hub.AddPhone());
+        Assert.Empty(hub.Items);
+        Assert.False(hub.Devices.Single(d => d.Id == "legacy").ShareClipboard);
+        Assert.Equal(new TreySettings { ReceivedFolder = mine, GlobalHotkeys = false, BarPosition = 0.2 }, hub.Settings);
+
+        // The same for a further phone's slot, and while it is still the selected one.
+        var other = network.Engines[second];
+        other.Update(other.Settings with { AllowPhoneControl = true, PullClipboardOnPaste = true });
+        engine.OnPaired(first.Identity.Pin, "again", Target.Of(first.EndPoint), () => { });
+        hub.SelectPhone(second);
+        network.Engines["legacy"].Forget();
+        await Until(() => engine.Peer is null);
+        hub.Forget();
+        await Until(() => other.Peer is null);
+        engine.OnPaired(first.Identity.Pin, "again", Target.Of(first.EndPoint), () => { });
+        Assert.Equal(second, hub.ActiveDeviceId);
+        Assert.Equal(second, hub.AddPhone());
+        Assert.Equal(new TreySettings { ReceivedFolder = Path.Combine(mine, second), GlobalHotkeys = false, BarPosition = 0.2 }, hub.Settings);
     }
 }

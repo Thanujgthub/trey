@@ -111,13 +111,19 @@ sealed class IslandWindow : Window
                     keys.CanPaste = () => hub.CanPull;
                     keys.Fetch = async () =>
                     {
-                        var clip = await hub.PullAsync();
+                        var clip = await hub.PullAsync(ClipboardWatcher.LocalCopyAt);
                         if (clip == null) return null;
+                        if (clip is { Secret: false, Text: { } same } && ClipboardWatcher.HoldsText(same))
+                        {
+                            hub.Pulled(clip);
+                            return null;
+                        }
                         return () => Os.Guard(() =>
                         {
                             bool ok = clip.Text != null ? Os.SetText(clip.Text, clip.Secret, fromPhone: true)
                                 : clip.Image != null && ClipboardWatcher.SetPicture(clip.Image);
-                            if (!ok) Island.Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
+                            if (ok) hub.Pulled(clip);
+                            else Island.Say(Words.CouldNotCopy, Words.ClipboardBusy, true);
                         });
                     };
                     hub.PhoneChanged += keys.RefreshPaste;

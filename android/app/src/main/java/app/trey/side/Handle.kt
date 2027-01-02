@@ -312,12 +312,43 @@ class Handle(context: Context, private val host: Host) : View(context) {
     private val swipes get() = host.swipeOpen && !host.autoHide && !host.typing
 
     private fun exclude() {
-        systemGestureExclusionRects =
-            if (swipes && (state == State.Rest || state == State.Tucked) && width > 0) listOf(Rect(0, 0, width, height)) else emptyList()
+        val next = if (!swipes || (state != State.Rest && state != State.Tucked) || width <= 0 || height <= 0) {
+            emptyList()
+        } else if (slideFromY != null) {
+            getLocationOnScreen(at)
+            val cy = currentCy() - at[1]
+            val halfH = window(state, current()).second / 2f
+            val top = (cy - halfH).roundToInt().coerceIn(0, height)
+            val bottom = (cy + halfH).roundToInt().coerceIn(0, height)
+            if (bottom > top) listOf(Rect(0, top, width, bottom)) else emptyList()
+        } else {
+            listOf(Rect(0, 0, width, height))
+        }
+        if (systemGestureExclusionRects != next) systemGestureExclusionRects = next
     }
 
     private var slideFromY: Float? = null
     private var slideProgress = 1f
+
+    private fun currentCy(): Float {
+        val shape = current()
+        val targetCy = host.centre(half(shape))
+        val slideStart = slideFromY
+        return if (slideStart != null) {
+            val u = 1f - slideProgress
+            val eased = 1f - u * u * u
+            slideStart + (targetCy - slideStart) * eased
+        } else targetCy
+    }
+
+    private fun placeSlide(startY: Float, w: Float, h: Float) {
+        val newCentre = host.centre(half(target(state)))
+        val spanHalf = h / 2f
+        val top = minOf(startY, newCentre) - spanHalf
+        val bottom = maxOf(startY, newCentre) + spanHalf
+        val mid = (top + bottom) / 2f
+        host.window(w.roundToInt(), (bottom - top).roundToInt(), mid, state != State.Ghost)
+    }
 
     /** The place moved, the shape did not. */
     fun reposition() {
@@ -330,31 +361,32 @@ class Handle(context: Context, private val host: Host) : View(context) {
     /** Glides vertically from [oldCentre] to the new target inside one window resize instead of updating WindowManager every frame. */
     fun slideFrom(oldCentre: Float) {
         if (!isAttachedToWindow) return
-        val goal = target(wanted)
+        val next = wanted
+        val goal = target(next)
         val newCentre = host.centre(half(goal))
-        if (host.reduced || abs(newCentre - oldCentre) < 1f) {
+        if (next == State.Ghost || next == State.Note || next == State.Drop || next == State.Peek || next == State.Held ||
+            host.reduced || abs(newCentre - oldCentre) < 1f) {
             slideFromY = null
             slideProgress = 1f
             settle()
             return
         }
+        val fromSpan = window(state, current())
         val current = slideFromY?.let { it + (newCentre - it) * slideProgress } ?: oldCentre
         slideFromY = current
         slideProgress = 0f
-        settle()
-        val fromSpan = window(state, current())
+        settle(placeWindow = false)
         val goalSpan = window(state, goal)
-        val spanW = maxOf(fromSpan.first, goalSpan.first, width.toFloat())
-        val spanHalf = maxOf(fromSpan.second, goalSpan.second) / 2f
-        val top = minOf(current, newCentre) - spanHalf
-        val bottom = maxOf(current, newCentre) + spanHalf
-        val mid = (top + bottom) / 2f
-        host.window(spanW.roundToInt(), (bottom - top).roundToInt(), mid, state != State.Ghost)
+        val spanW = maxOf(fromSpan.first, goalSpan.first)
+        val spanH = maxOf(fromSpan.second, goalSpan.second)
+        placeSlide(current, spanW, spanH)
         frame()
     }
 
     /** Grows the window first, then lets the springs bring the shape there; it gets small once they rest. */
-    fun settle() {
+    fun settle() = settle(placeWindow = true)
+
+    private fun settle(placeWindow: Boolean) {
         if (!isAttachedToWindow) return
         val next = wanted
         val to = target(next)
@@ -367,12 +399,23 @@ class Handle(context: Context, private val host: Host) : View(context) {
         if (host.reduced || !started) springs.forEach { it.jump() }
         started = true
         alpha = if (next == State.Typing) 0.45f else 1f
+        if (host.reduced || next == State.Ghost || next == State.Note || next == State.Drop || next == State.Peek || next == State.Held) {
+            slideFromY = null
+            slideProgress = 1f
+        }
         exclude()
-        val goal = window(next, to)
-        val from = window(next, current())
-        val w = maxOf(goal.first, if (moving) width.toFloat() else from.first)
-        val h = maxOf(goal.second, if (moving) height.toFloat() else from.second)
-        if (slideFromY == null) place(w, h)
+        if (placeWindow) {
+            val goal = window(next, to)
+            val from = window(next, current())
+            val w = maxOf(goal.first, if (moving) width.toFloat() else from.first)
+            val h = maxOf(goal.second, if (moving) height.toFloat() else from.second)
+            val slideStart = slideFromY
+            if (slideStart == null) {
+                place(w, h)
+            } else {
+                placeSlide(slideStart, maxOf(goal.first, from.first), maxOf(goal.second, from.second))
+            }
+        }
         frame()
     }
 
@@ -400,6 +443,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         if (slideFromY != null) {
             slideProgress = minOf(1f, slideProgress + dt / 0.22f)
             if (slideProgress >= 1f) slideFromY = null else more = true
+            exclude()
         }
         val goal = if (face.note != null && !dragging && !holding) 1f else 0f
         if (fade != goal && (goal == 0f || t >= fadeFrom)) {
@@ -475,14 +519,7 @@ class Handle(context: Context, private val host: Host) : View(context) {
         if (hidden || host.away || state == State.Ghost && !moving) return
         getLocationOnScreen(at)
         val shape = current()
-        // In screen terms, so that a window that just changed its size draws in the same place.
-        val targetCy = host.centre(half(shape))
-        val slideStart = slideFromY
-        val cy = if (slideStart != null) {
-            val u = 1f - slideProgress
-            val eased = 1f - u * u * u
-            slideStart + (targetCy - slideStart) * eased - at[1]
-        } else targetCy - at[1]
+        val cy = currentCy() - at[1]
         val right = host.right
 
         canvas.save()

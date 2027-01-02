@@ -307,6 +307,10 @@ public class WirelessAdbTests
     [InlineData("0.0.0.0:5555", 5555, false, "")]
     [InlineData("999.999.999.999:5555", 5555, false, "")]
     [InlineData("fe80::1:5555", 5555, false, "")]
+    [InlineData("12345", 5555, false, "")]
+    [InlineData("192.168.1:5555", 5555, false, "")]
+    [InlineData("0x7f000001:5555", 5555, false, "")]
+    [InlineData("010.0.0.1:5555", 5555, false, "")]
     public void ValidatesWirelessEndpoints(string input, int? defaultPort, bool ok, string expected)
     {
         Assert.Equal(ok, WirelessAdb.TryParseEndpoint(input, defaultPort, out var parsed, out var error));
@@ -534,6 +538,27 @@ public class WirelessAdbTests
         {
             try { Directory.Delete(tempDir, true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task RunProcessAsyncReturnsWhenAnotherProcessKeepsThePipesOpen()
+    {
+        var info = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        // As adb does with its server: it lives on with the same pipes.
+        info.Arguments = "/d /c echo connected to phone& start /b ping -n 15 127.0.0.1";
+        var clock = Stopwatch.StartNew();
+        var (exitCode, stdout, _) = await WirelessAdb.RunProcessAsync(info, null, TimeSpan.FromSeconds(60), CancellationToken.None);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 1.5, 9);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("connected to phone", stdout);
     }
 
     [Fact]

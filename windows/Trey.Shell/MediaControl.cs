@@ -59,13 +59,15 @@ public static partial class MediaControl
 
     internal static unsafe void Paste()
     {
-        // Always send all 4 events atomically so releasing Ctrl mid-flight never types a bare 'v' or sticks Ctrl down.
+        // A Ctrl that is held stays down: letting go of it here would break the next V of the owner.
+        var held = GetAsyncKeyState(17) < 0;
         Input* keys = stackalloc Input[4];
         keys[0] = new Input { Type = 1, Key = 17 };  // Ctrl down
         keys[1] = new Input { Type = 1, Key = 86 };  // V down
         keys[2] = keys[1] with { Flags = 2 };        // V up
         keys[3] = keys[0] with { Flags = 2 };        // Ctrl up
-        SendInput(4, keys, sizeof(Input));
+        if (held) SendInput(2, keys + 1, sizeof(Input));
+        else SendInput(4, keys, sizeof(Input));
     }
 
     private static unsafe void Press(ushort key)
@@ -127,6 +129,7 @@ public static partial class MediaControl
     }
 
     [LibraryImport("kernel32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetSystemPowerStatus(out PowerStatus status);
+    [LibraryImport("user32")] private static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32")] private static unsafe partial uint SendInput(uint count, Input* inputs, int size);
     [LibraryImport("user32")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool LockWorkStation();
     [LibraryImport("powrprof")] [return: MarshalAs(UnmanagedType.U1)]

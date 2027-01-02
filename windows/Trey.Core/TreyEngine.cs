@@ -481,6 +481,7 @@ public sealed partial class TreyEngine : ITrey
         if (ClipboardAllowed?.Invoke() == false) return;
         _mirrored = null;
         _received = ClipHash(text);
+        Seen(_received);
         _receivedVersion++;
         if (secret) RememberSecret(text, _received);
         else RecordClip(text, Direction.FromPhone);
@@ -528,9 +529,12 @@ public sealed partial class TreyEngine : ITrey
         Run(async () =>
         {
             string path;
+            byte[]? hash = null;
             try
             {
                 path = await ShotRoll.FetchAsync(shot, null, token);
+                // A larger one never comes with a pull.
+                if (new FileInfo(path).Length <= PictureMax) hash = ClipHash(await File.ReadAllBytesAsync(path, token));
                 // It may have been in the cache for days: the cleaning must not take it off the clipboard.
                 File.SetCreationTimeUtc(path, DateTime.UtcNow);
             }
@@ -544,8 +548,9 @@ public sealed partial class TreyEngine : ITrey
             if (!screenshot) Reply("got", shot.Id);
             Events.Post(() =>
             {
-                if (_incoming == mine && (screenshot ? Settings.TakeScreenshots : Settings.TakeClipboard))
-                    PictureArrived?.Invoke(new PhonePicture(path, shot.Thumb, screenshot, offered));
+                if (_incoming != mine || !(screenshot ? Settings.TakeScreenshots : Settings.TakeClipboard)) return;
+                if (hash is not null) Seen(hash);
+                PictureArrived?.Invoke(new PhonePicture(path, shot.Thumb, screenshot, offered));
             });
         });
     }
@@ -582,7 +587,11 @@ public sealed partial class TreyEngine : ITrey
         if (lifetime.IsCancellationRequested || item.PeerPin != Peer?.Pin || entry != ItemList.Find(item.Id) ||
             item.State != ItemState.Waiting || entry.Inbox && !Phone.Supports("text-inbox")) return;
         var frame = TextMessage(item.Id, item.Text ?? "", entry.Inbox ? "inbox" : "share");
-        if (!entry.Inbox && (DateTimeOffset.Now - item.At).TotalSeconds > 60) frame["old"] = true;
+        if (!entry.Inbox)
+        {
+            if ((DateTimeOffset.Now - item.At).TotalSeconds > 60) frame["old"] = true;
+            Seen(ClipHash(item.Text ?? ""));
+        }
         try { await Link.SendAsync(frame, lifetime); }
         catch (InvalidDataException) { ItemList.Update(item.Id, i => i with { State = ItemState.Failed, Why = "bad" }); }
     }
@@ -621,6 +630,7 @@ public sealed partial class TreyEngine : ITrey
         if (mime is null) return;
         var message = new JsonObject { ["t"] = "picture", ["id"] = NewId("c"), ["mime"] = mime, ["data"] = Convert.ToBase64String(image) };
         var copy = Interlocked.Increment(ref _copies);
+        Seen(ClipHash(image));
         Link.Poke();
         // Not sent at all if something newer was copied while it waited.
         lock (_gate)
@@ -841,6 +851,7 @@ public sealed partial class TreyEngine : ITrey
         ItemList.SwitchPeer(pin);
         StopIncoming();
         ClearClips();
+        _seen.Clear();
         _private = null;
         _reported = null;
         _opened.Clear();

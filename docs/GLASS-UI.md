@@ -2,7 +2,7 @@
 
 BitChord and the supplied mobile screenshots set the visual direction: a near-black canvas, clear white type, generous spacing, and floating controls with rounded silhouettes. Trey keeps its own iconography, device status, and transfer workflows.
 
-Use `#080809` for the app canvas, `#151518` for opaque elevated surfaces, `#303034` for the top tint of glass, `#FFFFFF` for primary text, and `#C5C5CB` for secondary text. Mint still marks a connected device. Warm coral marks a transfer error. Use native system type, with larger headings in full windows and compact labels in overlays.
+Use `#080809` for the app canvas, `#222226` (`#F5222226`) for the top tint of the glass gradient on both platforms, `#151518` for opaque elevated surfaces on Android (`#000000` opaque fallback on Windows), `#FFFFFF` for primary text, and `#C5C5CB` for secondary text on Android (`#D7DEE9` on Windows). Mint still marks a connected device. Warm coral marks a transfer error. Use native system type, with larger headings in full windows and compact labels in overlays.
 
 | Surface | Design |
 |---|---|

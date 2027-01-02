@@ -638,9 +638,11 @@ class PhoneServer(private val host: PhoneHost, private val identity: Identity, p
                     if (host.canPullClipboard() && !host.isQuiet()) {
                         val started = nanoClock()
                         host.readClipboard { text, secret, image ->
-                            if (link !== from || nanoClock() - started > 1_200_000_000L) return@readClipboard
+                            if (link !== from) return@readClipboard
+                            val expired = nanoClock() - started > 1_200_000_000L
                             from.postFast {
                                 if (link !== from || from.ended) return@postFast null
+                                if (expired) return@postFast frame("clipboard.result").put("id", id).put("secret", false)
                                 val validText = text?.takeIf(::fitsClipboardText)
                                 if (validText != null) {
                                     val response = frame("clipboard.result")

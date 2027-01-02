@@ -18,24 +18,24 @@ Copying is not a function of the bar. What is copied on one device is on the cli
 
 | Token | Value | Use |
 |---|---|---|
-| black | `#000000` | opaque fallback and text backing where contrast requires it |
-| glass surface | dark cool tinted gradient | primary bar and header, subtle translucency with reflective edge |
+| black | `#000000` (Windows), `#151518` (Android) | opaque fallback and text backing where contrast requires it |
+| glass surface | `#F5222226 → #F00D0D10 → #F619191D` | primary bar and header, subtle translucency with reflective edge |
 | ink | `#FFFFFF` | primary text, icons in use, primary button fill (its text is black) |
-| ink2 | opaque pale blue-gray | secondary text, readable independently of the desktop |
-| ink3 | opaque muted blue-gray | hints, idle dot ring. Never smaller than 11.5 |
-| fill1 | white 8% | chips, wells |
-| fill2 | white 12% | secondary buttons, hover on chips and icon buttons |
-| fill3 | white 18% | pressed |
-| line | white 13% | 1 px hairline around the bar so it reads on a black desktop |
+| ink2 | `#D7DEE9` (Windows), `#C5C5CB` (Android) | secondary text, readable independently of the desktop |
+| ink3 | `#B5C0D1` (Windows), `#A3A3AA` (Android) | hints, idle dot ring. Never smaller than 11.5 |
+| fill1 | `#19FFFFFF` (Windows), `#14FFFFFF` (Android) | chips, wells |
+| fill2 | `#29FFFFFF` (Windows), `#2C2C30` (Android) | secondary buttons, hover on chips and icon buttons |
+| fill3 | `#3BFFFFFF` (Windows) | pressed |
+| line | `#38FFFFFF` (Windows) | 1 px hairline around the bar so it reads on a black desktop |
 | live | `#5FE3A1` | connected dot, tucked line, the phone's link in the logo. Nothing else |
-| page | opaque dark cool gradient | gallery and app background |
+| page | `#080809` (`#141416 → #080809 → #0C0C0E`) | gallery and app background |
 | fail | `#FF7A6B` | failure text and icon, dot and tucked line until the failure was seen. Nothing else |
 
 Type. Windows: `Segoe UI Variable Text` (codes: `Segoe UI Variable Display`). Android: system font through the Material type scale. Numbers that change use tabular figures.
 
 Windows sizes (DIP): title 13 semibold, chip title 12.5 medium, secondary 11.5 to 12 regular, code 44 semibold.
 
-Radius: photo tile 12, chip 14, icon well 9, buttons fully round.
+Radius: photo tile 12, chip 18, icon well 9, buttons fully round.
 
 Icons: `design/icons/*.svg`, from [Lucide](https://lucide.dev) (ISC), some of them derived from [Feather](https://feathericons.com) (MIT); both licences are in `design/icons/LICENSE.txt`. Stroke 1.75 on the 24 grid, round caps. No emoji, no other icon set.
 
@@ -49,12 +49,12 @@ Sizes in DIP, width x height, corner radius, shoulder (the concave curve where t
 | rest | 104 x 28 | 13 | 7 | dot (fail after an unseen failure), phone icon 14, battery `82%` |
 | live | 348 x 64 | 24 | 10 | one thing that moves, waits or just finished, or a short note |
 | drop | 400 x 148 | 28 | 12 | drop target |
-| open | 652 x 226 | 28 | 12 | header, photo strip, chips |
-| open, no photos to show | 652 x 128 | 28 | 12 | header, chips |
+| open | 652 x 226 | 36 | 14 | header, photo strip, chips |
+| open, no photos to show | 652 x 128 | 36 | 14 | header, chips |
 | find | 420 x 138 | 28 | 12 | pairing, looking (182 with one phone, 56 more for each other). Also when the phone forgot this laptop, or the known one is away and one that does not know this laptop is found |
 | compare | 420 x 186 | 28 | 12 | pairing, same number |
 | code | 348 x 64 | 24 | 10 | live, with a one-time code from the phone |
-| settings | 652 x 436 | 28 | 12 | settings page, two columns (bar canvas 720 x 460) |
+| settings | 652 x 478 | 36 | 14 | settings page, two columns, scrolls when it has to (bar canvas 720 x 496) |
 
 Behaviour:
 
@@ -87,16 +87,19 @@ Open bar, top to bottom:
 
 Settings, rows 46 high, two columns of the same width with 32 between them. A row whose thing the phone does not allow yet says `Needs the set-up by cable` instead of its second line.
 
+Top right, a button `Phones • Demo Phone ▾`. Its menu lists the paired phones with their state and a tick at the selected one, then `Turn on clipboard sharing` or `Turn off clipboard sharing`, and `Pair another phone`. While sharing is off for the selected phone, the first three switches on the left cannot be used. `Fetch phone clipboard with Ctrl+V` is **off by default (opt-in)**; it requires `Copy on phone, paste here` and `Shortcuts in every app` enabled, does not ask within 5 s of a copy on the laptop, never brings back one of the last 16 clips the two exchanged, and steps aside over elevated windows.
+
 | Left | Right |
 |---|---|
 | `Copy here, paste on phone` / `Text and pictures you copy on this laptop` | `Start with Windows` / `Connects by itself after a restart` |
 | `Copy on phone, paste here` / `Text and pictures you copy on the phone` | `Bar follows the pointer` / `To the screen you are using` |
-| `Phone screenshots` / `A new one is ready to paste here` | `Shortcuts in every app` / `Alt+Shift with S send, P photo, T bar` |
-| `Codes from messages` / `Shown here when one arrives. Click copies it` | `Phone controls this laptop` / `Music, sound, lock and sleep` |
-| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Received files` / the folder; `Change` |
-| `Open links from the phone` / `In your browser, without asking first` | `Set up the phone` / `By cable, only once`; `Open` |
-| `Pause music for calls` / `It goes on after the call` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
-| `Battery of the phone` / `Says when it is low or full` | `Trey 1.5.0`; `Quit` |
+| `Fetch phone clipboard with Ctrl+V` / `Paste from the selected phone when available` | `Shortcuts in every app` / `Alt+Shift with S send, P photo, T bar` |
+| `Phone screenshots` / `A new one is ready to paste here` | `Phone controls this laptop` / `Music, sound, lock and sleep` |
+| `Codes from messages` / `Shown here when one arrives. Click copies it` | `Received files` / the folder; `Change` |
+| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Set up the phone` / `By cable, only once`; `Open` |
+| `Open links from the phone` / `In your browser, without asking first` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
+| `Pause music for calls` / `It goes on after the call` | `Trey 1.5.0`; `Quit` |
+| `Battery of the phone` / `Says when it is low or full` | |
 
 ## The window on Windows
 
@@ -104,7 +107,7 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 
 - Opens when Trey is started by hand, also while it already runs, and from the bar (menu, button). Not when it starts with Windows, and not when a start only hands over files. There is one: opening it again brings it to the front.
 - Closing it leaves the bar. Nothing of the window stays in memory.
-- The bar on top: black, as wide as the window, bottom corners 28, side padding 28. It is one object that grows and shrinks with what it holds (240 ms, ease-out), over the photos, which do not move.
+- The bar on top: dark glass with a 1 px rim, 10 in from both sides, all corners 28. Solid black with a white rim in high contrast. It is one object that grows and shrinks with what it holds (240 ms, ease-out), over the photos, which do not move.
 
 | The window shows | The bar holds | Under it |
 |---|---|---|
@@ -129,13 +132,14 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 - While the window is the one in front, it asks to compare the number, not the bar.
 - A maximized window or one at the top edge makes the bar tuck itself, like any other window.
 
-### Set-up by cable
+### Set-up by cable or Wireless debugging
 
 A page like the settings, 652 wide, two columns. Opens from `Set up` in the header, in the settings and under the pairing panel (there `Not on the phone yet? Set it up with the cable`).
 
 - Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
-- Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with.` Not allowed yet: `Look at the phone` / `Press Allow there.` Ready: `realme GT 6T` / `Trey does the rest.` with the button `Set up`, primary.
+- Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with, or connect with wireless debugging.` Not allowed yet: `Look at the phone` / `Press Allow there.` Also `Phone is offline`, `Waiting for authorization`, `Phone is not ready` and `Could not reach the phone`, each with what to do. Ready: `Demo Phone` / `Trey does the rest.` with the button `Set up`, primary.
 - While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.5.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
+- Under that, the link `Use wireless debugging (Wi-Fi)` opens a small form: `Pair with code (first time)` with the address, the masked `6-digit code` and `Pair`, then `Connect endpoint` with the address and `Connect`. The result is said under it. The code is cleared as soon as it was sent.
 - Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
@@ -157,7 +161,7 @@ The laptop's bar, turned by a quarter: it hangs from the left edge over every ap
 Behaviour:
 
 - Default place: upper-left, the left edge with its centre at `22%` of the height: a safe berth above the arcs of the thumb's Back swipe. Older saved places in the old Back zone (around 40%) are moved there once, and a place the owner chose elsewhere is kept. The resting touch strip is only `14 dp` wide and tight to the bezel, so it takes little of the edge from other apps. The system Back gesture wins by default: there is no gesture exclusion unless the optional `Swipe to open` toggle is enabled, which excludes only the slim resting box, `13–17 dp` wide (`14 dp × 92 dp` at Medium; bar length + `12 dp`).
-- **One tap** opens it by default (TalkBack click opens immediately). `Double-tap to open` (the first tap gives a `5 dp` nudge, `4 dp` while snoozed, and the second must follow within `350 ms`) and `Swipe to open` are optional: with `Swipe to open` on, pulling inwards past 72 dp (or 24 dp at >= 400 dp/s) also opens it. Closes on **Back**, on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off.
+- **One tap** opens it by default (TalkBack click opens immediately). `Double-tap to open` (the first tap gives a `5 dp` nudge, `4 dp` while snoozed, and the second must follow within `350 ms`) and `Swipe to open` are optional: with `Swipe to open` on, pulling inwards past 48 dp (or 18 dp at >= 250 dp/s) also opens it. Closes on **Back**, on a touch anywhere else, on a swipe back to the edge, 1.5 s after something was sent from it and the last touch, and when the screen turns off.
 - **Long-press to move.** Holding the bar for `>= 400 ms` (`max(400 ms, system long-press timeout)`) picks it up to move it; a normal tap or a pass of the Back swipe never does.
 - **Move from anywhere.** A steep vertical slide along the edge (`>= 20 dp`, `dy > 2× |dx|`, committed after `180 ms`) OR holding for `>= 400 ms` (`max(400 ms, system long-press timeout)`) moves it immediately, preserving grab offset with `40/60%` side-flip hysteresis; `ACTION_CANCEL` reverts without saving. The open panel is decoupled from the resting handle: it blooms at thumb height (`max(sideAt, 60%)`, centred, until carried elsewhere). Dragging its top grip / header carries the open panel (`panelAt`) vertically and can flip Left/Right live (`35%` travel, updating the shared edge), while the resting handle keeps its own vertical height (`sideAt`) and is not pulled down into the Back zone; when it closes the handle returns to its own place. A dedicated settings icon on the right opens Trey instead of hijacking the whole header.
 - **Zero app interruption.** While the keyboard (`ime()`) is open, the bar glides above the keyboard (`min(saved, 30%)`), shrinks to `3 × 48 dp` at `45%` opacity, ignores text-only drags, and holds non-ringing arrival notes until typing ends (max 30 s). After 5 s idle in rest, the mint line dims to `45%`. Outward flick on the handle snoozes it for 10 min; outward swipe on a live note dismisses it (twice in 10 s mutes notes for 15 min).
@@ -180,10 +184,10 @@ It grows downwards while it is open, so that nothing slides away under the finge
 
 ## The phone app
 
-- One screen. Edge to edge, black status bar area merging into the bar. Page background `#101113`. Dark only: it is the same black object as on the laptop.
-- The bar: black, bottom corners 32 dp, holds the logo 28 dp high as the connection light (as in the window on the laptop), laptop name (title large), settings button, and a sideways row of chips (58 dp high, radius 18, well 40).
+- One screen. Edge to edge, dark status bar area merging into the bar. Page canvas `#080809` (`#141416 → #080809 → #0C0C0E` gradient when glass effects are on, solid `#080809` fallback). Dark only: it shares the same dark glass surface as the laptop.
+- The top bar: dark glass (solid `#151518` fallback on low-RAM devices or with high-contrast text), bottom corners 32 dp, holds the logo 28 dp high as the connection light (as in the window on the laptop), laptop name (title large), settings button, and a sideways row of chips (58 dp high, radius 18, well 40).
 - Under it: grid of the phone's photos and videos, 3 columns, 3 dp gaps, newest first. **One tap sends.** The tile lifts and flies up into the bar, then shows a tick badge. Long press selects several; the pill at the bottom turns into `Send 4` with a close button.
-- Bottom pill, black, 60 dp high, floating above the gesture area: `Clipboard`, `Files`. `Files` also offers `Send folder`: the folder goes as one ZIP.
+- Bottom capsule, dark glass (solid `#151518` fallback), 60 dp high, floating above the gesture area: `Clipboard`, `Files`. `Files` also offers `Send folder`: the folder goes as one ZIP.
 - **Send as note.** Text can go to the laptop with `Send as note`: it lands on the laptop's bar as an item and leaves both clipboards alone.
 - **Scan.** A document scan can have several pages: after each one `Add page`, `Retake` and `Send PDF`. All pages go as one PDF.
 - **Quick Settings tiles**: `Send Clipboard`, `Trey Quiet`, `Trey Edge Bar`.
@@ -196,8 +200,9 @@ It grows downwards while it is open, so that nothing slides away under the finge
 
 ## Motion
 
-- Bar shape: spring, response 0.38 s, damping 0.94 opening; response 0.34 s, damping 1.0 closing. Content fades with smoothstep easing and rises without pixel snapping. Shape and content never pop.
-- Content: fades in over 140 ms, starting 50 ms after the shape, rising 6 px. Fades out in 140 ms, retaining its vertical position if closing interrupts its entrance.
+- Bar shape on the laptop: spring, response 0.38 s, damping 0.94 opening; response 0.34 s, damping 1.0 closing. Content fades with smoothstep easing and rises without pixel snapping. Shape and content never pop.
+- Open bar on the phone: one spring (damping 0.92, stiffness 340) moves the shape and its content together; closing uses damping 1.0, stiffness 520. Its window stays ready between openings.
+- Content on the laptop: fades in over 140 ms, starting 50 ms after the shape, rising 6 px. Fades out in 140 ms, retaining its vertical position if closing interrupts its entrance.
 - Leaving through the edge: tile moves up past the edge in 260 ms, ease-in, shrinking to 72%, bar gives a 4 px bump. Arriving: comes down from the edge with the opening spring.
 - Everything else: 120 to 180 ms, ease-out. When the system asks for reduced motion, cross-fade only.
 

@@ -237,6 +237,28 @@ class Trey13CoreTest {
         assertFalse(fitsClipboardText("\u2028".repeat(349_526)))
     }
 
+    @Test fun lateClipboardPullStillSendsEmptyResultForId() {
+        val clock = AtomicLong(1_000_000_000L)
+        val host = object : Host13() {
+            override fun canPullClipboard(): Boolean = true
+            override fun isQuiet(): Boolean = false
+            override fun readClipboard(reply: (String?, Boolean, ByteArray?) -> Unit) {
+                clock.addAndGet(1_200_000_001L)
+                reply("late secret", true, null)
+            }
+        }
+        host.advertisedFeatures = listOf("clipboard-pull")
+        val srv = server(host)
+        srv.nanoClock = clock::get
+        val (link, _) = openLink(srv, host, features = host.advertisedFeatures)
+        link.send(msg("clipboard.get", "id" to "pull-late"))
+        val response = link.expect("clipboard.result")
+        assertEquals("pull-late", response.getString("id"))
+        assertFalse(response.getBoolean("secret"))
+        assertFalse(response.has("text"))
+        assertFalse(response.has("data"))
+    }
+
     private fun server(host: Host13 = Host13(), port: Int = 0): PhoneServer =
         PhoneServer(host, phoneIdentity, port).also {
             servers.add(it)

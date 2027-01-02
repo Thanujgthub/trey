@@ -305,19 +305,23 @@ class Ear(private val context: Application, private val live: LiveBar) {
         main.post {
             if (!allowed() || pending != null) return@post reply(null, false, null)
             val answered = AtomicBoolean(false)
-            fun finish(text: String?, secret: Boolean, image: ByteArray?) {
-                if (answered.compareAndSet(false, true)) reply(text, secret, image)
-            }
-            lateinit var handler: (ClipData?) -> Boolean
-            val timeout = Runnable {
-                if (pending === handler) {
-                    pending = null
-                    finish(null, false, null)
-                    window?.takeIf { say == null && !again }?.let(::close)
+            lateinit var timeout: Runnable
+            fun finish(text: String?, secret: Boolean, image: ByteArray?, beforeReply: (() -> Unit)? = null) {
+                main.removeCallbacks(timeout)
+                if (answered.compareAndSet(false, true)) {
+                    beforeReply?.invoke()
+                    reply(text, secret, image)
                 }
             }
+            lateinit var handler: (ClipData?) -> Boolean
+            timeout = Runnable {
+                if (pending === handler) {
+                    pending = null
+                    window?.takeIf { say == null && !again }?.let(::close)
+                }
+                finish(null, false, null)
+            }
             handler = read@{ clip ->
-                main.removeCallbacks(timeout)
                 var dispatched = false
                 try {
                     if (!allowed() || clip == null || clip.itemCount != 1) return@read false
@@ -332,11 +336,10 @@ class Ear(private val context: Application, private val live: LiveBar) {
                         val text = wordsOf(item)
                         if (text.isNullOrEmpty() || !fitsClipboardText(text) || text == live.held) return@read false
                         dispatched = true
-                        if (answered.compareAndSet(false, true)) {
+                        finish(text, secret, null) {
                             if (stamp != 0L) handled = stamp
                             ++copies
                             live.held = null
-                            reply(text, secret, null)
                         }
                         return@read true
                     }
@@ -361,10 +364,9 @@ class Ear(private val context: Application, private val live: LiveBar) {
                         }.getOrNull()
                         main.post {
                             if (number == copies && allowed() && bytes != null) {
-                                if (answered.compareAndSet(false, true)) {
+                                finish(null, false, bytes) {
                                     if (stamp != 0L) handled = stamp
                                     live.held = null
-                                    reply(null, false, bytes)
                                 }
                             } else {
                                 finish(null, false, null)

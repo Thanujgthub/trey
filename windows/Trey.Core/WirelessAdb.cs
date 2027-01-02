@@ -47,6 +47,9 @@ internal static partial class WirelessAdb
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z")]
     private static partial Regex HostnamePattern();
 
+    [GeneratedRegex(@"^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}\z")]
+    private static partial Regex FourOctets();
+
     [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]")]
     private static partial Regex AnsiEscape();
 
@@ -132,7 +135,8 @@ internal static partial class WirelessAdb
 
         if (IPAddress.TryParse(hostPart, out var ip))
         {
-            if (ip.AddressFamily != AddressFamily.InterNetwork || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.None))
+            // 12345, 0x7f.1 and 010.0.0.1 are addresses to Windows, and not the ones that were meant.
+            if (!FourOctets().IsMatch(hostPart) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.None))
             {
                 error = "Enter a valid IP address and port.";
                 return false;
@@ -299,8 +303,9 @@ internal static partial class WirelessAdb
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(timeout);
 
-        var stdoutTask = ReadLimitedAsync(process.StandardOutput, limit.Token);
-        var stderrTask = ReadLimitedAsync(process.StandardError, limit.Token);
+        StringBuilder stdout = new(), stderr = new();
+        var stdoutTask = ReadLimitedAsync(process.StandardOutput, stdout, limit.Token);
+        var stderrTask = ReadLimitedAsync(process.StandardError, stderr, limit.Token);
         try
         {
             try
@@ -315,9 +320,15 @@ internal static partial class WirelessAdb
             catch (IOException) { }
 
             await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            return (process.ExitCode, stdout, stderr);
+            // An adb server it started may hold the pipes open for as long as it lives: what was said until now has to do.
+            try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                limit.Cancel();
+                ObserveFault(stdoutTask);
+                ObserveFault(stderrTask);
+            }
+            return (process.ExitCode, Said(stdout), Said(stderr));
         }
         catch
         {
@@ -337,9 +348,13 @@ internal static partial class WirelessAdb
     static void ObserveFault(Task task) =>
         _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 
-    static async Task<string> ReadLimitedAsync(StreamReader reader, CancellationToken cancel)
+    static string Said(StringBuilder text)
     {
-        var sb = new StringBuilder();
+        lock (text) return text.ToString();
+    }
+
+    static async Task ReadLimitedAsync(StreamReader reader, StringBuilder sb, CancellationToken cancel)
+    {
         var buffer = new char[4096];
         try
         {
@@ -347,12 +362,13 @@ internal static partial class WirelessAdb
             {
                 var read = await reader.ReadAsync(buffer, cancel).ConfigureAwait(false);
                 if (read == 0) break;
-                var remaining = MaxOutputBytes - sb.Length;
-                if (remaining > 0)
-                    sb.Append(buffer, 0, Math.Min(read, remaining));
+                lock (sb)
+                {
+                    var remaining = MaxOutputBytes - sb.Length;
+                    if (remaining > 0) sb.Append(buffer, 0, Math.Min(read, remaining));
+                }
             }
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
-        return sb.ToString();
     }
 }

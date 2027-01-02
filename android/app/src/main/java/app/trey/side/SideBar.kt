@@ -218,6 +218,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
 
     private val configuration = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
+            ownDrag = false
+            panel?.dragEnded()
             panel?.closeNow()
             // Text size, density or the way the phone is held: both are made again.
             remove()
@@ -284,6 +286,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
         fullScreen = on
         val view = handle ?: return
         if (on) {
+            ownDrag = false
+            panel?.dragEnded()
             panel?.closeNow()
             // Stays there, seen and felt by nobody, to hear when the app leaves full screen.
             params.width = 1
@@ -357,7 +361,7 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
             val gravity = Gravity.TOP or if (this@SideBar.right) Gravity.RIGHT else Gravity.LEFT
             val flags = if (touchable) params.flags and LayoutParams.FLAG_NOT_TOUCHABLE.inv() else params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
             // Android 12 drops touches that go through a window more solid than 0.8, even one of a single pixel.
-            val alpha = if (!touchable && width <= 1 && height <= 1) 0f else 1f
+            val alpha = if (!touchable) 0f else 1f
             if (params.width == width && params.height == height && params.y == y && params.gravity == gravity && params.flags == flags && params.alpha == alpha) return
             params.flags = flags
             params.alpha = alpha
@@ -680,6 +684,8 @@ class SideBar(private val context: Context, private val bar: TreyBar) {
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                ownDrag = false
+                panel?.dragEnded()
                 panel?.closeNow()
                 return
             }

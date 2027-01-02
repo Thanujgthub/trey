@@ -12,6 +12,8 @@ public sealed partial class TreyEngine
     readonly Dictionary<string, long> _opened = [];
     readonly byte[] _clipSalt = RandomNumberGenerator.GetBytes(32);
     byte[]? _mirrored, _received, _private;
+    const int SeenMax = 16;
+    readonly List<byte[]> _seen = []; // what this laptop and the phone exchanged, oldest first
     long _receivedVersion;
     int _mirrorRevision;
     long _quietUntil;
@@ -45,8 +47,29 @@ public sealed partial class TreyEngine
     byte[] ClipHash(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
-        try { return HMACSHA256.HashData(_clipSalt, bytes); }
+        try { return ClipHash(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    byte[] ClipHash(byte[] bytes) => HMACSHA256.HashData(_clipSalt, bytes);
+
+    /// <summary>True when it was known already. It counts as the newest either way.</summary>
+    bool Seen(byte[] hash)
+    {
+        lock (_gate)
+        {
+            var known = _seen.RemoveAll(h => h.AsSpan().SequenceEqual(hash)) > 0;
+            if (_seen.Count == SeenMax) _seen.RemoveAt(0);
+            _seen.Add(hash);
+            return known;
+        }
+    }
+
+    /// <summary>A pulled clip is on this laptop's clipboard. Not before: one that was dropped on the way may be pulled again.</summary>
+    internal void Pulled(PulledClip clip)
+    {
+        if (clip.Text is { } text) Seen(ClipHash(text));
+        else if (clip.Image is { } image) Seen(ClipHash(image));
     }
 
     public void RecordLocalClip(string text)
@@ -121,6 +144,7 @@ public sealed partial class TreyEngine
             var hash = ClipHash(text);
             if (hash.AsSpan().SequenceEqual(_mirrored) || hash.AsSpan().SequenceEqual(_received) || hash.AsSpan().SequenceEqual(_private)) return;
             _mirrored = hash;
+            Seen(hash);
             var recvVer = _receivedVersion;
             RecordClip(text, Direction.ToPhone);
             Link.Poke();
@@ -143,7 +167,9 @@ public sealed partial class TreyEngine
             _mirrored = null;
             _received = null;
             _receivedVersion++;
-            RememberSecret(text, ClipHash(text));
+            var hash = ClipHash(text);
+            Seen(hash);
+            RememberSecret(text, hash);
             Link.Poke();
             Interlocked.Increment(ref _copies);
             QueueCopy(session, () =>
@@ -154,6 +180,20 @@ public sealed partial class TreyEngine
             }, deliberate: true);
             return true;
         }
+    }
+
+    /// <summary>Before another phone is paired here: nothing of the last one stays on the bar. What waits for any phone does.</summary>
+    internal void Vacate()
+    {
+        lock (_gate)
+        {
+            if (Peer is not null) return;
+            ItemList.Vacate();
+            ClearClips();
+            _seen.Clear();
+            _private = null;
+        }
+        Pairer.Reset();
     }
 
     string? pullId;
@@ -179,7 +219,7 @@ public sealed partial class TreyEngine
             {
                 if (!t.IsCompletedSuccessfully || !t.Result) completion.TrySetResult(null);
             }, TaskScheduler.Default);
-            var clip = await completion.Task.WaitAsync(TimeSpan.FromMilliseconds(1250), session);
+            var clip = await completion.Task.WaitAsync(Options.PullTimeout, session);
             return session == Link.Lifetime && !session.IsCancellationRequested ? clip : null;
         }
         catch (Exception e) when (e is TimeoutException or OperationCanceledException) { return null; }
@@ -201,6 +241,22 @@ public sealed partial class TreyEngine
             clip = new(text, secret, null);
         else if (!secret && message.Base64("data") is { Length: > 0 and <= PictureMax } image && IsPngOrJpeg(image))
             clip = new(null, false, image);
+        if (clip is not null)
+        {
+            var hash = clip.Text is { } words ? ClipHash(words) : ClipHash(clip.Image!);
+            lock (_gate)
+            {
+                // The phone holds something else by now, so what it got last may be sent once more.
+                if (!hash.AsSpan().SequenceEqual(_mirrored) && !hash.AsSpan().SequenceEqual(_received)) _mirrored = _received = null;
+                // It came from here or was here already: whatever this laptop holds now is newer.
+                // shortcut: an old clip copied on the phone again is not pulled, until the protocol says when it was copied.
+                if (_seen.Exists(h => h.AsSpan().SequenceEqual(hash)))
+                {
+                    Seen(hash);
+                    clip = null;
+                }
+            }
+        }
         target.TrySetResult(clip);
     }
 

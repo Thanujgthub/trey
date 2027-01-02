@@ -1,6 +1,7 @@
 package app.trey.ui
 
 import android.app.ActivityManager
+import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -85,17 +86,21 @@ private fun rememberGlassEffects(): Boolean {
     return !lowRam && !highContrast
 }
 
+fun isReducedMotion(context: Context): Boolean =
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
 @Composable
 private fun rememberReducedMotion(): Boolean {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     var reduced by remember(resolver) {
-        mutableStateOf(Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
+        mutableStateOf(isReducedMotion(context))
     }
     DisposableEffect(resolver) {
         val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE) ?: return@DisposableEffect onDispose {}
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                reduced = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+                reduced = isReducedMotion(context)
             }
         }
         resolver.registerContentObserver(uri, false, observer)

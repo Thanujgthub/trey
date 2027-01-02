@@ -44,6 +44,9 @@ public sealed partial class ClipboardWatcher : IDisposable
     private static readonly ClipMemory Memory = new();
     private static uint _ownSequence; // written from any thread, together with what it stands for while the clipboard is open
 
+    private static uint _phoneSequence; // the last of them that was copied on the phone
+    private static long _localAt = long.MinValue / 2; // when anything else was put on it
+
     private readonly HwndSource _window;
     private readonly DispatcherTimer _settle = new(DispatcherPriority.Normal);
     private TaskCompletionSource? _busy;
@@ -76,6 +79,17 @@ public sealed partial class ClipboardWatcher : IDisposable
         AddClipboardFormatListener(_window.Handle);
     }
 
+    /// <summary>Environment.TickCount64 when something not from the phone was last put on it. Known at once, not when it has settled: a paste may follow right away.</summary>
+    public static long LocalCopyAt => Volatile.Read(ref _localAt);
+
+    /// <summary>This text is on it already, with whatever formatting lies beside it.</summary>
+    public static bool HoldsText(string text)
+    {
+        if (!OpenClipboard(0)) return false;
+        try { return Has(UnicodeText) && Prints(0).Exists(p => p.AsSpan().SequenceEqual(Memory.OfText(text))); }
+        finally { CloseClipboard(); }
+    }
+
     internal static bool IsKnownSecret(ReadOnlySpan<char> text) => Memory.IsSecret(text);
 
     public static bool IsSupportedImage(ReadOnlySpan<byte> bytes) =>
@@ -83,7 +97,7 @@ public sealed partial class ClipboardWatcher : IDisposable
             && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A
         || bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF;
 
-    /// <summary>False when another app would not let go of the clipboard or the bytes are not a valid PNG/JPEG.</summary>
+    /// <summary>A picture pulled from the phone. False when another app would not let go of the clipboard or the bytes are not a valid PNG/JPEG.</summary>
     public static bool SetPicture(byte[] bytes)
     {
         if (!IsSupportedImage(bytes)) return false;
@@ -91,16 +105,16 @@ public sealed partial class ClipboardWatcher : IDisposable
         {
             var data = new DataObject();
             data.SetImage(SmallPicture.Decode(bytes, LongestSide));
-            return Put(data, Memory.OfPicture(bytes, bytes[0] == 137), false);
+            return Put(data, Memory.OfPicture(bytes, bytes[0] == 137), false, true);
         }
         catch (Exception e) when (SmallPicture.IsUnreadable(e) || e is OutOfMemoryException) { return false; }
     }
 
-    public bool SetText(string text, bool secret = false) => Put(Data(text, secret), Memory.OfText(text), secret);
+    public bool SetText(string text, bool secret = false, bool fromPhone = false) => Put(Data(text, secret), Memory.OfText(text), secret, fromPhone);
 
     /// <summary>On a thread of its own: decoding a large photo and handing it over takes long enough to be seen.
     /// Null when something else was copied in that time: then that stays.</summary>
-    public static Task<bool?> SetFiles(IReadOnlyList<string> paths)
+    public static Task<bool?> SetFiles(IReadOnlyList<string> paths, bool fromPhone = false)
     {
         var existing = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(Path.GetFullPath).ToArray();
         if (existing.Length == 0) return Task.FromResult<bool?>(false);
@@ -108,7 +122,7 @@ public sealed partial class ClipboardWatcher : IDisposable
         return Native.Sta<bool?>(() =>
         {
             var data = Data(existing);
-            return GetClipboardSequenceNumber() == before ? Put(data, Memory.OfFiles(string.Join('\0', existing)), false) : null;
+            return GetClipboardSequenceNumber() == before ? Put(data, Memory.OfFiles(string.Join('\0', existing)), false, fromPhone) : null;
         });
     }
 
@@ -147,7 +161,7 @@ public sealed partial class ClipboardWatcher : IDisposable
     }
 
     /// <summary>The print is known before the write: another app can put the same back at any moment after it.</summary>
-    private static bool Put(DataObject data, byte[] print, bool secret)
+    private static bool Put(DataObject data, byte[] print, bool secret, bool fromPhone)
     {
         data.SetData(Own, new MemoryStream([1]));
         var isNew = Memory.Add(print, secret);
@@ -167,7 +181,9 @@ public sealed partial class ClipboardWatcher : IDisposable
                     // Nobody can change it while it is open. When somebody already has, that is not ours.
                     if (!Has(_own)) break;
                     Memory.Wrote([print, .. Prints(MostRead)], secret);
-                    Volatile.Write(ref _ownSequence, GetClipboardSequenceNumber());
+                    var sequence = GetClipboardSequenceNumber();
+                    Volatile.Write(ref _ownSequence, sequence);
+                    if (fromPhone) Volatile.Write(ref _phoneSequence, sequence);
                 }
                 finally { CloseClipboard(); }
                 break;
@@ -187,6 +203,7 @@ public sealed partial class ClipboardWatcher : IDisposable
     {
         var sequence = GetClipboardSequenceNumber();
         if (_disposed || sequence == _seen) return;
+        if (sequence != Volatile.Read(ref _phoneSequence)) Volatile.Write(ref _localAt, Environment.TickCount64);
         // Whatever was being read is no longer there.
         _generation++;
         _tries = 0;

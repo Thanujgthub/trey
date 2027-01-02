@@ -3,21 +3,22 @@
 ## 1.5.0 (2027-01-02)
 
 ### Added
-- Windows: multi-device ecosystem via `TreyHub` — keep multiple paired phones connected concurrently on a shared `AdbServer` (`5037`) with isolated `phones/<id>` folders, `Phones • <Name> ▾` switcher, per-device clipboard sharing toggles, loop-free text/image relay (5 s SHA-256 echo deduplication, secret/quiet filtering), and active-phone-scoped `Ctrl+V` `clipboard-pull`.
+- Windows: multi-device ecosystem via `TreyHub` — keep multiple paired phones connected concurrently on a shared `AdbServer` (`5037`) with isolated `phones/<id>` folders, `Phones • <Name> ▾` switcher, per-device clipboard sharing toggles, loop-free text/image relay (5 s SHA-256 echo deduplication, secret/quiet filtering), and opt-in active-phone-scoped `Ctrl+V` `clipboard-pull` (off by default).
 - Windows: explicit Android Wireless debugging pairing and connection in phone setup. Pairing codes use a masked field and are passed to `adb` over stdin, never command-line arguments.
 
 ### Fixed
 - Windows: complete ADB command writes and clearer offline/authorization diagnostics during setup; invalid wireless input no longer clears another wireless action's busy state.
 - Windows & Android: resolved audit issues across `Ear`, `PhoneServer`, `Notices`, `Actions`, `FolderZip`, `Handle`, `Hotkeys`, `MediaControl`, `ClipboardWatcher`, `SettingsView`, `SetupView`, `Island`, `Laptop`, `TreyEngine`, `PhoneSetup`, `AdbServer`, and `Theme`.
-- Android: fixed `usbTest` build ordering so it inherits release optimization (R8 minify, resource shrinking, `isDebuggable = false`, `speed-profile` ART compilation — shrinking APK size from 30.95 MB to 3.11 MB).
+- Android: configured the internal `usbTest` build type to inherit release optimization (R8 minification, resource shrinking, and `isDebuggable = false`).
 
 ### Changed
-- Android: unified edge-panel open/close onto a single warm spring (`spring(0.92f, 340f)`) driving notch geometry and content emergence together, replaced per-frame keyboard `wm.updateViewLayout` with `Handle.slideFrom`, synced `Notch`/`Theme` springs, added 120 ms cold-load thumbnail fade-ins, reused `Placed` on grid scroll, and animated `Copies ↔ Things` and Settings row expansions.
+- Android: unified edge-panel opening onto a single warm spring (`spring(0.92f, 340f)`) driving notch geometry and content emergence together, with critically damped closing (`spring(1f, 520f)`), replaced per-frame keyboard `wm.updateViewLayout` with `Handle.slideFrom`, synced `Notch`/`Theme` springs, added 120 ms cold-load thumbnail fade-ins, reused `Placed` on grid scroll, and animated `Copies ↔ Things` and Settings row expansions.
 - Android: shared dark glass-style surfaces with solid fallbacks for low-memory devices and high-contrast text.
 - Windows: dark glass-style surfaces, reflective borders and brighter opaque text, with opaque high-contrast fallbacks.
 - Windows: the bar opens after 90 ms of hover in both normal and tucked states (previously 160 ms and 400 ms).
 - Windows: smoother opening spring with less bounce, eased content fades and continuous content movement.
 - Windows: gentler closing spring and a longer content fade, without a position jump when closing interrupts opening.
+- Android: the bar, the app and the notification no longer keep asking about `Copying is off`. Run **Set up** again to allow log access after a restart.
 - Windows and Android versions are both `1.5.0` (Android `versionCode` `8`).
 
 ## 1.4.1 (2026-12-30)

@@ -29,6 +29,7 @@ public partial class SettingsView : UserControl
             var menu = new ContextMenu { PlacementTarget = Phones, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
             bar.Menu(Phones, menu, Fill);
             Phones.Click += (_, _) => { Fill(menu); menu.IsOpen = true; };
+            hub.DevicesChanged += () => { if (menu.IsOpen) Fill(menu); };
 
             void Fill(ContextMenu list)
             {

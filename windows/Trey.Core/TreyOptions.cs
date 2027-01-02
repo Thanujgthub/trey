@@ -40,5 +40,7 @@ public sealed record TreyOptions(string DataFolder, string LaptopName, string Ap
     internal TimeSpan Debounce { get; init; } = TimeSpan.FromMilliseconds(150);
     internal TimeSpan RingFor { get; init; } = TimeSpan.FromSeconds(65);
     internal TimeSpan SetupEvery { get; init; } = TimeSpan.FromSeconds(1);
+    /// <summary>A paste waits for it, so it is short. The phone needs a moment to come to the front and read, and gives up after 1.2 s.</summary>
+    internal TimeSpan PullTimeout { get; init; } = TimeSpan.FromMilliseconds(800);
     internal TimeSpan PipeStall { get; init; } = TimeSpan.FromSeconds(30);
 }

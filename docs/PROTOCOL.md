@@ -35,7 +35,7 @@ Raw file bytes follow certain frames on a pipe (section 7), never on a link.
 The laptop speaks first on every connection:
 
 ```json
-{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.4.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256"]}
+{"t":"open","v":1,"as":"link","name":"MY-LAPTOP","app":"1.5.0","features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256","clipboard-pull"]}
 ```
 
 Optional `features` keeps `v:1` backward compatible with 1.2.x peers: an extension is enabled only when both sides advertise it on the current link. The laptop does so in `open`, the phone in `welcome`.
@@ -64,16 +64,17 @@ One per pair, kept open all the time. A new link from the same pin replaces the 
 Phone answers `open` with:
 
 ```json
-{"t":"welcome","v":1,"name":"Demo Phone","app":"1.4.0",
+{"t":"welcome","v":1,"name":"Demo Phone","app":"1.5.0",
  "battery":82,"charging":false,"photos":true,"port":28739,
  "addrs":["192.168.1.23","100.101.102.103"],"lacks":["copy","codes"],
- "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256"],
+ "features":["link-open","text-inbox","capture-clipboard","phone-quiet","call-state","media-lock","transfer-sha256","clipboard-pull"],
  "quietForMs":0}
 ```
 
 - `addrs`: IPv4 addresses of every interface that is up, except loopback and mobile data. The laptop stores them and tries them later.
 - `photos`: the phone may show its camera roll (permission given and the owner left it on).
-- `lacks`: what the owner of the phone wants but its system does not allow yet: `bar` (the bar at the phone's edge), `copy` (what is copied there arrives here by itself), `codes`. The set-up by cable (section 11) allows all three. Missing in versions before 1.2.0.
+- `lacks`: what the owner of the phone wants but its system does not allow yet: `bar` (the bar at the phone's edge), `copy` (what is copied there arrives here by itself), `codes`. Set-up over ADB (section 11) allows all three. Missing in versions before 1.2.0.
+- `features`: extensions supported on this link. Android advertises `clipboard-pull` when phone-to-laptop copying and overlay permission are enabled.
 - Whenever any of these change: `{"t":"status", ...same fields without v...}`.
 
 Messages on the link, any time, either direction unless marked:
@@ -85,8 +86,8 @@ Messages on the link, any time, either direction unless marked:
 | `offer` | P→L | `id name mime size mtime` `thumb?` `batch?` `how?` `paste?` | the phone put a file on the bar, fetch it. `how:"copy"` is a copied picture; `how:"capture"` with optional `paste:true` is a fresh photo or PDF scan requested for the laptop clipboard |
 | `got` | both | `id` | I have that file or text safely; forget about it |
 | `failed` | both | `id why` | this thing will not finish; do not retry by yourself |
-| `clipboard.get` | L→P | `id` | Both advertise `clipboard-pull`. Read once on the authenticated link with the same privacy and quiet checks as automatic copying. |
-| `clipboard.result` | P→L | `id`, `secret`, optional `text` or `data` | Same live link and request only. Text up to 1 MiB or non-private base64 PNG/JPEG up to 3,000,000 decoded bytes. Empty means unavailable. No queue, history or relay. Windows expires requests after 1.25 seconds. |
+| `clipboard.get` | L→P | `id` | Both advertise `clipboard-pull`. Read once on the authenticated link with the same privacy and quiet checks as automatic copying. The laptop waits 800 ms, then pastes what it has. |
+| `clipboard.result` | P→L | `id`, `secret`, optional `text` or `data` | Same live link and request only. Text up to 1 MiB or non-private base64 PNG/JPEG up to 3,000,000 decoded bytes. Empty means unavailable. No queue, history or relay. A reading that took the phone more than 1.2 s is dropped and answered empty. The laptop ignores a late answer, and a clip that is among the last 16 the two exchanged. |
 | `cancel` | both | `id` | the owner stopped it; both sides drop partial data. With the id of a batch: everything of it that has not finished. Each side sends its last 100 again after every `welcome`, because it cannot know whether the other one heard them. The laptop answers an `offer` of a cancelled thing with `cancel` |
 | `text` | both | `id text how` `secret?` `old?` | `how` is `copy` (put on the clipboard), `share` (same, and show it as an item), or `inbox` (bar item only, ≤ 16 KiB UTF-8, leaves both clipboards untouched). `old:true` marks a queued `share` replay older than 60 s so the receiver keeps it in history without overwriting the clipboard. `secret:true` comes with `copy` only |
 | `link.open` | both | `id url` | ask the other device to open an absolute `http`/`https` URL (≤ 4096 bytes, no credentials/control chars). Acked with `got` or `failed` (`why:"bad"`). Never writes clipboards; 5-min in-memory ID dedupe |
@@ -198,7 +199,7 @@ P  {"t":"saved","where":"Download/Trey/Report.pdf"}
 The owner compares one six digit number on both screens. No typing, no camera.
 
 ```
-L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.4.0","commit":"<base64 SHA-256 of nonceL>"}
+L  {"t":"open","v":1,"as":"pair","name":"MY-LAPTOP","app":"1.5.0","commit":"<base64 SHA-256 of nonceL>"}
 P  {"t":"pair","name":"Demo Phone","nonce":"<base64 nonceP>"}
 L  {"t":"pair","nonce":"<base64 nonceL>"}        phone checks it against commit, closes if wrong
    both show the code

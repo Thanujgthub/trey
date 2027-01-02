@@ -16,6 +16,7 @@ public sealed class TreyHub : ITrey
         public readonly TreyEngine Engine = engine;
         public volatile bool Share = share;
         public bool Paired = engine.Peer != null;
+        public (LinkState, string?) Listed = (engine.Phone.State, engine.Phone.Name);
     }
 
     readonly Lock _gate = new();
@@ -32,6 +33,9 @@ public sealed class TreyHub : ITrey
 
     public bool AnyCallActive => sessions.Any(s => s.Engine.Phone.InCall || s.Engine.Phone.Call is not null);
     public event Action? CallStateChanged;
+
+    /// <summary>Any phone, also one that is not selected, was connected, lost, paired, renamed or forgotten.</summary>
+    public event Action? DevicesChanged;
 
     public TreyHub(TreyOptions options, Func<TreyOptions, TreyEngine>? factory = null)
     {
@@ -72,28 +76,32 @@ public sealed class TreyHub : ITrey
 
     Session CreateSession(string id, bool share)
     {
+        var folder = sessions.Length == 0 ? "" : Path.Combine(Primary.Settings.ReceivedFolder, id);
         var engine = create(id == "legacy" ? options : options with
         {
             DataFolder = Path.Combine(options.DataFolder, "phones", id),
-            DefaultReceivedFolder = Path.Combine(options.DefaultReceivedFolder, id)
+            DefaultReceivedFolder = folder
         });
+        // Saved while it did not follow the first phone's folder yet.
+        if (id != "legacy") MoveAlong(engine, Path.Combine(options.DefaultReceivedFolder, id), folder);
         var s = new Session(id, engine, share);
         engine.ClipboardAllowed = () => Eligible(s);
         sessions = [.. sessions, s];
         engine.PhoneChanged += () =>
         {
             if (disposed) return;
-            if (s.Paired && engine.Peer == null)
+            bool paired = engine.Peer != null, was = s.Paired;
+            s.Paired = paired;
+            if (was && !paired)
             {
                 s.Share = false;
-                s.Paired = false;
                 Session? next;
                 lock (_gate)
                     next = s == active ? sessions.FirstOrDefault(x => x.Engine.Peer != null) : null;
                 if (next is not null) SelectPhone(next.Id);
                 else Save();
             }
-            s.Paired = engine.Peer != null;
+            else if (paired && !was) Save();
             bool callFlipped;
             lock (_gate)
             {
@@ -102,6 +110,12 @@ public sealed class TreyHub : ITrey
                 if (callFlipped) anyCall = nowCall;
             }
             if (callFlipped) Post(() => { if (!disposed) CallStateChanged?.Invoke(); });
+            var listed = (engine.Phone.State, engine.Phone.Name);
+            if (listed != s.Listed)
+            {
+                s.Listed = listed;
+                DevicesChanged?.Invoke();
+            }
             if (s == active) PhoneChanged?.Invoke();
         };
         engine.TextArrived += (text, secret, isShare) => Receive(s, text, secret, isShare);
@@ -115,7 +129,7 @@ public sealed class TreyHub : ITrey
         engine.ShotsChanged += () => { if (!disposed && s == active) ShotsChanged?.Invoke(); };
         engine.FoundChanged += () => { if (!disposed && s == active) FoundChanged?.Invoke(); };
         engine.PairingChanged += () => { if (!disposed && s == active) PairingChanged?.Invoke(); };
-        engine.SettingsChanged += () => { if (!disposed && s == active) SettingsChanged?.Invoke(); };
+        engine.SettingsChanged += () => { if (!disposed && (s == active || engine == Primary)) SettingsChanged?.Invoke(); };
         return s;
     }
 
@@ -140,17 +154,30 @@ public sealed class TreyHub : ITrey
     public string AddPhone()
     {
         Session slot;
-        bool startNow = false, lockNow = false;
+        bool startNow = false, lockNow = false, reused = false;
         lock (_gate)
         {
             var existing = sessions.FirstOrDefault(s => s.Engine.Peer == null);
-            if (existing is not null) slot = existing;
+            if (existing is not null)
+            {
+                slot = existing;
+                reused = slot != active;
+                // Nobody agreed to share with the phone that comes now.
+                if (reused) slot.Share = false;
+            }
             else
             {
                 slot = CreateSession(Guid.NewGuid().ToString("N"), false);
                 startNow = started;
                 lockNow = locked;
             }
+        }
+        if (reused) slot.Engine.Vacate();
+        // Sharing is off in a slot whose phone was forgotten, and on in the first one while it never had any.
+        if (!slot.Share)
+        {
+            var own = slot.Engine == Primary ? Primary.Settings.ReceivedFolder : Path.Combine(Primary.Settings.ReceivedFolder, slot.Id);
+            slot.Engine.Update(WithLaptop(new TreySettings { ReceivedFolder = own }, Primary.Settings));
         }
         if (lockNow) slot.Engine.Locked(true);
         if (startNow) slot.Engine.Start();
@@ -219,8 +246,12 @@ public sealed class TreyHub : ITrey
     long selection;
     public bool CanPull => Eligible(active) && Settings.TakeClipboard && Settings.PullClipboardOnPaste && Phone.Supports("clipboard-pull");
 
-    public async Task<PulledClip?> PullAsync()
+    const int LocalCopyGrace = 5000;
+
+    /// <summary>Null also right after a copy on this laptop: that is what the owner wants to paste. localCopyAt is its Environment.TickCount64.</summary>
+    public async Task<PulledClip?> PullAsync(long localCopyAt = long.MinValue / 2)
     {
+        if (Environment.TickCount64 - localCopyAt < LocalCopyGrace) return null;
         var source = active;
         var revision = selection;
         if (!CanPull) return null;
@@ -230,52 +261,48 @@ public sealed class TreyHub : ITrey
         return result;
     }
 
+    /// <summary>To be called once a pulled clip is on this laptop's clipboard, so that no phone brings it back over a newer copy.</summary>
+    public void Pulled(PulledClip clip)
+    {
+        foreach (var s in sessions) s.Engine.Pulled(clip);
+    }
+
     bool Eligible(Session s) => !disposed && !locked && s.Share &&
         s.Engine.Phone is { State: LinkState.Connected, IsQuiet: false };
-    readonly Dictionary<string, long> recent = [];
-    bool Echo(string key)
+    /// <summary>What was passed on a moment ago, and to which phones another one's copy went.</summary>
+    readonly Dictionary<string, (Session[] To, long At)> recent = [];
+
+    /// <summary>Passes a copy on to the other phones, the same one once in 5 s. True when it only comes back from a phone it was passed on to.</summary>
+    bool Relay(Session? source, string key, Action<TreyEngine> send)
     {
+        var targets = sessions.Where(s => s != source && Eligible(s) && (source is not null || s.Engine.Settings.MirrorClipboard)).ToArray();
         lock (recent)
         {
             var now = Environment.TickCount64;
-            foreach (var old in recent.Where(p => now - p.Value > 5000).ToArray()) recent.Remove(old.Key);
-            return !recent.TryAdd(key, now);
+            foreach (var old in recent.Where(p => now - p.Value.At > 5000).ToArray()) recent.Remove(old.Key);
+            if (source is not null && recent.TryGetValue(key, out var before)) return before.To.Contains(source);
+            if (targets.Length > 0) recent[key] = (source is null ? [] : targets, now);
         }
+        foreach (var s in targets) send(s.Engine);
+        return false;
     }
 
-    static string Digest(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
-    public void MirrorClipboard(string text) => Relay(null, text);
+    static string TextKey(string text) => "t" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    static string PictureKey(byte[] image) => "p" + Convert.ToHexString(SHA256.HashData(image));
+    public void MirrorClipboard(string text) => Relay(null, TextKey(text), e => e.MirrorClipboard(text));
     void Receive(Session source, string text, bool secret, bool isShare = false)
     {
         if (!Eligible(source) || (!isShare && !source.Engine.Settings.TakeClipboard)) return;
         if (secret) ProtectClip(text);
-        if (secret || Relay(source, text)) ClipboardArrived?.Invoke(text, secret);
-    }
-    bool Relay(Session? source, string text)
-    {
-        var targets = sessions.Where(s => s != source && Eligible(s) && (source is not null || s.Engine.Settings.MirrorClipboard)).ToArray();
-        if (source is null && targets.Length == 0) return false;
-        if (Echo("t" + Digest(Encoding.UTF8.GetBytes(text)))) return false;
-        foreach (var s in targets)
-            if (source is not null) s.Engine.RelayClipboard(text);
-            else s.Engine.MirrorClipboard(text);
-        return true;
+        // What was shared was meant for this laptop, not for the clipboards of the other phones.
+        if (!secret && !isShare && Relay(source, TextKey(text), e => e.RelayClipboard(text))) return;
+        ClipboardArrived?.Invoke(text, secret);
     }
 
     public int PictureRoom => sessions.Max(s => Eligible(s) ? s.Engine.PictureRoom : 0);
     int RelayPictureRoom(Session? source) => sessions.Where(s => s != source && Eligible(s))
         .Select(s => s.Engine.RelayPictureLimit).DefaultIfEmpty(0).Max();
-    public void MirrorPicture(byte[] image) => RelayPicture(null, image);
-    bool RelayPicture(Session? source, byte[] image)
-    {
-        var targets = sessions.Where(s => s != source && Eligible(s) && (source is not null || s.Engine.Settings.MirrorClipboard)).ToArray();
-        if (source is null && targets.Length == 0) return false;
-        if (Echo("p" + Digest(image))) return false;
-        foreach (var s in targets)
-            if (source is not null) s.Engine.RelayPicture(image);
-            else s.Engine.MirrorPicture(image);
-        return true;
-    }
+    public void MirrorPicture(byte[] image) => Relay(null, PictureKey(image), e => e.MirrorPicture(image));
     async void ReceivePicture(Session source, PhonePicture picture)
     {
         if (disposed) return;
@@ -293,7 +320,7 @@ public sealed class TreyHub : ITrey
             if (length <= limit)
             {
                 var bytes = await File.ReadAllBytesAsync(picture.Path);
-                if (disposed || !Eligible(source) || !source.Engine.Settings.TakeClipboard || !RelayPicture(source, bytes)) return;
+                if (disposed || !Eligible(source) || !source.Engine.Settings.TakeClipboard || Relay(source, PictureKey(bytes), e => e.RelayPicture(bytes))) return;
             }
             PictureArrived?.Invoke(picture);
         }
@@ -303,8 +330,8 @@ public sealed class TreyHub : ITrey
     public async ValueTask DisposeAsync()
     {
         disposed = true;
-        await Task.WhenAll(sessions.Select(s => s.Engine.DisposeAsync().AsTask()));
-        sharedAdb?.Dispose();
+        try { await Task.WhenAll(sessions.Select(s => s.Engine.DisposeAsync().AsTask())); }
+        finally { sharedAdb?.Dispose(); }
     }
 
     public PhoneInfo Phone => Current.Phone;
@@ -356,8 +383,31 @@ public sealed class TreyHub : ITrey
     public void PairAddress(string address) => Current.PairAddress(address);
     public void AnswerPairing(bool yes) => Current.AnswerPairing(yes);
     public void Forget() => Current.Forget();
-    public TreySettings Settings => Current.Settings;
+
+    // What concerns the laptop and not a phone is kept with the first one, whichever is selected.
+    TreyEngine Primary => sessions[0].Engine;
+    static TreySettings WithLaptop(TreySettings phone, TreySettings laptop) => phone with
+    {
+        StartWithWindows = laptop.StartWithWindows, GlobalHotkeys = laptop.GlobalHotkeys,
+        BarPosition = laptop.BarPosition, FollowPointer = laptop.FollowPointer,
+    };
+
+    static void MoveAlong(TreyEngine engine, string from, string to)
+    {
+        if (string.Equals(engine.Settings.ReceivedFolder, from, StringComparison.OrdinalIgnoreCase))
+            engine.Update(engine.Settings with { ReceivedFolder = to });
+    }
+
+    public TreySettings Settings => WithLaptop(Current.Settings, Primary.Settings);
     public event Action? SettingsChanged;
-    public void Update(TreySettings settings) => Current.Update(settings);
+    public void Update(TreySettings settings)
+    {
+        var folder = Primary.Settings.ReceivedFolder;
+        Current.Update(settings);
+        Primary.Update(WithLaptop(Primary.Settings, settings));
+        // The folders of the other phones lie in the first one's, unless the owner chose another.
+        foreach (var s in sessions.Skip(1))
+            MoveAlong(s.Engine, Path.Combine(folder, s.Id), Path.Combine(Primary.Settings.ReceivedFolder, s.Id));
+    }
     public string TempFolder => Current.TempFolder;
 }
