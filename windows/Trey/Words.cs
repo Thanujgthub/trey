@@ -49,6 +49,8 @@ static class Words
     public const string ShortcutsTip = "Alt+Shift+S sends what is selected in Explorer, or what was copied\nAlt+Shift+P puts the phone's last photo on the clipboard\nAlt+Shift+T opens and closes the bar";
     public const string Control = "Phone controls this laptop", ControlSub = "Music, sound, lock and sleep";
 
+    public static string SentTo(string phone) => "Sent to " + phone;
+    public static string WaitingFor(string phone) => "Waiting for " + phone;
     public static string LeftOut(int count) => count == 1 ? "1 file was left out" : $"{count} files were left out";
     public static string BatteryLow(int percent) => $"The phone is at {percent}%";
     public static string ShortcutsTaken(string letters) => $"Another app has Alt+Shift+{string.Join(" and ", letters.ToCharArray())}";
@@ -226,13 +228,15 @@ static class Words
         return link.TrimEnd('/');
     }
 
-    public static string DropInfo(DropPeek p, LinkState link)
+    /// <param name="to">The phone it goes to, when there are several. First, so that a long line does not cut it off.</param>
+    public static string DropInfo(DropPeek p, LinkState link, string? to)
     {
         var what = p.IsLink ? p.IsText ? Link : "Link or picture" : p.IsText ? Text
             : p.Count == 0 ? "Files"
             : p.IsFolder ? p.Count == 1 ? "1 folder" : $"{p.Count} folders"
             : p.Bytes is long b ? $"{Files(p.Count)}, {Size(b)}"
             : p.Count == 1 ? Files(1) : $"{p.Count} things";
+        if (to is not null) what = $"To {to}. {what}";
         return link == LinkState.Connected ? what : $"{what}. {Waits(Direction.ToPhone, link)}";
     }
 

@@ -64,9 +64,9 @@ Behaviour:
 - Never takes the keyboard by itself, only for typing an address and for a file dialog. It stays open as long as it has the keyboard, Escape closes it, and the app the owner was working in gets the keyboard back.
 - Grows with Windows' text size, as far as the screen has room.
 - Right-click anywhere on the bar gives Open Trey (the window), Settings and Quit, also while no phone is paired, and `Ring the phone` while it is connected.
-- Goes to **drop** the moment something is dragged over it, whatever state it was in: `Drop to send` on the left, `Pin here` on the right.
+- Goes to **drop** the moment something is dragged over it, whatever state it was in: `Drop to send` on the left (with its info line prefixed by `To <device>. ` when two or more phones are paired), `Pin here` on the right.
 - Global shortcuts (toggleable): `Alt+Shift+S` sends the active Explorer selection (or clipboard), `Alt+Shift+P` copies the newest phone photo, `Alt+Shift+T` opens the bar with keyboard focus. `Shift+Drag` on a photo tile (or `Copy smaller`) exports a clean <= 1600 px JPEG stripped of EXIF/GPS metadata.
-- Goes to **live** by itself when a transfer starts while the bar is closed. Files sent together are one thing there, from the first to the last. Finished: stays 5 s for something that arrived (it can be dragged from there) or failed, 2 s for something that left.
+- Goes to **live** by itself when a transfer starts while the bar is closed. Files sent together are one thing there, from the first to the last. Finished: stays 5 s for something that arrived (it can be dragged from there) or failed, 2 s for something that left. When two or more phones are paired, sending says `Sent to <device>` (or `Waiting for <device>` while it is away).
 - What is put on it while the phone is away shows in **live** for 5 s, with when it goes.
 - A failure waits to be seen: dot and tucked line stay in fail until the bar is opened.
 - Whatever it cannot do, it says for 3 s: in the header while it is open, else in **live** with a warning triangle.
@@ -226,11 +226,11 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | moving | `42%, 18 MB/s, 3 min` for a single file, `42%, 18 MB/s` for several | `42%, 18 MB/s` |
 | arrived | `From phone, 2 min` | `From laptop, 2 min` |
 | left | `On phone, 2 min` | `On laptop, 2 min` |
-| drop | `Drop to send` + `3 files, 24 MB` / `2 folders` / `3 things` / `Link` | |
-| drop, phone away | `3 files, 24 MB. Goes when the phone is back` | |
+| drop | `Drop to send` + (`To <device>. ` when 2+ paired) + `3 files, 24 MB` / `2 folders` / `3 things` / `Link` | |
+| drop, phone away | (`To <device>. ` when 2+ paired) + `3 files, 24 MB. Goes when the phone is back` | |
 | live, arrived | `Saved. Drag it anywhere.` | |
 | live, text | `Copied from phone` + its first line, `••••••••` when it is private | |
-| live, left | `On your phone` | `On your laptop` |
+| live, left | `On your phone` (`Sent to <device>` / `Waiting for <device>` on send when 2+ paired) | `On your laptop` |
 | find | `Open Trey on your phone` / `It shows up here by itself when both are on the same Wi-Fi.` | `Open Trey on your laptop` / `The two find each other on the same Wi-Fi.` |
 | connecting | `Connecting` | |
 | find, forgotten | `The phone forgot this laptop` / `Open Trey there to connect again` | |

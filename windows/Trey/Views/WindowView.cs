@@ -380,7 +380,7 @@ sealed class WindowView : UserControl, IShow
 
     public void ShowDrop(DropPeek peek)
     {
-        dropInfo.Text = Words.DropInfo(peek, Trey.Phone.State);
+        dropInfo.Text = Words.DropInfo(peek, Trey.Phone.State, Shows.Recipient(Trey));
         drop.Visibility = Visibility.Visible;
     }
 

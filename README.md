@@ -60,7 +60,7 @@ Open **Settings** on the laptop and press **Phones • \<Name\> ▾** at the top
 
 | | What happens |
 |---|---|
-| The selected phone | The bar shows its photos, codes, links and battery. What you drop or send goes to it, and optional `Ctrl+V` clipboard fetch targets it when enabled. |
+| The selected phone | The bar shows its photos, codes, links and battery. What you drop or send goes to it (named `To <device>`, `Sent to <device>` and `Waiting for <device>` when two or more devices are paired), and optional `Ctrl+V` clipboard fetch targets it when enabled. |
 | The other phones | They stay connected. What they send is saved in their own folder and is on the bar when you select them. |
 | Clipboard sharing | On for the first phone, off for each further one until you choose **Turn on clipboard sharing** in the same menu. |
 | Relay | A text or picture copied on one enabled phone goes to the laptop and the other enabled phones. The same content within 5 seconds is passed on only once, so copies do not go round in circles. |
@@ -81,7 +81,7 @@ Rest the mouse on the bar for 90 ms and it opens with the newest photos of the s
 
 - **Open after 90 ms.** At rest and tucked away alike (before: 160 and 400 ms). A pointer that only passes does not open it, and an animation that is interrupted goes on from where it is.
 - **Dark glass, readable text.** A dark tint with a bright rim, and text that is always opaque. In a Windows contrast theme the bar is solid black with a white outline.
-- **Your phones, one bar.** **Phones • \<Name\> ▾** in the settings chooses whose photos you see and where files go. The [other phones stay connected](#several-phones-one-laptop).
+- **Your phones, one bar.** **Phones • \<Name\> ▾** in the settings chooses whose photos you see and where files go. When two or more devices are paired, dropping and sending name the target device (`To <device>`, `Sent to <device>`, `Waiting for <device>`). The [other phones stay connected](#several-phones-one-laptop).
 - **Checked end to end.** When both sides run 1.4.0 or newer, every file is compared by SHA-256 (`transfer-sha256`) before it counts as arrived. A resumed file is checked from its first byte, not only the part that came later.
 - **Safe on disk.** The laptop flushes what it receives to the disk with `Flush(true)` every 64 MiB, so a power cut costs little of a large file.
 - **Time left.** While a single file moves, the bar shows percent, speed and time left, such as `42%, 18 MB/s, 3 min`. Short transfers show no time, because it would be gone before you read it.

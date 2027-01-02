@@ -671,4 +671,19 @@ public class HubTests
         await Until(() => !File.Exists(left) && !File.Exists(newer));
         Assert.Equal("stays", File.ReadAllText(old));
     }
+
+    [Fact]
+    public async Task WhereItGoesIsSaidOnceTwoPhonesArePaired()
+    {
+        await using var network = new Network();
+        network.Start();
+        var hub = network.Hub;
+        await Until(() => hub.Phone.State == LinkState.Connected);
+        Assert.False(hub.Several);
+        Assert.Null(hub.Recipient);
+        await network.Add();
+        hub.SelectPhone("legacy");
+        Assert.True(hub.Several);
+        Assert.Equal("Test phone", hub.Recipient);
+    }
 }

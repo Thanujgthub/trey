@@ -601,12 +601,12 @@ public sealed partial class TreyEngine : ITrey
         catch (InvalidDataException) { ItemList.Update(item.Id, i => i with { State = ItemState.Failed, Why = "bad" }); }
     }
 
-    public void SendText(string text) => QueueText(text, inbox: false);
+    public bool SendText(string text) => QueueText(text, inbox: false);
     public void SendNote(string text) => QueueText(text, inbox: true);
 
-    void QueueText(string text, bool inbox)
+    bool QueueText(string text, bool inbox)
     {
-        if (string.IsNullOrEmpty(text)) return;
+        if (string.IsNullOrEmpty(text)) return false;
         var item = TextItem(NewId("t"), Direction.ToPhone, text);
         if (item.Size > (inbox ? NoteMax : ClipboardMax)) item = item with { State = ItemState.Failed, Why = "bad" };
         lock (_gate)
@@ -618,6 +618,7 @@ public sealed partial class TreyEngine : ITrey
             var lifetime = Link.Lifetime;
             if (item.State == ItemState.Waiting && Link.Connected) InOrder(() => ShareAsync(entry, lifetime));
         }
+        return item.State != ItemState.Failed;
     }
 
     // Over a slow way a big frame holds the pings back and the link would be taken for dead.

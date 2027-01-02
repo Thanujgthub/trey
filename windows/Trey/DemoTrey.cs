@@ -284,7 +284,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     public void Start() { }
     public void Nudge() { }
     public void SendFiles(IReadOnlyList<string> paths) { }
-    public void SendText(string text) { }
+    public bool SendText(string text) => true;
     public bool SendSecret(string text) => Phone.State == LinkState.Connected;
     public void MirrorClipboard(string text) { }
     public void MirrorPicture(byte[] image) { }

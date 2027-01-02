@@ -57,6 +57,14 @@ static class Shows
         if (on) who.Trey.StartFinding(); else who.Trey.StopFinding();
     }
 
+    /// <summary>The phone that what is sent goes to, when there are several.</summary>
+    public static string? Recipient(ITrey trey) => (trey as TreyHub)?.Recipient;
+
+    static void SaySent(IShow show)
+    {
+        if (Recipient(show.Trey) is string to) show.Say(show.Trey.Phone.State == LinkState.Connected ? Words.SentTo(to) : Words.WaitingFor(to), seconds: 2);
+    }
+
     /// <summary>Leaves is called with the icon of what goes, when something goes.</summary>
     public static void Deliver(IShow show, Incoming what, Action<string>? leaves = null)
     {
@@ -65,12 +73,18 @@ static class Shows
         {
             bool sent = show.Trey.SendSecret(what.Text!);
             if (sent) leaves?.Invoke("Type");
-            show.Say(sent ? Words.OnClipboard : Words.CouldNotSend, null, !sent);
+            if (sent && Recipient(show.Trey) is string to) show.Say(Words.SentTo(to), Words.OnClipboard);
+            else show.Say(sent ? Words.OnClipboard : Words.CouldNotSend, null, !sent);
+            return;
+        }
+        if (what.Files.Count == 0 && !show.Trey.SendText(what.Text!))
+        {
+            show.Say(Words.CouldNotSend, null, true);
             return;
         }
         leaves?.Invoke(what.Files.Count > 0 ? "File" : "Type");
         if (what.Files.Count > 0) show.Trey.SendFiles(what.Files);
-        else show.Trey.SendText(what.Text!);
+        SaySent(show);
     }
 
     static void Drag(IShow show, Action drag)
@@ -169,7 +183,9 @@ static class Shows
         var dialog = new OpenFileDialog { Multiselect = true, Title = Words.Add };
         show.Modal(() =>
         {
-            if (dialog.ShowDialog(Window.GetWindow(from)) == true) show.Trey.SendFiles(dialog.FileNames);
+            if (dialog.ShowDialog(Window.GetWindow(from)) != true) return;
+            show.Trey.SendFiles(dialog.FileNames);
+            SaySent(show);
         });
     }
 

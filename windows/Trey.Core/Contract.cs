@@ -180,8 +180,8 @@ public interface ITrey : IAsyncDisposable
     /// <summary>Files and folders. Works while the phone is away: they wait and go by themselves later.</summary>
     void SendFiles(IReadOnlyList<string> paths);
 
-    /// <summary>Text or a link as an item on the bar. Also lands on the phone's clipboard.</summary>
-    void SendText(string text);
+    /// <summary>Text or a link as an item on the bar. Also lands on the phone's clipboard. False when it can never go, like one that is too long.</summary>
+    bool SendText(string text);
 
     /// <summary>The owner copied text here. Goes quietly to the phone's clipboard if connected and wanted; never queued.</summary>
     void MirrorClipboard(string text);

@@ -1064,7 +1064,7 @@ sealed class Island : Grid, IShow
 
     public void ShowDrop(DropPeek peek)
     {
-        drop.Show(Words.DropInfo(peek, Trey.Phone.State));
+        drop.Show(Words.DropInfo(peek, Trey.Phone.State, Shows.Recipient(Trey)));
         if (dragOver) return;
         drop.Aim(default);
         dragOver = true;

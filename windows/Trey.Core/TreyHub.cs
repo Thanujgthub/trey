@@ -190,6 +190,13 @@ public sealed class TreyHub : ITrey
     public IReadOnlyList<HubDevice> Devices => sessions.Where(s => s == active || s.Engine.Peer != null)
         .Select(s => new HubDevice(s.Id, s.Engine.Phone, s.Share)).ToArray();
     public string ActiveDeviceId => active.Id;
+
+    /// <summary>Two or more phones are paired, so it has to be said which one is meant.</summary>
+    public bool Several => sessions.Count(s => s.Engine.Peer != null) > 1;
+
+    /// <summary>The phone that what is sent now goes to. Null while there is no other it could be mistaken for.</summary>
+    public string? Recipient => active is var s && s.Engine.Peer != null && Several ? s.Engine.Phone.Name : null;
+
     public string AddPhone()
     {
         Session slot;
@@ -380,7 +387,7 @@ public sealed class TreyHub : ITrey
     public event Action<BarItem>? ItemChanged;
     public event Action<string>? ItemRemoved;
     public void SendFiles(IReadOnlyList<string> paths) => Current.SendFiles(paths);
-    public void SendText(string text) => Current.SendText(text);
+    public bool SendText(string text) => Current.SendText(text);
     void ProtectClip(string text)
     {
         foreach (var s in sessions) s.Engine.ProtectClip(text);
