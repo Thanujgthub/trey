@@ -23,7 +23,7 @@ static class Words
     public const string Take = "Copy on phone, paste here", TakeSub = "Text and pictures you copy on the phone";
     public const string Screenshots = "Phone screenshots", ScreenshotsSub = "A new one is ready to paste here";
     public const string Codes = "Codes from messages", CodesSub = "Shown here when one arrives. Click copies it";
-    public const string NeedsCable = "Needs the set-up by cable", SetUpPhone = "Set up the phone", SetUpSub = "By cable, only once", SetUp = "Set up";
+    public const string NeedsCable = "Needs Set up on the laptop", SetUpPhone = "Set up the phone", SetUpSub = "From this laptop, only once", SetUp = "Set up";
     public const string Screenshot = "Screenshot", ReadyToPaste = "Ready to paste", ScreenshotFromPhone = "Screenshot from your phone", PictureFromPhone = "Picture from your phone", PasteIt = "Paste it with Ctrl+V";
     public const string Ringing = "Ringing", Stop = "Stop", Ring = "Ring", RingPhone = "Ring the phone", StopRinging = "Stop ringing";
     public const string Shots = "Show phone photos", ShotsSub = "Newest first, nothing is saved until you use it", ShotsOff = "Switched off or not allowed on the phone";
@@ -65,7 +65,7 @@ static class Words
     public const string DeniedTitle = "Photos are off on the phone", DeniedSub = "Allow photos for Trey there and they show up here.";
     public const string ShotsSwitchedOff = "Phone photos are switched off", ShowThem = "Show them";
     public const string NoPhotos = "No photos yet", NoPhotosSub = "New ones on the phone show up here by themselves.";
-    public const string ShowApk = "No cable? Show Trey.apk", SetUpByCable = "Not on the phone yet? Set it up with the cable";
+    public const string ShowApk = "Install it by hand? Show Trey.apk", SetUpByCable = "Not on the phone yet? Set it up from here";
     public const string Waits1 = "Waiting for the phone", Waits1Sub = "Use the cable you charge it with, or connect with wireless debugging.", Look = "Look at the phone", LookSub = "Press Allow there.", ReadySub = "Trey does the rest.";
     public const string SetupOffline = "Phone is offline", SetupOfflineSub = "Reconnect the cable or toggle wireless debugging, then try again.";
     public const string SetupAuthorizing = "Waiting for authorization", SetupAuthorizingSub = "Keep the phone unlocked while it checks this laptop.";
@@ -111,7 +111,7 @@ static class Words
         "offline" => "The phone went offline. Reconnect USB or wireless debugging and try again",
         "unauthorized" => "The phone stopped allowing debugging. Unlock it, allow this laptop, and try again",
         "old" => "This phone needs Android 10 or newer",
-        "adb" => "The cable needs adb from Google, and it is not on this laptop. Put its files in a folder \"adb\" beside Trey.exe, then try again",
+        "adb" => "The set-up needs adb from Google, and it is not on this laptop. Put its files in a folder \"adb\" beside Trey.exe, then try again",
         "apk" => "The phone app that came with Trey is missing or cannot be read. Install Trey on this laptop again",
         _ => "That did not work. Try again",
     };

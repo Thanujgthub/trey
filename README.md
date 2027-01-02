@@ -220,7 +220,7 @@ If there is none, **Set up** says so and has a button to Google's official [Plat
 3. Under **Pair with code (first time)**, enter the IP address and port from that dialog and the 6-digit code, then press **Pair**. The code field is masked.
 4. Close the dialog on the phone. Under **Connect endpoint**, enter the **IP address & Port** from the main Wireless debugging page, then press **Connect**. This port is usually a different one.
 
-Trey hands the code to `adb` over its standard input, never on a command line, and does not save it.
+Trey hands the code to `adb` over its standard input, never on a command line, and does not save it. Once connected over Wireless debugging, the cable step on the set-up page is omitted.
 
 **Then, either way,** press **Set up** once the phone's name appears. Trey installs itself on the phone and allows what copying, the bar at the edge and the codes need. If the phone is offline or has not allowed the laptop yet, the page says so.
 
@@ -421,11 +421,11 @@ Some makers add rules of their own to Android:
 | "The phone forgot this laptop" or "Connect this phone?" | Open Trey on the phone, press **Connect** on the bar and compare the number |
 | "Update Trey on both" | The two versions do not fit together. Install both from the same release. |
 | "Copying is off" / copies don't arrive after reboot | Android takes back the one-time log access at every restart. Run **Set up** on the laptop again to allow it, or tap **Clipboard** on the phone for a single copy. `Ctrl+V` on the laptop (when **Fetch phone clipboard with Ctrl+V** is enabled) can fetch it from a phone that was set up with Trey 1.5.0. |
-| "Needs the set-up by cable" | Press **Set up** in Trey's window. Wireless debugging works for it, too. |
+| "Needs Set up on the laptop" | Press **Set up** in Trey's window. USB debugging and Wireless debugging both work for it. |
 | "Phone is offline" in the set-up | Plug the cable in again, or switch Wireless debugging off and on and press **Connect** again |
 | Wireless debugging pairs but does not connect | Use the port from the main Wireless debugging page, not the one from the pairing dialog. See step 3 of [Option A](#option-a-the-ready-made-release). |
 | Copies from a second phone do not arrive | Select it in **Phones • \<Name\> ▾** and choose **Turn on clipboard sharing** |
-| "The cable needs adb from Google" | See step 2 of [Option A](#option-a-the-ready-made-release) |
+| "The set-up needs adb from Google" | See step 2 of [Option A](#option-a-the-ready-made-release) |
 | "App was denied access" on the phone | Android does that to an app that came as a file. Press **App info** on Trey's card, the three dots at the top, **Allow restricted settings**, then **Allow** on the card. |
 | "Trey pasted from your clipboard" at every copy | That is Android telling you that it works. Search the phone's settings for "clipboard access" to switch it off. |
 | The bar is not at the phone's edge | A payment app, full screen, or landscape on a phone (`< 600 dp` shorter side; tablets keep the bar in landscape on the main display, while phones say `"Turn the phone upright to open the bar"`) is in front, or it is hidden: press **Show the bar** in the notification (**Open bar** while `Auto-hide until needed` is on) |

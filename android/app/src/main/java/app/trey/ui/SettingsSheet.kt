@@ -72,11 +72,11 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            val cable = "Needs the cable once: press Set up in Trey on the laptop."
+            val setup = "Needs Set up on the laptop once: press Set up in Trey."
             val copying = when (health.copying) {
                 Copying.On, Copying.Ask -> null
                 Copying.Late -> "Arrives when you leave the app you copied in."
-                Copying.Cable -> cable
+                Copying.Cable -> setup
             }
             Toggle("Copy here, paste on the laptop", prefs.clipboardToLaptop, copying) { bar.update(prefs.copy(clipboardToLaptop = it)) }
             Toggle("Copy on the laptop, paste here", prefs.clipboardFromLaptop) { bar.update(prefs.copy(clipboardFromLaptop = it)) }
@@ -90,7 +90,7 @@ fun SettingsSheet(bar: TreyBar, close: () -> Unit) {
                 "My photos on the laptop", prefs.shotsOnLaptop,
                 "Allow photos to see them here".takeIf { access == PhotoAccess.None },
             ) { bar.update(prefs.copy(shotsOnLaptop = it)) }
-            Toggle("Codes on the laptop", prefs.codesOnLaptop, cable.takeIf { !health.codes }) { bar.update(prefs.copy(codesOnLaptop = it)) }
+            Toggle("Codes on the laptop", prefs.codesOnLaptop, setup.takeIf { !health.codes }) { bar.update(prefs.copy(codesOnLaptop = it)) }
             Toggle(
                 "Bar at the edge", prefs.sideBar,
                 when {

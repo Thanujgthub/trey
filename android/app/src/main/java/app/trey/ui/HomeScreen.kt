@@ -317,7 +317,7 @@ fun HomeScreen(bar: TreyBar, composeNote: MutableStateFlow<Boolean>, shortcut: S
                         }
                     }
                     Asks.Cable -> Card(
-                        "Copy here, paste on the laptop", "Needs the cable once: press Set up in Trey on the laptop.", noCopying,
+                        "Copy here, paste on the laptop", "Needs Set up on the laptop once: press Set up in Trey.", noCopying,
                     )
                     null -> Spacer(Modifier.fillMaxWidth())
                 }

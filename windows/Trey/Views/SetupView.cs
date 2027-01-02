@@ -33,6 +33,8 @@ sealed class SetupView : Grid
     // The phone may be waiting for its owner when the first part takes long.
     readonly DispatcherTimer slow = new() { Interval = TimeSpan.FromSeconds(4) };
     bool late, wirelessOpen;
+    /// <summary>The last step, "Plug in the cable".</summary>
+    readonly DockPanel cable = new();
 
     public SetupView(IShow show)
     {
@@ -56,7 +58,8 @@ sealed class SetupView : Grid
             var words = new StackPanel();
             words.Children.Add(Wrapped(head, 13, "Ink", FontWeights.SemiBold));
             words.Children.Add(Wrapped(more, 13, "Ink2"));
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var row = i == Words.Steps.Length - 1 ? cable : new DockPanel();
+            row.Margin = new Thickness(0, 0, 0, 14);
             number.Width = 22;
             number.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(number, Dock.Left);
@@ -271,6 +274,8 @@ sealed class SetupView : Grid
         var state = show.Trey.Setup.State;
         var status = (show.Trey.Setup as IWirelessPhoneSetup)?.WirelessStatus;
         wirelessWrap.Visibility = status is null ? Visibility.Collapsed : Visibility.Visible;
+        // The last one, so the numbers of the others stay right.
+        cable.Visibility = status?.IsWireless == true ? Visibility.Collapsed : Visibility.Visible;
         if (status is not null)
         {
             var canAct = !status.Working;

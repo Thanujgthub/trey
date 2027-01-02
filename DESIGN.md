@@ -85,7 +85,7 @@ Open bar, top to bottom:
    Text, links and recent clips can be dragged out, too: as text into an app that takes text, as a file into a folder, `.txt` for text and `.url` for a link.
 4. Nothing crossed yet: `Drop anything here. It lands on your phone.` in ink2, centred in the chip row.
 
-Settings, rows 46 high, two columns of the same width with 32 between them. A row whose thing the phone does not allow yet says `Needs the set-up by cable` instead of its second line.
+Settings, rows 46 high, two columns of the same width with 32 between them. A row whose thing the phone does not allow yet says `Needs Set up on the laptop` instead of its second line.
 
 Top right, a button `Phones • Demo Phone ▾`. Its menu lists the paired phones with their state and a tick at the selected one, then `Turn on clipboard sharing` or `Turn off clipboard sharing`, and `Pair another phone`. While sharing is off for the selected phone, the first three switches on the left cannot be used. `Fetch phone clipboard with Ctrl+V` is **off by default (opt-in)**; it requires `Copy on phone, paste here` and `Shortcuts in every app` enabled, does not ask within 5 s of a copy on the laptop, never brings back one of the last 16 clips the two exchanged, and steps aside over elevated windows.
 
@@ -96,7 +96,7 @@ Top right, a button `Phones • Demo Phone ▾`. Its menu lists the paired phone
 | `Fetch phone clipboard with Ctrl+V` / `Paste from the selected phone when available` | `Shortcuts in every app` / `Alt+Shift with S send, P photo, T bar` |
 | `Phone screenshots` / `A new one is ready to paste here` | `Phone controls this laptop` / `Music, sound, lock and sleep` |
 | `Codes from messages` / `Shown here when one arrives. Click copies it` | `Received files` / the folder; `Change` |
-| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Set up the phone` / `By cable, only once`; `Open` |
+| `Show phone photos` / `Newest first, nothing is saved until you use it` | `Set up the phone` / `From this laptop, only once`; `Open` |
 | `Open links from the phone` / `In your browser, without asking first` | the phone's name / `Connected over Wi-Fi`; `Ring`, `Forget` (only while one is paired) |
 | `Pause music for calls` / `It goes on after the call` | `Trey 1.5.0`; `Quit` |
 | `Battery of the phone` / `Says when it is low or full` | |
@@ -134,13 +134,13 @@ A normal window with Windows' own title bar, black, with the small logo and `Tre
 
 ### Set-up by cable or Wireless debugging
 
-A page like the settings, 652 wide, two columns. Opens from `Set up` in the header, in the settings and under the pairing panel (there `Not on the phone yet? Set it up with the cable`).
+A page like the settings, 652 wide, two columns. Opens from `Set up` in the header, in the settings and under the pairing panel (there `Not on the phone yet? Set it up from here`).
 
-- Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.`
+- Left, three numbered lines, 13 ink with the second line of each in ink2: `Switch on developer options` / `On the phone: Settings, About device, Version. Tap Version number seven times.`; `Switch on USB debugging` / `Search for it in Settings. On realme, OnePlus and OPPO also switch on "Disable permission monitoring".`; `Plug in the cable` / `The phone asks whether this laptop may do that. Press Allow.` (hidden while connected over Wireless debugging).
 - Right, what is going on now, one line 17 semibold (Display) and one 13 ink2, then the button. Nothing plugged in: `Waiting for the phone` / `Use the cable you charge it with, or connect with wireless debugging.` Not allowed yet: `Look at the phone` / `Press Allow there.` Also `Phone is offline`, `Waiting for authorization`, `Phone is not ready` and `Could not reach the phone`, each with what to do. Ready: `Demo Phone` / `Trey does the rest.` with the button `Set up`, primary.
 - While it works and afterwards the right column is a list with a tick, a ring that turns or a coral triangle for each: `Trey 1.5.0`, `Copy there, paste here`, `The bar at its edge`, `Codes`, `Stays connected`. A coral line says under itself what to do; several with the same reason say it once, under the first. `On the phone, switch on "Disable permission monitoring" in the developer options. Trey then goes on by itself`: the phone shows that switch, and the page goes on without a press. After more than 4 s at the first one: `The phone may ask whether to install it.`
 - Under that, the link `Use wireless debugging (Wi-Fi)` opens a small form: `Pair with code (first time)` with the address, the masked `6-digit code` and `Pair`, then `Connect endpoint` with the address and `Connect`. The result is said under it. The code is cleared as soon as it was sent.
-- Under the numbered lines, only when that file is there: the link `No cable? Show Trey.apk`, 12 ink2.
+- Under the numbered lines, only when that file is there: the link `Install it by hand? Show Trey.apk`, 12 ink2.
 - At the end `One tap is left` / `The phone asks about device logs. Press Allow one-time access.` and in ink2 `USB debugging can be switched off again.`; when something failed the button `Try again`. Opened again after it went well, the page begins anew.
 
 ## The bar at the phone's edge
@@ -196,7 +196,7 @@ It grows downwards while it is open, so that nothing slides away under the finge
 - Permanent notification is the bar's third face: `Connected to MY-LAPTOP`, actions `Clipboard`, `Last photo` and `Hide the bar` (`Open bar` takes its place while `Auto-hide until needed` is on, unless `Quiet` shows `Resume`), short words because three have to fit beside each other. `Clipboard` reads at that moment what was copied; when nothing went, a toast says why. While something moves it shows progress.
 - Under the bar at most one card asks for something, the first of these that is missing: stay connected, the bar at the edge, copying.
 - While it rings: the card, the notification and the bar at the edge all say `Your laptop is looking for this phone` with `Stop`. Unlocking the phone stops it, too.
-- Settings: `Copy here, paste on the laptop`, `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, then `Bar at the edge` (with a live subtitle for what a tap does) and, while it is on: the `Left` / `Right` edge choice and `Auto-hide until needed` (always-visible subtitle: `Open it from the notification or the Trey Edge Bar tile.`); and only when `Auto-hide until needed` is off: the `Small` / `Medium` / `Large` size, `Double-tap to open` (always-visible subtitle: `Prevents accidental opens when holding the edge.`) and `Swipe to open` (shows its warning, `Back does not work on the strip the bar covers.`, when on). Then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
+- Settings: `Copy here, paste on the laptop` (before set-up, `Needs Set up on the laptop once: press Set up in Trey.`), `Copy on the laptop, paste here`, `Save laptop pictures`, `Open links by themselves`, `My photos on the laptop`, `Codes on the laptop`, then `Bar at the edge` (with a live subtitle for what a tap does) and, while it is on: the `Left` / `Right` edge choice and `Auto-hide until needed` (always-visible subtitle: `Open it from the notification or the Trey Edge Bar tile.`); and only when `Auto-hide until needed` is off: the `Small` / `Medium` / `Large` size, `Double-tap to open` (always-visible subtitle: `Prevents accidental opens when holding the edge.`) and `Swipe to open` (shows its warning, `Back does not work on the strip the bar covers.`, when on). Then what the system must allow, then the laptop. A switch whose thing cannot work yet says why in its second line.
 
 ## Motion
 
@@ -218,7 +218,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | window, not allowed on the phone | `Photos are off on the phone` / `Allow photos for Trey there and they show up here.` | |
 | window, switched off here | `Phone photos are switched off` / button `Show them` | |
 | window, none yet | `No photos yet` / `New ones on the phone show up here by themselves.` | |
-| window, first start | `Not on the phone yet? Set it up with the cable` | |
+| window, first start | `Not on the phone yet? Set it up from here` | |
 | to the window | `Open Trey` in the menu, `Open the window` on the button | |
 | not connected | `Looking for it` | `Looking for MY-LAPTOP` |
 | waiting item | `Goes when the phone is back` / `Comes when the phone is back` / `Goes once a phone is connected` | `Goes when the laptop is back` |
@@ -251,7 +251,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | screenshot on the phone | `Screenshot` / `Ready to paste`, or `Screenshot from your phone` / button `Copy` | |
 | set-up not finished | button `Set up` | |
 | the phone rings | `Ringing` / button `Stop` | `Your laptop is looking for this phone` / button `Stop` |
-| copying needs the cable | | `Copy here, paste on the laptop` / `Needs the cable once: press Set up in Trey on the laptop.` |
+| copying needs set-up | `Needs Set up on the laptop` | `Copy here, paste on the laptop` / `Needs Set up on the laptop once: press Set up in Trey.` |
 | it was refused a moment ago | | `Android asks again in a minute` |
 | copying comes later | | `Arrives when you leave the app you copied in.` |
 | the bar is not allowed | | `Bar at the edge` / `Drag things onto it from any app.` / button `Allow` |
