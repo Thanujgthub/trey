@@ -1119,7 +1119,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
         val rec = fail(id, why) ?: return
         if (rec.item.direction == Direction.FromLaptop) {
             inbox.drop(id)
-            if (!front) notices.failed(rec.item)
+            if (!front && !quiet) notices.failed(rec.item)
         }
     }
 
@@ -1203,7 +1203,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     override fun broken(put: Put, mime: String, why: String) {
         if (store.cancelled(put.id, put.batch?.id)) return
         val rec = incoming(put, mime, ItemState.Failed, 0, why)
-        if (!front) notices.failed(rec.item)
+        if (!front && !quiet) notices.failed(rec.item)
     }
 
     override fun text(id: String, text: String, how: String, secret: Boolean) = text(id, text, how, secret, old = false)
