@@ -172,6 +172,9 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     private val work = Executors.newSingleThreadExecutor()
     private val copier = Executors.newSingleThreadExecutor()
 
+    // On its own: a big shared file must not hold up a camera-roll photo or capture.
+    private val photos = Executors.newSingleThreadExecutor()
+
     // On its own: a big folder must not hold up a photo.
     private val packer = Executors.newSingleThreadExecutor()
     private val zips = File(context.cacheDir, "folder-zips")
@@ -389,7 +392,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
     // Sending
 
     override fun send(shots: List<Shot>) {
-        copier.execute {
+        photos.execute {
             val batch = if (shots.size > 1) newId("b") else null
             for ((i, shot) in shots.withIndex()) {
                 if (batch != null && store.cancelled(batch)) break
@@ -546,7 +549,7 @@ class LiveBar(private val context: Application) : TreyBar, PhoneHost, Arrival {
 
     /** A photo or scan just made, for the laptop's clipboard. [file] moves into the outbox. */
     fun sendCapture(file: File, name: String, mime: String) {
-        copier.execute {
+        photos.execute {
             val id = newId("s")
             offer(id, outbox.adopt(id, file, name, mime), null, capture = true)
         }

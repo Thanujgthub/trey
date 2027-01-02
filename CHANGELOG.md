@@ -16,6 +16,7 @@
 ### Fixed
 - Windows: persisted each pairing's Windows CNG key name in `identity.key` beside `identity.cer` (migrating existing folder-named keys in place), so moving or renaming Trey's folder keeps pairings intact and copied folders do not collide.
 - Windows: camera-roll photos and videos saved on the laptop are marked with `Zone.Identifier` (`ZoneId=3`) and given a safe photo or video file extension matching their media type.
+- Android: camera-roll photo and capture sends run on a dedicated executor so a large shared file does not delay them.
 
 ## 1.5.0 (2027-01-02)
 
