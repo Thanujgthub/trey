@@ -268,18 +268,22 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             if ((await Ask(command)).Contains("SecurityException")) throw new Refused(await UnguardedAsync(serial, cancel) ? "restart" : "guard");
         }
 
-        // Android 17 writes some of it down only a moment later.
+        // What is being tried, in fixed words for the log.
+        var at = "";
+
+        // Android 17 writes some of it down only a moment later, and a slow phone takes seconds.
         async Task Check(string command, string expected)
         {
             for (var tries = 0; !Regex.IsMatch(await Ask(command), expected, RegexOptions.Multiline); tries++)
             {
-                if (tries == 10) throw new Refused("other");
+                if (tries == 75) throw new Refused("other");
                 await Task.Delay(engine.Options.SetupEvery / 5, cancel);
             }
         }
 
         async Task Op(string op, string mode)
         {
+            at = op;
             await Do($"appops set {App} {op} {mode}");
             await Check($"appops get {App} {op}", $@"\b{op}: {mode}\b");
         }
@@ -315,9 +319,11 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             switch (part)
             {
                 case SetupPart.App:
+                    at = "install";
                     await Present();
                     break;
                 case SetupPart.Copy:
+                    at = "READ_LOGS";
                     await Do($"pm grant {App} android.permission.READ_LOGS");
                     await Check("dumpsys package " + App, @"android\.permission\.READ_LOGS: granted=true");
                     await Op("SYSTEM_ALERT_WINDOW", "allow");
@@ -328,14 +334,17 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
                 case SetupPart.Codes:
                     if (sdk >= 35)
                     {
+                        at = "RECEIVE_SENSITIVE_NOTIFICATIONS";
                         await Do($"cmd appops set --user 0 {App} RECEIVE_SENSITIVE_NOTIFICATIONS allow");
                         await Check($"cmd appops get --user 0 {App} RECEIVE_SENSITIVE_NOTIFICATIONS", @"RECEIVE_SENSITIVE_NOTIFICATIONS: allow\b");
                     }
+                    at = "notification listener";
                     await Do("cmd notification allow_listener " + Listener);
                     await Check("settings get secure enabled_notification_listeners", $@"(^|:){App}/({App})?\.NoteListener(:|\s*$)");
                     break;
                 case SetupPart.Awake:
                     // These are asked on the phone too, so they never fail this.
+                    at = "battery whitelist";
                     foreach (var permission in sdk >= 33 ? ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "POST_NOTIFICATIONS"] : (string[])["READ_EXTERNAL_STORAGE"])
                         await Ask($"pm grant {App} android.permission.{permission}");
                     await Do("cmd deviceidle whitelist +" + App);
@@ -346,46 +355,44 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
             }
         }
 
-        async Task<string?> LostReason()
-        {
-            var found = (await DevicesAsync(cancel)).FirstOrDefault(d => d.Serial == serial);
-            if (found.Serial is null) return "gone";
-            if (found.State == "device") return null;
-            return found.State switch
-            {
-                "offline" => "offline",
-                "unauthorized" or "authorizing" => "unauthorized",
-                _ => "gone",
-            };
-        }
-
         string? lost = null;
         try
         {
-            foreach (var part in Enum.GetValues<SetupPart>())
+            // Once more at the end for what failed for no known reason, and what that kept from being tried.
+            for (var round = 0; round < 2; round++)
             {
-                Mark(part, PartState.Working);
-                string? why = null;
-                try
+                if (round == 1 && !State.Items.Any(i => i.Why == "other")) break;
+                foreach (var part in Enum.GetValues<SetupPart>())
                 {
-                    if (part == SetupPart.App)
+                    if (round == 1 && State.Items.First(i => i.Part == part) is not ({ Why: "other" } or { State: PartState.Waiting })) continue;
+                    Mark(part, PartState.Working);
+                    string? why = null;
+                    try
                     {
-                        if (!int.TryParse((await Ask("getprop ro.build.version.sdk")).Trim(), out sdk)) throw new Refused("other");
-                        if (sdk < 29) throw new Refused("old");
+                        if (part == SetupPart.App)
+                        {
+                            at = "Android version";
+                            if (!int.TryParse((await Ask("getprop ro.build.version.sdk")).Trim(), out sdk)) throw new Refused("other");
+                            if (sdk < 29) throw new Refused("old");
+                        }
+                        await Work(part);
                     }
-                    await Work(part);
+                    catch (Refused e) { why = e.Message; }
+                    // Too slow, unlike a cable that came off.
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { why = "other"; }
+                    // One broken answer does not mean that the phone is gone: that is looked up below.
+                    catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException) { why = "other"; }
+                    // A pulled cable or dropped Wi-Fi ADB link also just ends the answer: it then reads like a refusal.
+                    var reason = why is null ? null : await LostReasonAsync(serial, cancel);
+                    if (why is not null) engine.Store.Log($"set-up part {part}: {at}: {reason ?? why}");
+                    if (reason is not null)
+                    {
+                        lost = reason;
+                        throw new IOException(reason);
+                    }
+                    Mark(part, why is null ? PartState.Done : PartState.Failed, why);
+                    if (part == SetupPart.App && why is not null && (why == "old" || !installed)) break;
                 }
-                catch (Refused e) { why = e.Message; }
-                // Too slow, unlike a cable that came off.
-                catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { why = "other"; }
-                // A pulled cable or dropped Wi-Fi ADB link also just ends the answer: it then reads like a refusal.
-                if (why is not null && await LostReason() is { } reason)
-                {
-                    lost = reason;
-                    throw new IOException(reason);
-                }
-                Mark(part, why is null ? PartState.Done : PartState.Failed, why);
-                if (part == SetupPart.App && why is not null && (why == "old" || !installed)) break;
             }
             // The list is long: this scrolls to the switch.
             if (State.Items.Any(i => i.Why == "guard")) await Ask("am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key safecenter_prohibit_monitor");
@@ -406,19 +413,29 @@ internal sealed partial class PhoneSetup(TreyEngine engine) : IPhoneSetup, IWire
         }
     }
 
+    /// <summary>Why the phone is out of reach, or null when it is there.</summary>
+    async Task<string?> LostReasonAsync(string serial, CancellationToken cancel)
+    {
+        var found = (await DevicesAsync(cancel)).FirstOrDefault(d => d.Serial == serial);
+        if (found.Serial is null)
+        {
+            // One empty list can be a passing thing.
+            await Task.Delay(engine.Options.SetupEvery / 5, cancel);
+            found = (await DevicesAsync(cancel)).FirstOrDefault(d => d.Serial == serial);
+            if (found.Serial is null) return "gone";
+        }
+        return found.State switch
+        {
+            "device" => null,
+            "offline" => "offline",
+            "unauthorized" or "authorizing" => "unauthorized",
+            _ => "gone",
+        };
+    }
+
     async Task<string> SafeLostReason(string serial, CancellationToken cancel)
     {
-        try
-        {
-            var found = (await DevicesAsync(cancel)).FirstOrDefault(d => d.Serial == serial);
-            if (found.Serial is null) return "gone";
-            return found.State switch
-            {
-                "offline" => "offline",
-                "unauthorized" or "authorizing" => "unauthorized",
-                _ => "gone",
-            };
-        }
+        try { return await LostReasonAsync(serial, cancel) ?? "gone"; }
         catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
         {
             return "gone";

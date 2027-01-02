@@ -24,6 +24,13 @@ internal sealed class FakeShell : IDisposable
     public bool FailTransport;
     /// <summary>This often a setting is still the old one.</summary>
     public int Behind;
+    /// <summary>This often the grant, or the overlay setting, cannot be read back yet.</summary>
+    public int LogsLate, OverlayLate;
+    /// <summary>After a command with this in it, the next device list comes empty.</summary>
+    public string BlankAfter = "no such thing";
+    /// <summary>After a command with this in it, the next one is refused by adb, once.</summary>
+    public string RefuseAfter = "no such thing";
+    volatile bool _blank, _refuse;
     public readonly List<string> Commands = [];
     readonly HashSet<string> _set = [];
 
@@ -65,15 +72,19 @@ internal sealed class FakeShell : IDisposable
             {
                 var list = (ExtraLine is { Length: > 0 } extra ? extra + "\n" : "")
                     + (Status.Length == 0 ? "" : $"{Serial}\t{Status}\n");
+                if (_blank) (_blank, list) = (false, "");
                 await Say($"OKAY{list.Length:x4}{list}");
                 return;
             }
             var allowed = TransportSerial.Length > 0 ? TransportSerial : Serial;
             if (FailTransport || first != "host:transport:" + allowed || Status != "device") { await Say("FAIL0000"); return; }
+            if (_refuse) { _refuse = false; await Say("FAIL0000"); return; }
             await Say("OKAY");
             var command = (await Read())["exec:".Length..];
             await Say("OKAY");
             lock (Commands) Commands.Add(command);
+            if (command.Contains(BlankAfter)) _blank = true;
+            if (command.Contains(RefuseAfter)) (RefuseAfter, _refuse) = ("no such thing", true);
             if (command.Contains(PullAt))
             {
                 Status = "";
@@ -111,7 +122,8 @@ internal sealed class FakeShell : IDisposable
                 _set.Add(command.Contains("appops set") ? words[^2] + ": " + words[^1] : words[^1]);
                 return "";
             }
-            if (command.StartsWith("dumpsys")) return "  runtime permissions:\n" + (_set.Contains("android.permission.READ_LOGS") ? "    android.permission.READ_LOGS: granted=true\n" : "");
+            if (command.StartsWith("dumpsys")) return "  runtime permissions:\n" + (_set.Contains("android.permission.READ_LOGS") && LogsLate-- <= 0 ? "    android.permission.READ_LOGS: granted=true\n" : "");
+            if (command.StartsWith("appops get") && words[^1] == "SYSTEM_ALERT_WINDOW" && OverlayLate-- > 0) return "No operations.";
             if (command.Contains("appops get")) return _set.FirstOrDefault(s => s.StartsWith(words[^1] + ":")) ?? "No operations.";
             if (command.StartsWith("settings get secure"))
                 return "other/.Listener" + (_set.Contains("app.trey/app.trey.NoteListener") && Behind-- <= 0 ? ":app.trey/app.trey.NoteListener\n" : "\n");
@@ -143,13 +155,13 @@ public class SetupTests
             File.WriteAllBytes(Path.Combine(Rig.Data, "Trey.apk"), Apk);
         }
 
-        public async Task<SetupState> Run()
+        public async Task<SetupState> Run(int seconds = 15)
         {
             if (Rig.Engine is null) Rig.Start();
             Setup.Watch(true);
             await Until(() => State.Step is SetupStep.Ready or SetupStep.Done or SetupStep.Failed);
             Setup.Run();
-            await Until(() => State.Step is SetupStep.Done or SetupStep.Failed);
+            await Until(() => State.Step is SetupStep.Done or SetupStep.Failed, seconds);
             return State;
         }
 
@@ -291,6 +303,47 @@ public class SetupTests
     }
 
     [Fact]
+    public async Task ASlowPhoneIsWaitedFor()
+    {
+        await using var cable = new Cable();
+        (cable.Shell.LogsLate, cable.Shell.OverlayLate) = (12, 40);
+        Assert.Equal(SetupStep.Done, (await cable.Run()).Step);
+    }
+
+    [Fact]
+    public async Task APermissionThatNeverComesFailsAndIsLogged()
+    {
+        await using var cable = new Cable();
+        (cable.Shell.Serial, cable.Shell.LogsLate) = ("192.168.1.23:41235", int.MaxValue);
+        Assert.Equal(SetupStep.Failed, (await cable.Run(seconds: 60)).Step);
+        Assert.Equal("ok other ok ok ok", cable.Parts);
+        // Tried once more at the end.
+        lock (cable.Shell.Commands) Assert.Equal(2, cable.Shell.Commands.Count(c => c.StartsWith("pm grant app.trey android.permission.READ_LOGS")));
+        var log = File.ReadAllText(Path.Combine(cable.Rig.Data, "trey.log"));
+        Assert.Contains("set-up part Copy: READ_LOGS: other", log);
+        Assert.DoesNotContain("192.168", log);
+        Assert.DoesNotContain("realme", log);
+    }
+
+    [Fact]
+    public async Task OneEmptyDeviceListIsNotAGonePhone()
+    {
+        await using var cable = new Cable();
+        (cable.Shell.Guarded, cable.Shell.BlankAfter) = ("READ_LOGS", "pm grant app.trey android.permission.READ_LOGS");
+        await cable.Run();
+        Assert.Equal("ok guard ok ok ok", cable.Parts);
+    }
+
+    [Fact]
+    public async Task OneBrokenAnswerIsNotAGonePhone()
+    {
+        await using var cable = new Cable();
+        cable.Shell.RefuseAfter = "pm grant app.trey android.permission.READ_LOGS";
+        Assert.Equal(SetupStep.Done, (await cable.Run()).Step);
+        Assert.Contains("set-up part Copy: READ_LOGS: other", File.ReadAllText(Path.Combine(cable.Rig.Data, "trey.log")));
+    }
+
+    [Fact]
     public async Task AnOldPhoneIsLeftAlone()
     {
         await using var cable = new Cable();
@@ -369,7 +422,8 @@ public class SetupTests
     {
         await using var cable = new Cable();
         cable.Shell.Nonsense = true;
-        await cable.Run();
+        // Every part waits its full time, twice.
+        await cable.Run(seconds: 90);
         // The path it made up is not put into a command; the install goes through and nothing can be read back.
         Assert.False(cable.Shell.Ran("reboot"));
         Assert.Equal("ok other other other other", cable.Parts);
