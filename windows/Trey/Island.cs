@@ -177,7 +177,8 @@ sealed class Island : Grid, IShow
         trey.ClipboardArrived += (text, secret) => Copy(text, secret, 2);
         trey.PictureArrived += picture => Arrived(picture, picture.Screenshot || picture.Capture ? 5 : 2);
         trey.CodeArrived += OnCode;
-        trey.LinkArrived += url => LinkCame(url);
+        trey.LinkArrived += link => LinkCame(link);
+        if (trey is TreyHub hub) hub.DevicesChanged += ShowWaitingLink;
         trey.ClipsChanged += open.ShowClips;
 
         MouseEnter += (_, _) => Pointer(true);
@@ -269,6 +270,8 @@ sealed class Island : Grid, IShow
         {
             Note = null;
             open.ShowPhone();
+            // Links of several phones may have waited, and only one is shown at a time.
+            if (alerts.Values.Any(a => a.WaitingLink is not null)) Dispatcher.BeginInvoke(ShowWaitingLink);
         }
         Settle();
         // Stays until the bar closes: what was found comes and goes. The cable also shows a phone that is known.
@@ -591,6 +594,11 @@ sealed class Island : Grid, IShow
     /// <summary>The phone is quiet: what comes by itself is still ready to paste, but nothing pops up for it.</summary>
     bool Quiet => Trey.Phone.IsQuiet;
 
+    string SelectedDevice => (Trey as TreyHub)?.ActiveDeviceId ?? "default";
+
+    /// <summary>A phone that need not be the selected one. Null when it was forgotten.</summary>
+    PhoneInfo? PhoneOf(string id) => Trey is TreyHub hub ? hub.Devices.FirstOrDefault(d => d.Id == id)?.Phone : Trey.Phone;
+
     /// <summary>What was copied on the phone. A locked laptop has no clipboard, so there it waits for the owner.</summary>
     async void Copy(string text, bool secret, double seconds)
     {
@@ -650,14 +658,14 @@ sealed class Island : Grid, IShow
     public Note? Calling => Trey.Phone is { IsQuiet: false, Call: { } call } ? new Note(Words.IncomingCall, Words.Caller(call), false) { Icon = "PhoneIncoming", Hidden = true } : null;
 
     const int Low = 15;
-    sealed class PhoneAlerts { public PhoneCall? Called; public int? Power; public bool LowTold, FullTold, WasQuiet; public string? WaitingLink; }
+    sealed class PhoneAlerts { public PhoneCall? Called; public int? Power; public bool LowTold, FullTold, WasQuiet; public PhoneLink? WaitingLink; }
     readonly Dictionary<string, PhoneAlerts> alerts = [];
     string? alertDevice;
 
     void PhoneSays()
     {
         var p = Trey.Phone;
-        var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
+        var id = SelectedDevice;
         bool switched = id != alertDevice;
         alertDevice = id;
         if (p.State == LinkState.Unpaired) { alerts.Remove(id); return; }
@@ -682,26 +690,39 @@ sealed class Island : Grid, IShow
         else if (tellFull) Show(new Note(Words.BatteryFull, Words.Unplug, false) { Icon = "Zap" }, 5);
     }
 
-    void LinkCame(string url, bool ask = false)
+    /// <summary>The phone that sent it decides, whichever is selected.</summary>
+    void LinkCame(PhoneLink link, bool ask = false)
     {
-        if (Quiet || IsLocked)
+        var (id, url) = (link.DeviceId ?? SelectedDevice, link.Url);
+        var settings = Trey is TreyHub hub ? hub.SettingsOf(id) : Trey.Settings;
+        bool opens = settings?.AutoOpenLinks == true && !ask;
+        // Nor does it take the place of a note whose button was not pressed yet.
+        if (IsLocked || PhoneOf(id)?.IsQuiet == true || !opens && Note?.Act is not null)
         {
-            var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
             if (!alerts.TryGetValue(id, out var state)) alerts[id] = state = new PhoneAlerts();
-            state.WaitingLink = url;
+            state.WaitingLink = link;
             return;
         }
-        if (Trey.Settings.AutoOpenLinks && !ask) Os.OpenWebUrl(url);
-        else Show(new Note(Words.LinkFromPhone, Words.Site(url), false) { Icon = "Link", Hidden = true, Label = Words.Open, Act = () => { Os.OpenWebUrl(url); Dismiss(); } }, 8);
+        if (opens) Os.OpenWebUrl(url);
+        else Show(new Note(Several && link.Device is string from ? Words.LinkFrom(from) : Words.LinkFromPhone, Words.Site(url), false) { Icon = "Link", Hidden = true, Label = Words.Open, Act = () => { Os.OpenWebUrl(url); Dismiss(); } }, 8);
     }
 
     void ShowWaitingLink()
     {
-        var id = (Trey as TreyHub)?.ActiveDeviceId ?? "default";
-        if (!alerts.TryGetValue(id, out var state) || state.WaitingLink is not { } url || Quiet || IsLocked) return;
-        state.WaitingLink = null;
-        LinkCame(url, ask: true);
+        foreach (var (id, state) in alerts.ToList())
+        {
+            // Another phone may get this place later.
+            if (PhoneOf(id) is not { State: not LinkState.Unpaired } phone) alerts.Remove(id);
+            // A note with a button is waiting for its answer: the link comes after it.
+            else if (state.WaitingLink is { } link && !phone.IsQuiet && !IsLocked && Note?.Act is null)
+            {
+                state.WaitingLink = null;
+                LinkCame(link, ask: true);
+            }
+        }
     }
+
+    bool Several => Trey is TreyHub { Several: true };
 
     void Dismiss()
     {
@@ -780,8 +801,9 @@ sealed class Island : Grid, IShow
 
     void OnCode(PhoneCode arrived)
     {
-        if (IsLocked || Quiet) return;
-        code = arrived;
+        if (IsLocked || PhoneOf(arrived.DeviceId ?? SelectedDevice)?.IsQuiet == true) return;
+        // The phone goes first, so that a long line does not cut it off.
+        code = Several && arrived.Device is string device ? arrived with { From = arrived.From.Length > 0 ? $"{device}, {arrived.From}" : device } : arrived;
         codeShown = codeCopied = codeFailed = false;
         // It waits this long for a full-screen app to end or the bar to close.
         codeUntil = DateTime.UtcNow.AddMinutes(2);

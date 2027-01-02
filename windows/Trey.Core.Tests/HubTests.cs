@@ -673,7 +673,7 @@ public class HubTests
     }
 
     [Fact]
-    public async Task WhereItGoesIsSaidOnceTwoPhonesArePaired()
+    public async Task LinksAndCodesComeFromEveryPhoneWithItsIdAndName()
     {
         await using var network = new Network();
         network.Start();
@@ -681,9 +681,29 @@ public class HubTests
         await Until(() => hub.Phone.State == LinkState.Connected);
         Assert.False(hub.Several);
         Assert.Null(hub.Recipient);
-        await network.Add();
+        var second = await network.Add();
+        hub.Update(hub.Settings with { AutoOpenLinks = true });
         hub.SelectPhone("legacy");
         Assert.True(hub.Several);
         Assert.Equal("Test phone", hub.Recipient);
+        Assert.False(hub.Settings.AutoOpenLinks);
+        Assert.True(hub.SettingsOf(second)!.AutoOpenLinks);
+
+        var phone = network.Phones[second];
+        phone.Features = new JsonArray("link-open");
+        var status = phone.Status("status");
+        status["name"] = "Tablet";
+        await phone.SendAsync(status);
+        await Until(() => hub.Devices.Single(d => d.Id == second).Phone is { Name: "Tablet" } p && p.Supports("link-open"));
+        PhoneLink? link = null;
+        PhoneCode? code = null;
+        hub.LinkArrived += value => Volatile.Write(ref link, value);
+        hub.CodeArrived += value => Volatile.Write(ref code, value);
+        await phone.SendAsync(new JsonObject { ["t"] = "link.open", ["id"] = "link-1", ["url"] = "https://example.com/a" });
+        await phone.SendAsync(new JsonObject { ["t"] = "code", ["code"] = "482913", ["from"] = "Bank", ["app"] = "Messages" });
+        await Until(() => Volatile.Read(ref link) is not null && Volatile.Read(ref code) is not null);
+        Assert.Equal(new PhoneLink("https://example.com/a", second, "Tablet"), link);
+        Assert.Equal(("482913", second, "Tablet"), (code!.Code, code.DeviceId, code.Device));
+        Assert.Equal("legacy", hub.ActiveDeviceId);
     }
 }

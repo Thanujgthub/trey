@@ -23,6 +23,8 @@ public sealed partial class TreyEngine
     public IReadOnlyList<ClipItem> RecentClips { get; private set; } = [];
     public event Action? ClipsChanged;
     public event Action<string>? LinkArrived;
+    Action<PhoneLink>? _linkArrived;
+    event Action<PhoneLink>? ITrey.LinkArrived { add => _linkArrived += value; remove => _linkArrived -= value; }
     public event Action<string>? PhoneCommandArrived;
 
     static IReadOnlySet<string> ReadFeatures(JsonObject m) =>
@@ -299,7 +301,12 @@ public sealed partial class TreyEngine
         if (_opened.TryAdd(id, now))
         {
             var lifetime = Link.Lifetime;
-            Events.Post(() => { if (!lifetime.IsCancellationRequested) LinkArrived?.Invoke(url); });
+            Events.Post(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                LinkArrived?.Invoke(url);
+                _linkArrived?.Invoke(new PhoneLink(url));
+            });
         }
         Reply("got", id);
     }

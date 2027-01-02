@@ -19,7 +19,7 @@ public sealed class TreyHub : ITrey
         /// <summary>Name of a further phone's own folder in the first one's. Null until one was paired: its id stands in.</summary>
         public volatile string? Folder = folder;
         public bool Paired = engine.Peer != null;
-        public (LinkState, string?) Listed = (engine.Phone.State, engine.Phone.Name);
+        public (LinkState, string?, bool) Listed = (engine.Phone.State, engine.Phone.Name, engine.Phone.IsQuiet);
     }
 
     readonly Lock _gate = new();
@@ -37,7 +37,7 @@ public sealed class TreyHub : ITrey
     public bool AnyCallActive => sessions.Any(s => s.Engine.Phone.InCall || s.Engine.Phone.Call is not null);
     public event Action? CallStateChanged;
 
-    /// <summary>Any phone, also one that is not selected, was connected, lost, paired, renamed or forgotten.</summary>
+    /// <summary>Any phone, also one that is not selected, was connected, lost, paired, renamed or forgotten, or its quiet began or ended.</summary>
     public event Action? DevicesChanged;
 
     public TreyHub(TreyOptions options, Func<TreyOptions, TreyEngine>? factory = null)
@@ -149,7 +149,7 @@ public sealed class TreyHub : ITrey
                 if (callFlipped) anyCall = nowCall;
             }
             if (callFlipped) Post(() => { if (!disposed) CallStateChanged?.Invoke(); });
-            var listed = (engine.Phone.State, engine.Phone.Name);
+            var listed = (engine.Phone.State, engine.Phone.Name, engine.Phone.IsQuiet);
             if (listed != s.Listed)
             {
                 s.Listed = listed;
@@ -161,9 +161,9 @@ public sealed class TreyHub : ITrey
         engine.PictureArrived += picture => ReceivePicture(s, picture);
         engine.ItemChanged += (value) => { if (!disposed && s == active) ItemChanged?.Invoke(value); };
         engine.ItemRemoved += (value) => { if (!disposed && s == active) ItemRemoved?.Invoke(value); };
-        engine.CodeArrived += (value) => { if (!disposed && s == active) CodeArrived?.Invoke(value); };
+        engine.CodeArrived += (value) => { if (!disposed) CodeArrived?.Invoke(value with { DeviceId = id, Device = engine.Phone.Name }); };
         engine.ClipsChanged += () => { if (!disposed && s == active) ClipsChanged?.Invoke(); };
-        engine.LinkArrived += (value) => { if (!disposed && s == active) LinkArrived?.Invoke(value); };
+        engine.LinkArrived += (value) => { if (!disposed) LinkArrived?.Invoke(new PhoneLink(value, id, engine.Phone.Name)); };
         engine.PhoneCommandArrived += (value) => { if (!disposed && s == active) PhoneCommandArrived?.Invoke(value); };
         engine.ShotsChanged += () => { if (!disposed && s == active) ShotsChanged?.Invoke(); };
         engine.FoundChanged += () => { if (!disposed && s == active) FoundChanged?.Invoke(); };
@@ -196,6 +196,9 @@ public sealed class TreyHub : ITrey
 
     /// <summary>The phone that what is sent now goes to. Null while there is no other it could be mistaken for.</summary>
     public string? Recipient => active is var s && s.Engine.Peer != null && Several ? s.Engine.Phone.Name : null;
+
+    /// <summary>A phone's own settings, also of one that is not selected. Null when there is no such phone.</summary>
+    public TreySettings? SettingsOf(string id) => sessions.FirstOrDefault(s => s.Id == id)?.Engine.Settings;
 
     public string AddPhone()
     {
@@ -411,7 +414,7 @@ public sealed class TreyHub : ITrey
     public void RecordLocalClip(string text) => Current.RecordLocalClip(text);
     public void SendNote(string text) => Current.SendNote(text);
     public bool OpenLinkOnPhone(string url) => Current.OpenLinkOnPhone(url);
-    public event Action<string>? LinkArrived;
+    public event Action<PhoneLink>? LinkArrived;
     public void Pin(string itemOrThingId, bool pinned) => Current.Pin(itemOrThingId, pinned);
     public void SetPhoneQuiet(long durationMs) => Current.SetPhoneQuiet(durationMs);
     public bool RequestPhoneCapture(bool scan) => Current.RequestPhoneCapture(scan);

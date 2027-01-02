@@ -10,6 +10,7 @@
 ### Changed
 - Windows: additional paired devices now default to a readable `Received\<device name>` folder (`" (2)"` on collision) instead of `Received\<id>`, while existing folders and files stay untouched.
 - Windows: when two or more devices are paired, dropping and sending name the target device (`To <device>`, `Sent to <device>`, `Waiting for <device>`).
+- Windows: links (`Open on laptop`) and one-time codes arrive from every connected device (labeled with that device's name when two or more are paired), while camera-roll photos, screenshots and the bar list follow the selected device.
 - Windows & Android: replaced cable-only set-up prompts with `"Needs Set up on the laptop"`, and hid `"Plug in the cable"` on the set-up page while already connected over Wireless debugging.
 
 ## 1.5.0 (2027-01-02)

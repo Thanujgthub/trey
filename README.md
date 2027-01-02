@@ -60,8 +60,8 @@ Open **Settings** on the laptop and press **Phones • \<Name\> ▾** at the top
 
 | | What happens |
 |---|---|
-| The selected phone | The bar shows its photos, codes, links and battery. What you drop or send goes to it (named `To <device>`, `Sent to <device>` and `Waiting for <device>` when two or more devices are paired), and optional `Ctrl+V` clipboard fetch targets it when enabled. |
-| The other phones | They stay connected. What they send is saved in their own folder and is on the bar when you select them. |
+| The selected phone | The bar shows its camera-roll photos, screenshots, item list and battery. What you drop or send goes to it (named `To <device>`, `Sent to <device>` and `Waiting for <device>` when two or more devices are paired), and optional `Ctrl+V` clipboard fetch targets it when enabled. |
+| The other phones | They stay connected. What they send is saved in their own folder and is on the bar when you select them. **Links (`Open on laptop`) and one-time codes arrive from every connected device**, labeled with that device's name when two or more devices are paired. |
 | Clipboard sharing | On for the first phone, off for each further one until you choose **Turn on clipboard sharing** in the same menu. |
 | Relay | A text or picture copied on one enabled phone goes to the laptop and the other enabled phones. The same content within 5 seconds is passed on only once, so copies do not go round in circles. |
 | Private copies and quiet | A copy marked private goes from its phone to Windows and no further. A phone in quiet mode neither gives nor takes. |
@@ -158,7 +158,7 @@ The bar stays on the main display and goes away over payment and bank apps, in f
 
 <img src="docs/assets/showcase-privacy-otp.png" alt="A one-time code from the phone on the laptop bar, a copied password shown as dots, a phone screenshot ready to paste, an incoming call, and Trey's settings." width="1000" />
 
-- **One-time codes.** A code that arrives on the phone comes down from the laptop's bar. One click copies it. Only the digits and the sender cross, never the message.
+- **One-time codes.** A code that arrives on any connected phone comes down from the laptop's bar (labeled with that device's name when two or more devices are paired). One click copies it. Only the digits and the sender cross, never the message.
 - **Not in a shared screen.** While a code is visible, the bar is excluded from screen sharing and recording with `WDA_EXCLUDEFROMCAPTURE`. If Windows refuses that, the code is masked. A copied code stays out of the Windows clipboard history and its cloud sync.
 - **Quiet mode.** For 15 minutes or an hour nothing pops up, and the clipboard is guarded in both directions: the phone does not take in what you copy on the laptop, and does not hand out what you copy on it.
 - **No `AccessibilityService`.** Trey does not use one, so it cannot read or press what is on your screen.

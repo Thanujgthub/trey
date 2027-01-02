@@ -71,7 +71,7 @@ Behaviour:
 - A failure waits to be seen: dot and tucked line stay in fail until the bar is opened.
 - Whatever it cannot do, it says for 3 s: in the header while it is open, else in **live** with a warning triangle.
 - One thing at a time in the closed bar, the first of these that there is: a drop, the number to compare, a code, a note, what crosses. The others wait or go on unseen.
-- **Code.** A one-time code that arrives on the phone comes down as `482 913`, 22 semibold (Display), tabular, under it who sent it, a key in the well, a copy icon on the right. A click anywhere on it copies it as private, and the bar says `Copied` / `Paste it with Ctrl+V` for 2 s. It stays 40 s or until it is clicked, and opens nothing under the pointer. It waits for a full-screen app to end or the open bar to close, for 2 min at most. Never while the laptop is locked. While it shows, the bar is left out of screenshots, recordings and shared screens, and so it is while something copied on the phone shows.
+- **Code.** A one-time code that arrives on any connected phone comes down as `482 913`, 22 semibold (Display), tabular, under it who sent it (prefixed with `<device>, ` when two or more phones are paired), a key in the well, a copy icon on the right. A click anywhere on it copies it as private, and the bar says `Copied` / `Paste it with Ctrl+V` for 2 s. It stays 40 s or until it is clicked, and opens nothing under the pointer. It waits for a full-screen app to end or the open bar to close, for 2 min at most. Never while the laptop is locked. While it shows, the bar is left out of screenshots, recordings and shared screens, and so it is while something copied on the phone shows. Links sent with `Open on laptop` also arrive from any connected phone (`Link from <device>` when two or more phones are paired, otherwise `Link from your phone`), following that phone's own `Open links from the phone` setting and waiting while locked or quiet.
 - **Copied on the phone.** Text and pictures copied there go on this clipboard by themselves, and live says `Copied from phone` for 2 s. When the owner copied something on the laptop while such a picture was on its way, that stays, and live says `Picture from your phone` with a button `Copy`.
 - **A new screenshot on the phone** goes on this clipboard, too: `Screenshot` / `Ready to paste` with its picture for 5 s, and it can be dragged from there. Not when the owner has copied something on the laptop in the last 2 min: then it says `Screenshot from your phone` with a button `Copy`, and after that `Copied` / `Paste it with Ctrl+V`.
 - **While the phone rings**, live says `Ringing` with a button `Stop`.
@@ -231,6 +231,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | live, arrived | `Saved. Drag it anywhere.` | |
 | live, text | `Copied from phone` + its first line, `••••••••` when it is private | |
 | live, left | `On your phone` (`Sent to <device>` / `Waiting for <device>` on send when 2+ paired) | `On your laptop` |
+| live, link | `Link from your phone` (`Link from <device>` when 2+ paired) | |
 | find | `Open Trey on your phone` / `It shows up here by itself when both are on the same Wi-Fi.` | `Open Trey on your laptop` / `The two find each other on the same Wi-Fi.` |
 | connecting | `Connecting` | |
 | find, forgotten | `The phone forgot this laptop` / `Open Trey there to connect again` | |
@@ -247,7 +248,7 @@ Plain and short. Say where the thing is, not what the software did. No exclamati
 | clipboard is busy | `Could not copy` / `Another app is using the clipboard` | |
 | private text sent | `On the phone's clipboard` / `Could not send this` | |
 | copied on the other one | `Copied from phone` + first line, picture or `••••••••` | the light along the line |
-| code | `482 913` / `Demo Bank, Messages`, then `Copied` / `Paste it with Ctrl+V` | |
+| code | `482 913` / `Demo Bank, Messages` (`<device>, Demo Bank, Messages` when 2+ paired), then `Copied` / `Paste it with Ctrl+V` | |
 | screenshot on the phone | `Screenshot` / `Ready to paste`, or `Screenshot from your phone` / button `Copy` | |
 | set-up not finished | button `Set up` | |
 | the phone rings | `Ringing` / button `Stop` | `Your laptop is looking for this phone` / button `Stop` |

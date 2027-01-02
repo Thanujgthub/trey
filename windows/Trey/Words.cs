@@ -51,6 +51,7 @@ static class Words
 
     public static string SentTo(string phone) => "Sent to " + phone;
     public static string WaitingFor(string phone) => "Waiting for " + phone;
+    public static string LinkFrom(string phone) => "Link from " + phone;
     public static string LeftOut(int count) => count == 1 ? "1 file was left out" : $"{count} files were left out";
     public static string BatteryLow(int percent) => $"The phone is at {percent}%";
     public static string ShortcutsTaken(string letters) => $"Another app has Alt+Shift+{string.Join(" and ", letters.ToCharArray())}";

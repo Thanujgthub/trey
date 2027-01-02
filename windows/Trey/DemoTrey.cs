@@ -170,7 +170,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
             case "code8": Code("12345678", "Demo Bank", "Messages by Google"); break;
             case "longcode": Code("48291375", "Demo Bank with an extraordinarily long name", "Messages"); break;
             case "copiedpicture": Picture(false); break;
-            case "linkcame": LinkArrived?.Invoke("https://www.example.com/design"); break;
+            case "linkcame": LinkArrived?.Invoke(new PhoneLink("https://www.example.com/design")); break;
             case "photo": Picture(false, true); break;
             case "scan": PictureArrived?.Invoke(new PhonePicture("Scan.pdf", [], false, Environment.TickCount64, Capture: true, IsPdf: true)); break;
             case "call":
@@ -313,7 +313,7 @@ sealed class DemoTrey : ITrey, IPhoneSetup
     }
     public void SendNote(string text) => Put(Item(text, ItemKind.Text, Direction.ToPhone, 0, text: text));
     public bool OpenLinkOnPhone(string url) => Phone.State == LinkState.Connected;
-    public event Action<string>? LinkArrived;
+    public event Action<PhoneLink>? LinkArrived;
     public void Pin(string itemOrThingId, bool pinned)
     {
         foreach (var item in items.Where(i => i.Id == itemOrThingId || i.Thing == itemOrThingId).ToList()) Put(item with { Pinned = pinned });

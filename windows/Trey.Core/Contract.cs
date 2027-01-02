@@ -103,7 +103,15 @@ public sealed record Shot(string Id, string Name, string Mime, long Size, DateTi
 }
 
 /// <summary>A one-time code out of a message that just arrived on the phone. Digits only. Never written anywhere.</summary>
-public sealed record PhoneCode(string Code, string From, string App, DateTimeOffset At);
+public sealed record PhoneCode(string Code, string From, string App, DateTimeOffset At)
+{
+    /// <summary>Id and name of the phone it came from. Null from an engine that knows only one.</summary>
+    public string? DeviceId { get; init; }
+    public string? Device { get; init; }
+}
+
+/// <summary>A web address the phone wants opened here, and the id and name of that phone.</summary>
+public sealed record PhoneLink(string Url, string? DeviceId = null, string? Device = null);
 
     /// <summary>A picture for this laptop's clipboard, as a file: copied on the phone, captured on purpose, or a screenshot just taken there.
     /// Offered is Environment.TickCount64 of when the phone told of it: fetching it takes a while.</summary>
@@ -224,7 +232,7 @@ public interface ITrey : IAsyncDisposable
 
     /// <summary>Ask the paired phone to open an HTTP(S) URL. False if invalid or peer cannot handle it.</summary>
     bool OpenLinkOnPhone(string url);
-    event Action<string>? LinkArrived;
+    event Action<PhoneLink>? LinkArrived;
 
     /// <summary>Pin or unpin an item/thing on the holding shelf (at most 4 pinned).</summary>
     void Pin(string itemOrThingId, bool pinned);
