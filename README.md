@@ -256,9 +256,9 @@ There are two APKs of the same version. **Set up** picks the right one for you, 
 | From the first phone | The folder `Received` beside Trey's folder, for example `C:\Tools\Received` |
 | From each further phone | `<Received>\<device name>` (`" (2)"` on collision), inside the `Received` folder you chose for the first phone, for example `C:\Tools\Received\Pixel 9`. It follows when you change that folder, while any existing folders and files (including older `<Received>\<id>` folders) stay untouched. |
 | From the laptop | The gallery, album "Trey", or `Download/Trey` |
-| Settings and the laptop's half of the pairing | `data` in Trey's folder for the first phone, `data\phones\<id>` for each further one. The private keys themselves are in the Windows key store. |
+| Settings and the laptop's half of the pairing | `data` in Trey's folder for the first phone, `data\phones\<id>` for each further one. Each pairing's private key stays in the Windows key store and its key name is kept in `identity.key` beside `identity.cer`, so moving or renaming Trey's folder keeps pairings intact from this version onward. |
 
-You can change the folder for received files in the settings, for each phone on its own. A further phone with a folder of its own stays there.
+You can change the folder for received files in the settings, for each phone on its own. Moving or renaming Trey's folder leaves your stored `Received` folder at its full path until you change it in Settings, and a further phone with a folder of its own stays there.
 
 ### Option B: build from source
 
