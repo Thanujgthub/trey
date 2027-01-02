@@ -30,13 +30,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,7 +110,6 @@ import app.trey.ui.day
 import app.trey.ui.icon
 import app.trey.ui.length
 import app.trey.ui.openItem
-import app.trey.ui.openSpring
 import app.trey.ui.reducedMotion
 import app.trey.ui.share
 import app.trey.ui.start
@@ -168,6 +168,12 @@ fun PanelContent(
     }
     val open: (BarItem) -> Unit = { openItem(context, it)?.let(say) ?: close() }
 
+    val middleScroll = rememberScrollState()
+    val newestThing = sets.firstOrNull()?.firstOrNull()?.thing
+    LaunchedEffect(newestThing) {
+        if (newestThing != null && !copies) middleScroll.scrollTo(0)
+    }
+
     Column {
         val battery = info.battery?.takeIf { connected }
         Header(
@@ -178,54 +184,55 @@ fun PanelContent(
             openApp(context)
             close()
         }
-        if (!health.mayRunInBackground) Off("Trey may be stopped in the background") { allowBackground(context); close() }
-        if (pinned.isNotEmpty()) Pinned(pinned, open, dragSet)
-        if (connected && info.canControl) LaptopStrip(info, bar::laptopCommand)
-        Photos(bar, items, right, say, openApp = { openApp(context); close() }, claim, sent, takeBump) { shot, picture ->
-            if (drag(view, clipOf(shot.name, listOf(shot.mime), listOf(shot.uri)), picture, shot.name)) dragOut()
-        }
-        val middle = Modifier.weight(1f, fill = false)
-        val reduced = reducedMotion()
-        AnimatedContent(
-            copies,
-            middle,
-            transitionSpec = {
-                val enter = if (reduced) fadeIn(tween(120))
-                else fadeIn(tween(160, 15, FastOutSlowInEasing)) + slideInVertically(tween(160, 15, FastOutSlowInEasing)) { it / 16 }
-                enter togetherWith fadeOut(tween(90, easing = FastOutSlowInEasing))
-            },
-            label = "panelMiddle",
-        ) { showCopies ->
-            if (showCopies) {
-                Copies(clips, Modifier.fillMaxWidth(), copy = { copyText(context, it)?.let(say) }) {
-                    claim()
-                    bar.sendNote(it)
-                    say("Note queued")
-                }
-            } else {
-                Things(bar, sets, connected, say, close, open, Modifier.fillMaxWidth(), dragSet)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(middleScroll)) {
+            if (!health.mayRunInBackground) Off("Trey may be stopped in the background") { allowBackground(context); close() }
+            if (pinned.isNotEmpty()) Pinned(pinned, open, dragSet)
+            if (connected && info.canControl) LaptopStrip(info, bar::laptopCommand)
+            Photos(bar, items, right, say, openApp = { openApp(context); close() }, claim, sent, takeBump) { shot, picture ->
+                if (drag(view, clipOf(shot.name, listOf(shot.mime), listOf(shot.uri)), picture, shot.name)) dragOut()
             }
+            val reduced = reducedMotion()
+            AnimatedContent(
+                copies,
+                Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    val enter = if (reduced) fadeIn(tween(120))
+                    else fadeIn(tween(160, 15, FastOutSlowInEasing)) + slideInVertically(tween(160, 15, FastOutSlowInEasing)) { it / 16 }
+                    enter togetherWith fadeOut(tween(90, easing = FastOutSlowInEasing))
+                },
+                label = "panelMiddle",
+            ) { showCopies ->
+                if (showCopies) {
+                    Copies(clips, Modifier.fillMaxWidth(), copy = { copyText(context, it)?.let(say) }) {
+                        claim()
+                        bar.sendNote(it)
+                        say("Note queued")
+                    }
+                } else {
+                    Things(bar, sets, connected, say, close, open, Modifier.fillMaxWidth(), dragSet)
+                }
+            }
+            More(
+                url?.let { { say(if (bar.openLinkOnLaptop(it)) "Opened on the laptop" else "Not sent, the laptop is away") } },
+                camera = { capture(context, false)?.let(say) ?: close() },
+                scan = { capture(context, true)?.let(say) ?: close() },
+                note = {
+                    start(context, Intent(MainActivity.COMPOSE_NOTE).setClassName(context, MainActivity.SHORTCUTS)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))?.let(say) ?: close()
+                },
+                folder = {
+                    start(context, Intent().setClassName(context, ShareActivity.FOLDER)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
+                        ?.let(say) ?: close()
+                },
+                copies = { copies = !copies },
+                copiesShown = copies,
+                quiet = {
+                    bar.setQuiet(it)
+                    close()
+                },
+            )
         }
-        More(
-            url?.let { { say(if (bar.openLinkOnLaptop(it)) "Opened on the laptop" else "Not sent, the laptop is away") } },
-            camera = { capture(context, false)?.let(say) ?: close() },
-            scan = { capture(context, true)?.let(say) ?: close() },
-            note = {
-                start(context, Intent(MainActivity.COMPOSE_NOTE).setClassName(context, MainActivity.SHORTCUTS)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))?.let(say) ?: close()
-            },
-            folder = {
-                start(context, Intent().setClassName(context, ShareActivity.FOLDER)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
-                    ?.let(say) ?: close()
-            },
-            copies = { copies = !copies },
-            copiesShown = copies,
-            quiet = {
-                bar.setQuiet(it)
-                close()
-            },
-        )
         Buttons(
             clipboard = {
                 claim()
@@ -355,18 +362,20 @@ private fun Copies(clips: List<ClipItem>, modifier: Modifier, copy: (String) -> 
         }
         return
     }
-    LazyColumn(modifier) {
-        items(clips, key = { it.id }) { clip ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(onClickLabel = "Copy", role = Role.Button) { copy(clip.text) }
-                    .heightIn(min = 48.dp)
-                    .padding(start = 16.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(clip.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                TextButton({ send(clip.text) }, Modifier.heightIn(min = 48.dp)) { Text("Send") }
+    Column(modifier) {
+        for (clip in clips) {
+            key(clip.id) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(onClickLabel = "Copy", role = Role.Button) { copy(clip.text) }
+                        .heightIn(min = 48.dp)
+                        .padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(clip.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton({ send(clip.text) }, Modifier.heightIn(min = 48.dp)) { Text("Send") }
+                }
             }
         }
     }
@@ -551,59 +560,55 @@ private fun Things(
         }
         return
     }
-    val list = rememberLazyListState()
-    // The newest is on top each time it opens or something new comes.
-    LaunchedEffect(sets.first().first().thing) {
-        if (list.firstVisibleItemIndex in 1..3) list.animateScrollToItem(0) else list.scrollToItem(0)
-    }
     val px = with(LocalDensity.current) { 40.dp.roundToPx() }
-    LazyColumn(modifier, list) {
-        items(sets, key = { it.first().thing }) { set ->
-            val item = set.last()
-            // A file still coming from the laptop is not whole yet.
-            val whole = set.filter { it.direction == Direction.ToLaptop || it.state == ItemState.Done }
-            val picture = item.uri.takeIf { item in whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
-            val pinned = set.any { it.pinned }
-            val pin = {
-                if (!pinned && sets.count { other -> other.any { it.pinned } } >= 4) say("Only 4 can be pinned")
-                else bar.pin(set.first().thing, !pinned)
-            }
-            // What came from the laptop can go on from here.
-            val arrived = whole.lastOrNull()?.takeIf { it.direction == Direction.FromLaptop && it.uri != null }
-            Row(
-                Modifier
-                    .animateItem(placementSpec = openSpring())
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = if (item.kind == Kind.Text) "Copy" else "Open",
-                        onLongClickLabel = "Drag",
-                        onLongClick = {
-                            if (whole.isNotEmpty()) drag(whole, picture?.let { Thumbs.cached(Thumbs.key(it, px)) }?.asAndroidBitmap())
-                        },
-                        onClick = { if (whole.isNotEmpty()) open(whole.last()) },
-                    )
-                    .semantics {
-                        customActions = listOf(CustomAccessibilityAction(if (pinned) "Unpin" else "Pin") { pin(); true })
+    Column(modifier) {
+        for (set in sets) {
+            key(set.first().thing) {
+                val item = set.last()
+                // A file still coming from the laptop is not whole yet.
+                val whole = set.filter { it.direction == Direction.ToLaptop || it.state == ItemState.Done }
+                val picture = item.uri.takeIf { item in whole && (item.kind == Kind.Photo || item.kind == Kind.Video) }
+                val pinned = set.any { it.pinned }
+                val pin = {
+                    if (!pinned && sets.count { other -> other.any { it.pinned } } >= 4) say("Only 4 can be pinned")
+                    else bar.pin(set.first().thing, !pinned)
+                }
+                // What came from the laptop can go on from here.
+                val arrived = whole.lastOrNull()?.takeIf { it.direction == Direction.FromLaptop && it.uri != null }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = if (item.kind == Kind.Text) "Copy" else "Open",
+                            onLongClickLabel = "Drag",
+                            onLongClick = {
+                                if (whole.isNotEmpty()) drag(whole, picture?.let { Thumbs.cached(Thumbs.key(it, px)) }?.asAndroidBitmap())
+                            },
+                            onClick = { if (whole.isNotEmpty()) open(whole.last()) },
+                        )
+                        .semantics {
+                            customActions = listOf(CustomAccessibilityAction(if (pinned) "Unpin" else "Pin") { pin(); true })
+                        }
+                        .heightIn(min = 56.dp)
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Thumb(picture, px, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) {
+                        Icon(painterResource(item.kind.icon), null, Modifier.size(20.dp))
                     }
-                    .heightIn(min = 56.dp)
-                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Thumb(picture, px, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp))) {
-                    Icon(painterResource(item.kind.icon), null, Modifier.size(20.dp))
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(set.title(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    Status(set, connected, now)
-                }
-                if (arrived != null) {
-                    Action(R.drawable.ic_share_2, "Share") { share(context, whole)?.let(say) ?: close() }
-                    if (arrived.kind == Kind.Photo) {
-                        Action(R.drawable.ic_download, "Save to Gallery") { bar.saveToGallery(arrived.id) { it?.let(say) } }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(set.title(), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        Status(set, connected, now)
                     }
+                    if (arrived != null) {
+                        Action(R.drawable.ic_share_2, "Share") { share(context, whole)?.let(say) ?: close() }
+                        if (arrived.kind == Kind.Photo) {
+                            Action(R.drawable.ic_download, "Save to Gallery") { bar.saveToGallery(arrived.id) { it?.let(say) } }
+                        }
+                    }
+                    Action(if (pinned) R.drawable.ic_pin_off else R.drawable.ic_pin, if (pinned) "Unpin" else "Pin", pin)
                 }
-                Action(if (pinned) R.drawable.ic_pin_off else R.drawable.ic_pin, if (pinned) "Unpin" else "Pin", pin)
             }
         }
     }

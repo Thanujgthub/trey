@@ -622,7 +622,12 @@ class Panel(private val context: Context, private val bar: TreyBar, private val 
                 strokeWidth = 1f
             }
         }
-        val most = (minOf(host.screenHeight * 0.62f, (floor - above).toFloat()) / density).dp
+        val maxHeightPx = if (host.screenHeight > host.screenWidth) {
+            minOf(host.screenHeight * 0.62f, (floor - above).toFloat())
+        } else {
+            (floor - above).toFloat()
+        }
+        val most = (maxHeightPx.coerceAtLeast(0f) / density).dp
         Box(
             Modifier
                 .fillMaxSize()

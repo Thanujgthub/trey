@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- Android: edge bar support in landscape on tablets and unfolded foldables (`>= 600 dp` shorter side), kept on the main display with left and right system-bar and cutout insets and fixed-dp `Left`/`Right` drag thresholds (`160 dp` closed handle, `140 dp` open header). Phones in landscape explain `"Turn the phone upright to open the bar"` when opened from the tile or notification.
+- Android: edge bar support in landscape on tablets and unfolded foldables (`>= 600 dp` shorter side), kept on the main display with left and right system-bar and cutout insets, fixed-dp `Left`/`Right` drag thresholds (`160 dp` closed handle, `140 dp` open header), full safe height in landscape, and a scrollable middle section between the fixed header and `Clipboard` / `Files` buttons. Phones in landscape explain `"Turn the phone upright to open the bar"` when opened from the tile or notification.
 
 ## 1.5.0 (2027-01-02)
 

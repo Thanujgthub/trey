@@ -154,7 +154,7 @@ The laptop's bar, turned by a quarter: it hangs from the left edge over every ap
 | live | up to 248 x 56 | 22 | 8 | one thing that arrived, left or failed, or a short note |
 | drop | 104 x 160 | 28 | 12 | laptop icon 28, `To laptop` |
 | drop, finger over it | 120 x 176 | 28 | 12 | the same, hairline ink3 |
-| open | 304 x what it holds, at most 62% of the screen, centred at 60% of the height (thumb height: `max(sideAt, 60%)` until carried elsewhere) | 28 | 12 | header, photos, things, buttons |
+| open | 304 x what it holds, at most 62% of the screen in portrait and the full safe height (`floor - above`) in landscape, centred at 60% of the height (thumb height: `max(sideAt, 60%)` until carried elsewhere) | 28 | 12 | fixed header, scrollable middle (photos, things/copies, tools), fixed buttons |
 
 `Size` in the settings: small 5 x 60 with a line of 22, medium as above, large 12 x 104 with a line of 3 x 40.
 
@@ -172,7 +172,7 @@ Behaviour:
 - What is copied on the phone and went to the laptop runs once along the line as a short light, 400 ms.
 - **Stays away** while a full-screen app or a game is in front, in landscape on phones (`< 600 dp` shorter side; tablets and unfolded foldables with shorter side `>= 600 dp` keep the bar in landscape on the main display, while phones say `Turn the phone upright to open the bar` when opened from the tile or `Open bar`), over payment and bank apps (which one is in front Trey knows only while copying is allowed), on the lock screen, while Trey itself is open, and after `Hide the bar` in the notification until `Show the bar`.
 
-Open, top to bottom, side padding 16:
+Open, top to bottom, side padding 16 (the header at the top and `Clipboard` / `Files` at the bottom stay fixed while the middle section scrolls between them):
 
 1. Header, 60 high: logo 24 as the connection light, laptop name (title medium), status in ink2. Drag grip and header carry the panel; the settings icon on the right opens Trey.
 2. Only when something the owner wants is off: one line and `Allow`, height 48.
